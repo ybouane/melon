@@ -4,6 +4,7 @@ import { useOptionalClient } from "@melon/client";
 import { holdBusy } from "./busy.js";
 import { ensureModel, fmtBytes, type ModelCaller } from "./modelHost.js";
 import type { OcrLine } from "./sensitive.js";
+import { t as tr, tn } from "@melon/i18n";
 
 /**
  * "Find private info": reads the text in the capture (downloading the text-recognition files the first time) and hands
@@ -27,7 +28,7 @@ export function FindSensitive(props: {
     const ac = new AbortController();
     abort.current = ac;
     setNote(null);
-    setBusy("Getting ready…");
+    setBusy(tr("Getting ready…"));
     setPct(null);
     const release = holdBusy();
     try {
@@ -36,23 +37,23 @@ export function FindSensitive(props: {
         "ocr",
         (s) => {
           if (s.state === "downloading") {
-            setBusy(`Downloading text recognition (${fmtBytes(s.total)}, once)…`);
+            setBusy(tr("Downloading text recognition ({value}, once)…", { value: fmtBytes(s.total) }));
             setPct(s.total ? s.received / s.total : null);
           }
         },
         ac.signal,
       );
-      setBusy("Reading the text…");
+      setBusy(tr("Reading the text…"));
       setPct(0);
       const { recognize } = await import("./ocr.js");
       const n = await props.task(recognize, (d, t) => setPct(t ? d / t : null), ac.signal);
-      const found = `Hid ${n} private ${n === 1 ? "area" : "areas"}.`;
-      const message = n ? (props.inline ? found : `${found} Check them below.`) : `Nothing private found in ${props.what}.`;
+      const found = tn(n, "Hid {count} private area.", "Hid {count} private areas.");
+      const message = n ? (props.inline ? found : tr("{found} Check them below.", { found })) : tr("Nothing private found in {what}.", { what: props.what });
       if (props.onNote) props.onNote(message);
       else setNote(message);
     } catch (e) {
       if (!(e instanceof DOMException && e.name === "AbortError")) {
-        const message = e instanceof Error ? e.message : "Couldn't read the text.";
+        const message = e instanceof Error ? e.message : tr("Couldn't read the text.");
         if (props.onNote) props.onNote(message, "error");
         else setNote(message);
       }
@@ -68,12 +69,12 @@ export function FindSensitive(props: {
     return (
       <button
         className={`mln-btn sx-findbtn${busy ? " is-busy" : ""}`}
-        title={busy ? "Cancel" : "Find private info: emails, API keys, passwords, card and phone numbers"}
-        aria-label={busy ? "Cancel" : "Find private info"}
+        title={busy ? tr("Cancel") : tr("Find private info: emails, API keys, passwords, card and phone numbers")}
+        aria-label={busy ? tr("Cancel") : tr("Find private info")}
         onClick={() => (busy ? abort.current?.abort() : void run())}
       >
         <Icon name="text" size={15} />
-        <span>{busy ? `${pct != null ? `${Math.round(pct * 100)}% · ` : ""}Cancel` : "Find private info"}</span>
+        <span>{busy ? `${pct != null ? `${Math.round(pct * 100)}% · ` : ""}${tr("Cancel")}` : tr("Find private info")}</span>
       </button>
     );
 
@@ -85,12 +86,10 @@ export function FindSensitive(props: {
             {busy}
             {pct != null ? ` ${Math.round(pct * 100)}%` : ""}
           </div>
-          <TextButton onClick={() => abort.current?.abort()}>Cancel</TextButton>
+          <TextButton onClick={() => abort.current?.abort()}>{tr("Cancel")}</TextButton>
         </>
       ) : (
-        <TextButton onClick={() => void run()} title="Finds emails, API keys, passwords, card and phone numbers">
-          Find private info
-        </TextButton>
+        <TextButton onClick={() => void run()} title={tr("Finds emails, API keys, passwords, card and phone numbers")}>{tr("Find private info")}</TextButton>
       )}
       {note && <div className="vx-trimnote">{note}</div>}
     </div>

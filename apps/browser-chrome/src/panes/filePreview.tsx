@@ -17,6 +17,7 @@ import { getHljs, loadHljs } from "./agents/hljs.js";
 import { assetPaths, HTML_PREVIEW_SANDBOX, readInPieces, sandboxedHtml, type AssetAt, type LocalAssets } from "./htmlSandbox.js";
 import { PRINT_CSS, previewSandbox } from "./printPreview.js";
 import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "./codeBlock.js";
+import { t as tr } from "@melon/i18n";
 
 /** The preview's own Markdown renderer (not the shared `marked`, which agent replies configure their own way): code
  *  fences highlighted (once highlight.js has loaded) with a copy button. */
@@ -383,10 +384,8 @@ function SandboxedHtml({ text, path, spaceId }: { text: string; path?: string; s
     <div className="ed-preview-html">
       {blocked && !web ? (
         <div className="ed-preview-web">
-          <span>This page tried to load content from the web.</span>
-          <button className="mln-btn" onClick={() => setOnce(path ?? "")}>
-            Allow once
-          </button>
+          <span>{tr("This page tried to load content from the web.")}</span>
+          <button className="mln-btn" onClick={() => setOnce(path ?? "")}>{tr("Allow once")}</button>
           {spaceId && (
             <button
               className="mln-btn"
@@ -394,17 +393,13 @@ function SandboxedHtml({ text, path, spaceId }: { text: string; path?: string; s
                 keepWebAlways(spaceId, true);
                 setAlways(true);
               }}
-            >
-              Always in this Space
-            </button>
+            >{tr("Always in this Space")}</button>
           )}
         </div>
       ) : web ? (
         <div className="ed-preview-web">
-          <span>{always ? "Web content is allowed in this Space." : "Web content is allowed."}</span>
-          <button className="mln-btn" onClick={stop}>
-            Stop allowing
-          </button>
+          <span>{always ? tr("Web content is allowed in this Space.") : tr("Web content is allowed.")}</span>
+          <button className="mln-btn" onClick={stop}>{tr("Stop allowing")}</button>
         </div>
       ) : null}
       <iframe
@@ -414,7 +409,7 @@ function SandboxedHtml({ text, path, spaceId }: { text: string; path?: string; s
         sandbox={previewSandbox(HTML_PREVIEW_SANDBOX)}
         referrerPolicy="no-referrer"
         src={new URL(frameWeb ? "html-sandbox.html?web=1" : "html-sandbox.html", window.location.href).toString()}
-        title="preview"
+        title={tr("preview")}
       />
     </div>
   );
@@ -484,7 +479,7 @@ export function TextPreview({
         }
         else {
           img.alt = img.alt || full;
-          img.title = `Not found: ${full}`;
+          img.title = tr("Not found: {full}", { full });
           img.classList.add("ed-img-missing");
         }
       });
@@ -503,7 +498,7 @@ export function TextPreview({
   if (kind === "svg") {
     return (
       <div className="ed-preview-svg">
-        <div className="ed-svg-stage">{svgUrl && <img src={svgUrl} alt={path?.split("/").pop() ?? "SVG"} />}</div>
+        <div className="ed-svg-stage">{svgUrl && <img src={svgUrl} alt={path?.split("/").pop() ?? tr("SVG")} />}</div>
       </div>
     );
   }
@@ -573,10 +568,7 @@ export function MediaPreview({
         <FileTypeIcon entry={{ name, kind: "file" }} size={22} />
       </div>
       <div className="mln-empty__title">{name}</div>
-      <div className="mln-empty__hint">
-        {[kindLabel({ name, kind: "file" }), formatBytes(size)].filter(Boolean).join(" · ")}. This is a binary file, so
-        it can't be shown as text.
-      </div>
+      <div className="mln-empty__hint">{tr("{value}. This is a binary file, so it can't be shown as text.", { value: [kindLabel({ name, kind: "file" }), formatBytes(size)].filter(Boolean).join(" · ") })}</div>
       {actions}
     </div>
   );
@@ -593,7 +585,7 @@ export interface LoadProgress {
 function timeLeft(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "";
   if (seconds < 60) return `about ${Math.max(1, Math.round(seconds))} s left`;
-  return `about ${Math.round(seconds / 60)} min left`;
+  return tr("about {value} min left", { value: Math.round(seconds / 60) });
 }
 
 /**
@@ -612,7 +604,7 @@ export function FileLoadProgress({ progress, name, placeholder }: { progress: Lo
   const pct = Math.min(100, (progress.done / progress.total) * 100);
   const left = speed > 0 ? (progress.total - progress.done) / speed : NaN;
   return (
-    <div className="ed-load" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`Loading ${name}`}>
+    <div className="ed-load" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={tr("Loading {name}", { name })}>
       <div className="ed-load__name">
         <FileTypeIcon entry={{ name, kind: "file" }} size={18} />
         <span>{name}</span>
@@ -621,9 +613,7 @@ export function FileLoadProgress({ progress, name, placeholder }: { progress: Lo
         <span style={{ width: `${Math.max(2, pct)}%` }} />
       </div>
       <div className="ed-load__meta">
-        <span>
-          {formatBytes(progress.done)} of {formatBytes(progress.total)}
-        </span>
+        <span>{tr("{value} of {value2}", { value: formatBytes(progress.done), value2: formatBytes(progress.total) })}</span>
         <span>{[speed > 0 ? `${formatBytes(speed)}/s` : "", timeLeft(left)].filter(Boolean).join(" · ")}</span>
       </div>
     </div>
@@ -655,7 +645,7 @@ ${PRINT_CSS}
 .ed-md code{font:.88em var(--font-mono);background:var(--bg-raised);padding:.15em .4em;border-radius:5px}
 .ed-md pre{background:var(--bg-sunken);border-radius:9px;padding:12px 14px;overflow:auto}
 .ed-md .ed-pre{position:relative}
-.ed-md .ed-codecopy{position:absolute;top:7px;right:7px;display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:7px;color:var(--text-muted);background:var(--bg-raised);box-shadow:inset 0 0 0 .5px var(--border);opacity:0;transition:opacity .12s,color .12s;cursor:default}
+.ed-md .ed-codecopy{position:absolute;top:7px;inset-inline-end:7px;display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:7px;color:var(--text-muted);background:var(--bg-raised);box-shadow:inset 0 0 0 .5px var(--border);opacity:0;transition:opacity .12s,color .12s;cursor:default}
 .ed-md .ed-pre:hover .ed-codecopy,.ed-md .ed-codecopy:focus-visible{opacity:1}
 .ed-md .ed-codecopy:hover{color:var(--text)}
 .ed-md .ed-codecopy.is-copied{opacity:1;color:var(--accent,#2f9e6a)}
@@ -667,7 +657,7 @@ ${PRINT_CSS}
 .ed-md .hljs-attr,.ed-md .hljs-property,.ed-md .hljs-params,.ed-md .hljs-selector-class{color:var(--text-muted)}
 .ed-md .hljs-deletion{color:var(--diff-del-fg)}
 .ed-md pre code{background:none;padding:0;font-size:12px}
-.ed-md blockquote{margin:.8em 0;padding:.1em 1em;border-left:2px solid var(--border-strong);color:var(--text-muted)}
+.ed-md blockquote{margin:.8em 0;padding:.1em 1em;border-inline-start:2px solid var(--border-strong);color:var(--text-muted)}
 .ed-md table{border-collapse:collapse;margin:.8em 0}
 .ed-md th,.ed-md td{border:1px solid var(--border-subtle);padding:5px 9px}
 .ed-md hr{border:0;border-top:1px solid var(--border-subtle);margin:1.6em 0}

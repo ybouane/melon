@@ -14,6 +14,7 @@ import { ReplaceStep } from "@milkdown/kit/prose/transform";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import { currentBlockKind, toggleTodo, turnInto, type BlockKind } from "./blockCommands.js";
+import { t } from "@melon/i18n";
 
 export interface SlashItem {
   id: BlockKind | "table" | "image";
@@ -30,16 +31,16 @@ export interface SlashItem {
 export const SLASH_ITEMS: SlashItem[] = [
   {
     id: "text",
-    label: "Text",
-    description: "Plain writing",
+    label: t("Text"),
+    description: t("Plain writing"),
     keywords: ["paragraph", "plain", "body"],
     group: "Basic",
     icon: "M3.5 3.5h9M8 3.5v9M6 12.5h4",
   },
   {
     id: "h1",
-    label: "Heading 1",
-    description: "Big section heading",
+    label: t("Heading 1"),
+    description: t("Big section heading"),
     keywords: ["h1", "title", "header", "#"],
     hint: "#",
     group: "Basic",
@@ -47,8 +48,8 @@ export const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: "h2",
-    label: "Heading 2",
-    description: "Medium section heading",
+    label: t("Heading 2"),
+    description: t("Medium section heading"),
     keywords: ["h2", "subtitle", "header", "##"],
     hint: "##",
     group: "Basic",
@@ -56,8 +57,8 @@ export const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: "h3",
-    label: "Heading 3",
-    description: "Small section heading",
+    label: t("Heading 3"),
+    description: t("Small section heading"),
     keywords: ["h3", "subheading", "header", "###"],
     hint: "###",
     group: "Basic",
@@ -65,8 +66,8 @@ export const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: "todo",
-    label: "To-do list",
-    description: "Track tasks with a checkbox",
+    label: t("To-do list"),
+    description: t("Track tasks with a checkbox"),
     keywords: ["todo", "task", "checkbox", "check", "checklist", "[]"],
     hint: "[]",
     group: "Lists",
@@ -74,8 +75,8 @@ export const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: "bullet",
-    label: "Bulleted list",
-    description: "A simple bulleted list",
+    label: t("Bulleted list"),
+    description: t("A simple bulleted list"),
     keywords: ["bullet", "unordered", "ul", "list", "-"],
     hint: "-",
     group: "Lists",
@@ -83,8 +84,8 @@ export const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: "numbered",
-    label: "Numbered list",
-    description: "A list with numbers",
+    label: t("Numbered list"),
+    description: t("A list with numbers"),
     keywords: ["number", "ordered", "ol", "list", "1."],
     hint: "1.",
     group: "Lists",
@@ -92,16 +93,16 @@ export const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: "toggle",
-    label: "Toggle list",
-    description: "Fold content under a line",
+    label: t("Toggle list"),
+    description: t("Fold content under a line"),
     keywords: ["toggle", "collapse", "collapsible", "fold", "expand", "details", "accordion"],
     group: "Lists",
     icon: "M3 4l2.5 2.5L3 9M8 6.5h5.5M8 11h5.5",
   },
   {
     id: "quote",
-    label: "Quote",
-    description: "Capture a quote",
+    label: t("Quote"),
+    description: t("Capture a quote"),
     keywords: ["blockquote", "citation", ">"],
     hint: ">",
     group: "Blocks",
@@ -109,16 +110,16 @@ export const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: "callout",
-    label: "Callout",
-    description: "Make writing stand out",
+    label: t("Callout"),
+    description: t("Make writing stand out"),
     keywords: ["note", "tip", "info", "warning", "alert", "box", "admonition", "important"],
     group: "Blocks",
     icon: "M3 3.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM5 6v.01M5 8v2.2M7.5 6.5h4.5M7.5 9.5h3",
   },
   {
     id: "divider",
-    label: "Divider",
-    description: "Separate sections",
+    label: t("Divider"),
+    description: t("Separate sections"),
     keywords: ["hr", "line", "separator", "rule", "---"],
     hint: "---",
     group: "Blocks",
@@ -126,8 +127,8 @@ export const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: "code",
-    label: "Code",
-    description: "A code block with highlighting",
+    label: t("Code"),
+    description: t("A code block with highlighting"),
     keywords: ["code", "snippet", "pre", "```"],
     hint: "```",
     group: "Blocks",
@@ -135,16 +136,16 @@ export const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: "table",
-    label: "Table",
-    description: "Rows and columns",
+    label: t("Table"),
+    description: t("Rows and columns"),
     keywords: ["grid", "rows", "columns", "spreadsheet"],
     group: "Media",
     icon: "M2.5 3.5h11v9h-11zM2.5 6.5h11M2.5 9.5h11M6.5 3.5v9",
   },
   {
     id: "image",
-    label: "Image",
-    description: "Embed an image by link",
+    label: t("Image"),
+    description: t("Embed an image by link"),
     keywords: ["picture", "photo", "img", "media"],
     group: "Media",
     icon: "M2.5 3.5h11v9h-11zM2.5 10.5l3-3 3 3 2-2 3 3M10 6h.01",
@@ -270,10 +271,10 @@ const svg = (d: string) =>
   `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 
 const GROUP_LABEL: Record<SlashItem["group"], string> = {
-  Basic: "Basic blocks",
-  Lists: "Lists",
-  Blocks: "Blocks",
-  Media: "Media",
+  Basic: t("Basic blocks"),
+  Lists: t("Lists"),
+  Blocks: t("Blocks"),
+  Media: t("Media"),
 };
 
 class SlashMenuView {

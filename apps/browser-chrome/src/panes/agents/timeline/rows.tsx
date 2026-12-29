@@ -18,6 +18,8 @@ import { tickTextContent } from "../tick.js";
 import { DiffView } from "./DiffView.js";
 import type { ThreadItem } from "../threadTypes.js";
 import { childItems, type ThreadState } from "../threadClient.js";
+import { locale, t as tr, tn } from "@melon/i18n";
+import { rich } from "../../../rich.js";
 
 export type Respond = (
   id: string,
@@ -126,9 +128,9 @@ export function Elapsed(props: {
 // ── Work items ──────────────────────────────────────────────────────────────────────────────────
 
 const STATUS_LABEL: Partial<Record<ThreadItem["status"], string>> = {
-  failed: "Failed",
-  declined: "Declined",
-  interrupted: "Stopped",
+  failed: tr("Failed"),
+  declined: tr("Declined"),
+  interrupted: tr("Stopped"),
 };
 
 function ItemIcon({ it }: { it: ThreadItem }): ReactNode {
@@ -197,7 +199,7 @@ export function CommandOutput(props: { item: ThreadItem }): ReactNode {
     const el = box.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [lines]);
-  if (!text) return running ? <div className="ag-cmdout ag-cmdout--wait">Waiting for output…</div> : null;
+  if (!text) return running ? <div className="ag-cmdout ag-cmdout--wait">{tr("Waiting for output…")}</div> : null;
   return (
     <div className="ag-codewrap">
       <pre
@@ -232,7 +234,7 @@ export function CommandOutput(props: { item: ThreadItem }): ReactNode {
 function CommandDetail({ it }: { it: ThreadItem }): ReactNode {
   const p = it.payload;
   const meta: string[] = [];
-  if (typeof p.exitCode === "number") meta.push(`Exit ${p.exitCode}`);
+  if (typeof p.exitCode === "number") meta.push(tr("Exit {exitCode}", { exitCode: p.exitCode }));
   if (typeof p.durationMs === "number") meta.push(formatElapsed(p.durationMs));
   return (
     <>
@@ -290,9 +292,7 @@ function EditDetail({ it }: { it: ThreadItem }): ReactNode {
         </pre>
       ) : null}
       {(p.changes ?? []).map((c) => (
-        <button key={c.path} className="ag-link" onClick={() => ctx.onOpen(shortPath(c.path, ctx.cwd))}>
-          Open {baseName(c.path)}
-        </button>
+        <button key={c.path} className="ag-link" onClick={() => ctx.onOpen(shortPath(c.path, ctx.cwd))}>{tr("Open {value}", { value: baseName(c.path) })}</button>
       ))}
     </>
   );
@@ -390,9 +390,7 @@ export const WorkItem = memo(function WorkItem({ it }: { it: ThreadItem }): Reac
               e.stopPropagation();
               ctx.stopTask!(it.itemId);
             }}
-          >
-            Stop
-          </span>
+          >{tr("Stop")}</span>
         )}
       </button>
       {showImages && <StepImages images={p.images} path={imagePath} />}
@@ -436,7 +434,7 @@ function ThoughtItem({ it }: { it: ThreadItem }): ReactNode {
   const live = isItemActive(it);
   const text = it.payload.text ?? "";
   const took = it.startedAt && it.completedAt ? it.completedAt - it.startedAt : 0;
-  const label = live ? "Thinking" : took >= 1000 ? `Thought for ${formatElapsed(took)}` : "Thought";
+  const label = live ? tr("Thinking") : took >= 1000 ? tr("Thought for {value}", { value: formatElapsed(took) }) : tr("Thought");
   const preview = (
     live
       ? (text
@@ -490,9 +488,7 @@ function WorkGroupRow({ row }: { row: Extract<TimelineRow, { kind: "work" }> }):
         </span>
         <span className="ag-work__summary">
           {row.folded && row.tookMs != null ? (
-            <>
-              Worked for {formatElapsed(row.tookMs)}
-              <span className="ag-work__verbs">{row.summary}</span>
+            <>{tr("Worked for {value}", { value: formatElapsed(row.tookMs) })}<span className="ag-work__verbs">{row.summary}</span>
             </>
           ) : row.live ? (
             <span className="ag-work__live">{row.summary}</span>
@@ -500,7 +496,7 @@ function WorkGroupRow({ row }: { row: Extract<TimelineRow, { kind: "work" }> }):
             row.summary
           )}
         </span>
-        {row.failed > 0 && <span className="ag-work__failed">{row.failed} failed</span>}
+        {row.failed > 0 && <span className="ag-work__failed">{tr("{failed} failed", { failed: row.failed })}</span>}
       </button>
       {!open && <GroupImages items={row.items} />}
       {open && (
@@ -544,7 +540,7 @@ function EarlierRow({ row }: { row: Extract<TimelineRow, { kind: "earlier" }> })
       <button
         className="ag-work__head"
         aria-expanded={open}
-        title="Rewound in the CLI: these messages are no longer part of the conversation."
+        title={tr("Rewound in the CLI: these messages are no longer part of the conversation.")}
         onClick={() => setOpen(!open)}
       >
         <span className={`ag-work__chev ${open ? "is-open" : ""}`}>
@@ -557,7 +553,7 @@ function EarlierRow({ row }: { row: Extract<TimelineRow, { kind: "earlier" }> })
           {row.items.map((it) =>
             it.type === "user_message" || it.type === "assistant_message" ? (
               <div key={it.itemId} className="ag-earlier__msg">
-                <span className="ag-earlier__who">{it.type === "user_message" ? "You" : "Agent"}</span>
+                <span className="ag-earlier__who">{it.type === "user_message" ? tr("You") : tr("Agent")}</span>
                 <span className="ag-earlier__text">{it.payload.text}</span>
               </div>
             ) : it.type === "divider" ? null : (
@@ -582,9 +578,7 @@ function TodoRow({ row }: { row: Extract<TimelineRow, { kind: "todo" }> }): Reac
           <LineIcon name="right" size={12} />
         </span>
         <StepGlyph icon="list" size={13} />
-        <span className="ag-work__summary">
-          Tasks {s.done}/{s.total}
-          {s.current && <span className="ag-work__verbs">{s.current}</span>}
+        <span className="ag-work__summary">{tr("Tasks {done}/{total}", { done: s.done, total: s.total })}{s.current && <span className="ag-work__verbs">{s.current}</span>}
         </span>
         <span className="ag-todo__bar" aria-hidden>
           <span style={{ width: `${s.total ? (s.done / s.total) * 100 : 0}%` }} />
@@ -616,7 +610,7 @@ function LiveRow({ row }: { row: Extract<TimelineRow, { kind: "live" }> }): Reac
           {!row.action && (
             <div className="ag-live__thinking">
               <span className={row.thought.live ? "ag-shimmer" : "ag-live__label"}>
-                {row.thought.live ? "Thinking" : "Thought"}
+                {row.thought.live ? tr("Thinking") : tr("Thought")}
               </span>
               {row.thought.startedAt && row.thought.live && (
                 <Elapsed className="ag-live__time" live since={row.thought.startedAt} />
@@ -637,9 +631,8 @@ function WaitingRow({ row }: { row: Extract<TimelineRow, { kind: "waiting" }> })
   const what = (k: string) => (k === "agent" ? "subagent" : k === "command" ? "command" : k === "monitor" ? "monitor" : "task");
   return (
     <div className="ag-working ag-waiting" aria-live="polite">
-      <span className="ag-shimmer">Waiting on {n} background {n === 1 ? "task" : "tasks"}</span>
-      <span className="ag-working__time">
-        for <Elapsed live since={row.since} />
+      <span className="ag-shimmer">{tn(n, "Waiting on {count} background task", "Waiting on {count} background tasks")}</span>
+      <span className="ag-working__time">{rich("for {time}", { time: <Elapsed live since={row.since} /> })}
       </span>
       <span className="ag-waiting__list">
         {row.tasks.slice(0, 4).map((t) => (
@@ -647,7 +640,7 @@ function WaitingRow({ row }: { row: Extract<TimelineRow, { kind: "waiting" }> })
             {t.label ?? `${what(t.kind)} ${t.id}`}
           </span>
         ))}
-        {n > 4 && <span className="ag-waiting__task">+{n - 4} more</span>}
+        {n > 4 && <span className="ag-waiting__task">{tr("+{value} more", { value: n - 4 })}</span>}
       </span>
     </div>
   );
@@ -657,16 +650,14 @@ function WaitingRow({ row }: { row: Extract<TimelineRow, { kind: "waiting" }> })
 function WorkingRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }): ReactNode {
   return (
     <div className="ag-working" aria-live="polite">
-      <span className="ag-shimmer">Working</span>
+      <span className="ag-shimmer">{tr("Working")}</span>
       {row.since && (
-        <span className="ag-working__time">
-          for <Elapsed live since={row.since} />
+        <span className="ag-working__time">{rich("for {time}", { time: <Elapsed live since={row.since} /> })}
         </span>
       )}
       {row.hint && <span className="ag-working__phase">{row.hint}</span>}
       <span className="ag-working__hint">
-        <kbd className="mln-kbd">esc</kbd> to stop
-      </span>
+        <kbd className="mln-kbd">esc</kbd>{" "}{tr("to stop")}</span>
     </div>
   );
 }
@@ -686,25 +677,22 @@ function FilesRow({ row }: { row: Extract<TimelineRow, { kind: "files" }> }): Re
           <span className={`ag-work__chev ${listOpen ? "is-open" : ""}`}>
             <LineIcon name="right" size={12} />
           </span>
-          {row.files.length} file{row.files.length === 1 ? "" : "s"} changed
-        </button>
+          {tn(row.files.length, "{count} file changed", "{count} files changed")}</button>
         <Counts add={add} del={del} />
         <span className="ag-spacer" />
         {listOpen && row.diff && (
           <button className="ag-link" onClick={() => setShowDiff(!showDiff)}>
-            {showDiff ? "Hide diff" : "Show diff"}
+            {showDiff ? tr("Hide diff") : tr("Show diff")}
           </button>
         )}
         <button
           className="ag-link"
-          title="What this turn changed, file by file"
+          title={tr("What this turn changed, file by file")}
           onClick={() => (ctx.onReviewTurn ? ctx.onReviewTurn(row.turn.turnId, null) : ctx.onReview(null))}
-        >
-          Review changes
-        </button>
+        >{tr("Review changes")}</button>
         {row.tree &&
           (ctx.reverted(row.turnIndex) ? (
-            <span className="ag-quiet">Reverted</span>
+            <span className="ag-quiet">{tr("Reverted")}</span>
           ) : confirm ? (
             <>
               <button
@@ -713,22 +701,16 @@ function FilesRow({ row }: { row: Extract<TimelineRow, { kind: "files" }> }): Re
                   setConfirm(false);
                   ctx.onRevert(row.turnIndex, row.tree);
                 }}
-              >
-                Undo this and later turns?
-              </button>
-              <button className="ag-link" onClick={() => setConfirm(false)}>
-                Cancel
-              </button>
+              >{tr("Undo this and later turns?")}</button>
+              <button className="ag-link" onClick={() => setConfirm(false)}>{tr("Cancel")}</button>
             </>
           ) : (
             <button
               className="ag-link"
               disabled={!ctx.canRevert(row.turnIndex)}
-              title="Put the files back the way they were before this turn"
+              title={tr("Put the files back the way they were before this turn")}
               onClick={() => setConfirm(true)}
-            >
-              Revert
-            </button>
+            >{tr("Revert")}</button>
           ))}
       </div>
       {listOpen && showDiff && row.diff && <DiffView diff={row.diff} />}
@@ -743,8 +725,8 @@ function FilesRow({ row }: { row: Extract<TimelineRow, { kind: "files" }> }): Re
           <LineIcon name={fileIconName(f.path)} size={14} />
           <span className="ag-files__name">{baseName(f.path)}</span>
           <span className="ag-files__dir">{dirOf(shortPath(f.path, ctx.cwd))}</span>
-          {f.kind === "create" && <span className="ag-tag">New</span>}
-          {f.kind === "delete" && <span className="ag-tag">Deleted</span>}
+          {f.kind === "create" && <span className="ag-tag">{tr("New")}</span>}
+          {f.kind === "delete" && <span className="ag-tag">{tr("Deleted")}</span>}
           <span className="ag-spacer" />
           <Counts add={f.add ?? 0} del={f.del ?? 0} />
         </button>
@@ -756,18 +738,18 @@ function FilesRow({ row }: { row: Extract<TimelineRow, { kind: "files" }> }): Re
 /** A message's time, day-aware ("4:42 PM", "Yesterday 4:42 PM", "Nov 3, 4:42 PM"); the full date on hover. */
 export function stampLabel(ms: number, now = Date.now()): string {
   const d = new Date(ms);
-  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const time = d.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
   const day = (x: Date): number => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(new Date(now)) - day(d)) / 86_400_000);
   if (days === 0) return time;
-  if (days === 1) return `Yesterday ${time}`;
+  if (days === 1) return tr("Yesterday {time}", { time });
   const sameYear = d.getFullYear() === new Date(now).getFullYear();
-  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) })}, ${time}`;
+  return `${d.toLocaleDateString(locale(), { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) })}, ${time}`;
 }
 
 function Stamp({ at, align }: { at?: number; align: "start" | "end" }): ReactNode {
   if (!at) return null;
-  const full = new Date(at).toLocaleString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+  const full = new Date(at).toLocaleString(locale(), { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
   return (
     <time className={`ag-stamp is-${align}`} dateTime={new Date(at).toISOString()} title={full}>
       {stampLabel(at)}
@@ -779,7 +761,7 @@ function UserRow({ row }: { row: Extract<TimelineRow, { kind: "user" }> }): Reac
   const ctx = useTl();
   const t = row.turn;
   // External turns sit under their own divider ("3 messages added in Claude Code"), so they need no badge.
-  const badge = t.origin === "mcp" ? "Sent by an agent" : t.origin === "continuation" ? "Continue" : null;
+  const badge = t.origin === "mcp" ? tr("Sent by an agent") : t.origin === "continuation" ? tr("Continue") : null;
   // Steers that have their own row further down the turn aren't repeated here.
   const chips = (t.steers ?? []).filter((s) => !row.inline?.includes(s.uuid));
   return (
@@ -795,7 +777,7 @@ function UserRow({ row }: { row: Extract<TimelineRow, { kind: "user" }> }): Reac
           {chips.map((s) => (
             <span key={s.uuid} className={`ag-steer is-${s.status}`} title={s.text}>
               <span className="ag-steer__label">
-                {s.status === "delivered" ? "Steered" : s.status === "sent" ? "Steering" : "Became the next message"}
+                {s.status === "delivered" ? tr("Steered") : s.status === "sent" ? tr("Steering") : tr("Became the next message")}
               </span>
               <span className="ag-steer__text">{s.text}</span>
             </span>
@@ -809,7 +791,7 @@ function UserRow({ row }: { row: Extract<TimelineRow, { kind: "user" }> }): Reac
 /** A message sent into the running turn, at the point the agent read it. */
 function SteerRow({ row }: { row: Extract<TimelineRow, { kind: "steer" }> }): ReactNode {
   const ctx = useTl();
-  const label = row.status === "sent" ? "Steering" : row.status === "unread" ? "Became the next message" : "Steered";
+  const label = row.status === "sent" ? tr("Steering") : row.status === "unread" ? tr("Became the next message") : tr("Steered");
   return (
     <div className={`ag-userrow ag-steerrow is-${row.status}`}>
       {row.first && <span className="ag-origin">{label}</span>}
@@ -836,14 +818,13 @@ function PlanRow({ row }: { row: Extract<TimelineRow, { kind: "plan" }> }): Reac
   const outcome = !decision
     ? null
     : decision.decision === "allow"
-      ? "Approved"
+      ? tr("Approved")
       : decision.reason
-        ? `Changes asked: ${decision.reason}`
-        : "Not approved";
+        ? tr("Changes asked: {reason}", { reason: decision.reason })
+        : tr("Not approved");
   return (
     <div className="ag-approve ag-planreview ag-plancard">
-      <div className="ag-ask__h">
-        Plan{outcome && <span className="ag-plancard__outcome"> · {outcome}</span>}
+      <div className="ag-ask__h">{tr("Plan")}{outcome && <span className="ag-plancard__outcome"> · {outcome}</span>}
       </div>
       <div className="ag-planreview__body">
         <AssistantText text={plan} onOpen={ctx.onOpen} />
@@ -865,7 +846,7 @@ class RowBoundary extends Component<{ row: TimelineRow; children: ReactNode }, {
     if (this.state.failed && prev.row !== this.props.row) this.setState({ failed: false });
   }
   override render(): ReactNode {
-    return this.state.failed ? <div className="ag-quiet ag-rowfail">This part of the conversation couldn't be shown.</div> : this.props.children;
+    return this.state.failed ? <div className="ag-quiet ag-rowfail">{tr("This part of the conversation couldn't be shown.")}</div> : this.props.children;
   }
 }
 
@@ -892,8 +873,8 @@ function TimelineRowBody({ row }: { row: TimelineRow }): ReactNode {
             {ctx.onFork && (
               <button
                 className="ag-answer__fork"
-                aria-label="Fork from here"
-                title="Fork from here: a new session with the conversation up to this reply"
+                aria-label={tr("Fork from here")}
+                title={tr("Fork from here: a new session with the conversation up to this reply")}
                 onClick={() => ctx.onFork?.(row.item.itemId)}
               >
                 <LineIcon name="branch" size={14} />
@@ -954,9 +935,9 @@ function TimelineRowBody({ row }: { row: TimelineRow }): ReactNode {
           <span>
             {row.text ?? (
               <>
-                {row.count} message{row.count === 1 ? "" : "s"} added in {row.label}
+                {tn(row.count, "{count} message added in {app}", "{count} messages added in {app}", { app: row.label })}
                 {row.turn.startedAt
-                  ? ` · ${new Date(row.turn.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+                  ? ` · ${new Date(row.turn.startedAt).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" })}`
                   : ""}
               </>
             )}
@@ -968,7 +949,7 @@ function TimelineRowBody({ row }: { row: TimelineRow }): ReactNode {
     case "notice": {
       const p = row.item.payload;
       return p.failure ? (
-        <FailureCard text={p.text ?? "The turn failed."} failure={p.failure} rowKey={row.key} />
+        <FailureCard text={p.text ?? tr("The turn failed.")} failure={p.failure} rowKey={row.key} />
       ) : (
         <div className="ag-notice">{p.text}</div>
       );

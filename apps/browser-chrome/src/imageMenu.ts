@@ -4,6 +4,7 @@
  * pane that handles the click itself (the Files preview) calls preventDefault first and is left alone.
  */
 import { nativeMenu, type MenuItem } from "./nativeMenu.js";
+import { t } from "@melon/i18n";
 
 /** An image as a PNG-able blob (data:, blob: and same-origin/CORS-open URLs). */
 async function imageBlob(img: HTMLImageElement): Promise<Blob> {
@@ -90,9 +91,9 @@ async function onContextMenu(ev: MouseEvent): Promise<void> {
   const path = img.dataset.path;
   const remote = /^https?:/i.test(src);
   const items: MenuItem[] = [
-    { id: "copy", label: "Copy Image" },
-    { id: "save", label: "Save Image As…" },
-    ...(path ? [{ id: "path", label: "Copy Image Path" } as MenuItem] : remote ? [{ id: "addr", label: "Copy Image Address" } as MenuItem] : []),
+    { id: "copy", label: t("Copy Image") },
+    { id: "save", label: t("Save Image As…") },
+    ...(path ? [{ id: "path", label: t("Copy Image Path") } as MenuItem] : remote ? [{ id: "addr", label: t("Copy Image Address") } as MenuItem] : []),
   ];
   const pick = await nativeMenu(items, ev.clientX, ev.clientY);
   try {
@@ -104,7 +105,7 @@ async function onContextMenu(ev: MouseEvent): Promise<void> {
     else if (pick === "addr") await navigator.clipboard.writeText(src);
   } catch (err) {
     console.warn("image menu failed", err);
-    window.alert(`Couldn't ${pick === "save" ? "save" : "copy"} the image: ${err instanceof Error ? err.message : String(err)}`);
+    window.alert(t(pick === "save" ? "Couldn't save the image: {error}" : "Couldn't copy the image: {error}", { error: err instanceof Error ? err.message : String(err) }));
   }
 }
 

@@ -43,6 +43,7 @@ import {
   unwrapAtStart,
 } from "./keys.js";
 import { pasteBecomesAttachment } from "./drafts.js";
+import { t } from "@melon/i18n";
 
 export interface ComposerHandle {
   focus(): void;
@@ -165,8 +166,8 @@ function MenuView(props: { menu: MenuState; onPick: (i: number) => void; onHover
     else el.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
   }, [menu.sel, menu.items]);
   return (
-    <div ref={list} className="ag-suggest mln-pop" role="listbox" aria-label={menu.kind === "slash" ? "Commands" : "Files"}>
-      {menu.kind === "mention" && <div className="mln-pop__label">Files</div>}
+    <div ref={list} className="ag-suggest mln-pop" role="listbox" aria-label={menu.kind === "slash" ? t("Commands") : t("Files")}>
+      {menu.kind === "mention" && <div className="mln-pop__label">{t("Files")}</div>}
       {menu.kind === "slash" &&
         menu.items.map((s, i) => (
           <button
@@ -266,7 +267,7 @@ const RichComposer = forwardRef<ComposerHandle, ComposerProps>(function RichComp
     editorProps: {
       attributes: {
         class: "cmp",
-        "aria-label": props.ariaLabel ?? "Message",
+        "aria-label": props.ariaLabel ?? t("Message"),
         role: "textbox",
         "aria-multiline": "true",
         spellcheck: "true",
@@ -526,7 +527,7 @@ const PlainComposer = forwardRef<ComposerHandle, ComposerProps>(function PlainCo
         ref={ta}
         value={value}
         rows={1}
-        aria-label={props.ariaLabel ?? "Message"}
+        aria-label={props.ariaLabel ?? t("Message")}
         placeholder={props.placeholder}
         onChange={(e) => {
           setValue(e.target.value);
@@ -607,13 +608,13 @@ export const COMPOSER_CSS = `
 .cmp h1,.cmp h2,.cmp h3,.cmp h4,.cmp h5,.cmp h6{margin:2px 0;font-weight:650;line-height:1.35;color:var(--text)}
 .cmp h1{font-size:19px}.cmp h2{font-size:17px}.cmp h3{font-size:15px}.cmp h4,.cmp h5,.cmp h6{font-size:14px}
 .cmp-hmark{color:var(--text-faint);font-weight:500;user-select:none}
-.cmp blockquote{margin:2px 0;padding-left:10px;border-left:2px solid var(--accent-line);color:var(--text-muted)}
-.cmp ul,.cmp ol{margin:0;padding-left:22px}
+.cmp blockquote{margin:2px 0;padding-inline-start:10px;border-inline-start:2px solid var(--accent-line);color:var(--text-muted)}
+.cmp ul,.cmp ol{margin:0;padding-inline-start:22px}
 .cmp ul{list-style:disc}
 .cmp ul ul{list-style:circle}
 .cmp li{margin:0}
 .cmp li::marker{color:var(--text-muted)}
-.cmp ul[data-type="taskList"]{list-style:none;padding-left:4px}
+.cmp ul[data-type="taskList"]{list-style:none;padding-inline-start:4px}
 .cmp ul[data-type="taskList"] li{display:flex;align-items:flex-start;gap:7px}
 .cmp ul[data-type="taskList"] li>label{flex:none;margin-top:4px;display:inline-flex}
 .cmp ul[data-type="taskList"] li>label input{margin:0;width:13px;height:13px;accent-color:var(--accent)}
@@ -622,7 +623,7 @@ export const COMPOSER_CSS = `
 .cmp hr{border:0;border-top:1px solid var(--border-strong);margin:9px 0}
 .cmp hr.ProseMirror-selectednode{border-top-color:var(--accent)}
 .cmp pre{position:relative;margin:4px 0;padding:8px 10px;border-radius:8px;background:var(--bg-sunken);box-shadow:inset 0 0 0 .5px var(--border);font:12.5px/1.5 var(--font-mono);white-space:pre;overflow-x:auto}
-.cmp pre[data-lang]::after{content:attr(data-lang);position:absolute;top:4px;right:8px;font:500 10.5px/1 var(--font-ui);color:var(--text-faint);text-transform:none}
+.cmp pre[data-lang]::after{content:attr(data-lang);position:absolute;top:4px;inset-inline-end:8px;font:500 10.5px/1 var(--font-ui);color:var(--text-faint);text-transform:none}
 .cmp pre code{font:inherit;background:none;padding:0}
 .cmp-b{font-weight:650}
 .cmp-i{font-style:italic}

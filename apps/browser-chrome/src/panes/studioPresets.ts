@@ -8,6 +8,7 @@
 import type { BgSpec } from "./studioBackgrounds.js";
 import { studioFont } from "./studioFonts.js";
 import type { ShadowLevel, StudioStyle, TextInk } from "./studioStyle.js";
+import { t } from "@melon/i18n";
 
 export interface LookPreset {
   id: string;
@@ -32,7 +33,7 @@ const L = (x: LookPreset): LookPreset => x;
 export const LOOKS: LookPreset[] = [
   L({
     id: "none",
-    name: "None",
+    name: t("None"),
     bg: "standard-none",
     padding: 0,
     radius: 0,
@@ -43,7 +44,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "sonoma",
-    name: "Sonoma",
+    name: t("Sonoma"),
     bg: "energy-sonoma",
     padding: 72,
     radius: 14,
@@ -56,7 +57,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "aurora",
-    name: "Aurora",
+    name: t("Aurora"),
     bg: "energy-aurora",
     padding: 80,
     radius: 16,
@@ -69,7 +70,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "glacier",
-    name: "Glacier",
+    name: t("Glacier"),
     bg: "energy-glacier",
     padding: 72,
     radius: 14,
@@ -82,7 +83,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "peach",
-    name: "Peach",
+    name: t("Peach"),
     bg: "radiant-peach",
     padding: 84,
     radius: 18,
@@ -95,7 +96,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "nebula",
-    name: "Nebula",
+    name: t("Nebula"),
     bg: "radiant-nebula",
     padding: 76,
     radius: 14,
@@ -108,7 +109,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "golden",
-    name: "Golden hour",
+    name: t("Golden hour"),
     bg: "sunset-golden",
     padding: 88,
     radius: 16,
@@ -121,7 +122,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "dusk",
-    name: "Dusk",
+    name: t("Dusk"),
     bg: "sunset-dusk",
     padding: 80,
     radius: 14,
@@ -134,7 +135,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "ember",
-    name: "Ember",
+    name: t("Ember"),
     bg: "dither-ember",
     padding: 72,
     radius: 10,
@@ -147,7 +148,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "lake",
-    name: "Moonlit lake",
+    name: t("Moonlit lake"),
     bg: "pixel-lake",
     padding: 84,
     radius: 12,
@@ -160,7 +161,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "city",
-    name: "Neon city",
+    name: t("Neon city"),
     bg: "pixel-city",
     padding: 84,
     radius: 12,
@@ -173,7 +174,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "alpine",
-    name: "Alpine dawn",
+    name: t("Alpine dawn"),
     bg: "pixel-alpine",
     padding: 84,
     radius: 12,
@@ -186,7 +187,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "paper",
-    name: "Paper",
+    name: t("Paper"),
     bg: "standard-custom",
     padding: 64,
     radius: 12,
@@ -199,7 +200,7 @@ export const LOOKS: LookPreset[] = [
   }),
   L({
     id: "carbon",
-    name: "Carbon",
+    name: t("Carbon"),
     bg: "standard-carbon",
     padding: 64,
     radius: 12,

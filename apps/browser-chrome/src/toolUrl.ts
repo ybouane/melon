@@ -72,6 +72,8 @@ export function openToolPage(url: string, ev?: OpenModifiers | null): void {
 export interface PageContext {
   spaceId?: string;
   theme?: "light" | "dark";
+  /** The language code the shell shows (docs/I18N.md). */
+  language?: string;
 }
 
 export function pageContext(): PageContext | null {

@@ -9,15 +9,14 @@ import { describeTool, type PlanStep } from "../agentModel.js";
 import { openTerminalRunning } from "../../toolUrl.js";
 import { AssistantText } from "./markdown.js";
 import { SHIELD_SVG } from "./ui.js";
+import { t } from "@melon/i18n";
 
 /** An inline approval: what the agent wants to do, in words, with the detail one click away. */
 export function PlanList(props: { steps: PlanStep[]; explanation?: string }): ReactNode {
   const done = props.steps.filter((s) => s.status === "completed").length;
   return (
-    <div className="ag-plan" aria-label="Plan">
-      <div className="ag-plan__head">
-        Plan{" "}
-        <span className="ag-plan__count">
+    <div className="ag-plan" aria-label={t("Plan")}>
+      <div className="ag-plan__head">{t("Plan")}{" "}<span className="ag-plan__count">
           {done}/{props.steps.length}
         </span>
       </div>
@@ -54,35 +53,28 @@ export function Approval(props: {
   const allowRef = useRef<HTMLButtonElement>(null);
   useEffect(() => allowRef.current?.focus(), []);
   return (
-    <div className="ag-approve" role="alertdialog" aria-label="Permission needed">
+    <div className="ag-approve" role="alertdialog" aria-label={t("Permission needed")}>
       <div className="ag-approve__head">
         <span className="ag-approve__ic" dangerouslySetInnerHTML={{ __html: SHIELD_SVG }} />
-        <span className="ag-approve__q">
-          Allow the agent to <strong>{d.ask}</strong>
+        <span className="ag-approve__q">{t("Allow the agent to")}{" "}<strong>{d.ask}</strong>
           {d.target && <span className="ag-approve__target"> {d.target}</span>}?
         </span>
       </div>
       {props.reason && <div className="ag-approve__reason">{props.reason}</div>}
       {argsText && (
         <button className="ag-link ag-approve__more" onClick={() => setDetail((x) => !x)}>
-          {detail ? "Hide details" : "Show details"}
+          {detail ? t("Hide details") : t("Show details")}
         </button>
       )}
       {detail && <pre className="ag-code">{argsText}</pre>}
       <div className="ag-approve__actions">
-        <button className="mln-btn mln-btn--ghost" onClick={() => props.onRespond(props.id, false)}>
-          Deny
-        </button>
+        <button className="mln-btn mln-btn--ghost" onClick={() => props.onRespond(props.id, false)}>{t("Deny")}</button>
         <button
           className="mln-btn mln-btn--ghost"
-          title="Don't ask again for this kind of action this session"
+          title={t("Don't ask again for this kind of action this session")}
           onClick={() => props.onRespond(props.id, true, true)}
-        >
-          Always allow
-        </button>
-        <button ref={allowRef} className="mln-btn mln-btn--primary" onClick={() => props.onRespond(props.id, true)}>
-          Allow
-        </button>
+        >{t("Always allow")}</button>
+        <button ref={allowRef} className="mln-btn mln-btn--primary" onClick={() => props.onRespond(props.id, true)}>{t("Allow")}</button>
       </div>
     </div>
   );
@@ -104,8 +96,8 @@ export function PlanReview(props: {
   const [revising, setRevising] = useState(false);
   const [note, setNote] = useState("");
   return (
-    <div className="ag-approve ag-planreview" role="group" aria-label="Review the plan">
-      <div className="ag-ask__h">Plan</div>
+    <div className="ag-approve ag-planreview" role="group" aria-label={t("Review the plan")}>
+      <div className="ag-ask__h">{t("Plan")}</div>
       <div className="ag-planreview__body">
         <AssistantText text={props.plan} onOpen={props.onOpen} />
       </div>
@@ -113,7 +105,7 @@ export function PlanReview(props: {
         <input
           className="ag-ask__other"
           autoFocus
-          placeholder="What should change?"
+          placeholder={t("What should change?")}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           onKeyDown={(e) =>
@@ -128,22 +120,18 @@ export function PlanReview(props: {
             revising ? props.onRespond(props.id, false, false, undefined, note.trim() || undefined) : setRevising(true)
           }
         >
-          {revising ? "Send feedback" : "Keep planning"}
+          {revising ? t("Send feedback") : t("Keep planning")}
         </button>
         <button
           className="mln-btn mln-btn--ghost"
-          title="Start building; keep asking before edits"
+          title={t("Start building; keep asking before edits")}
           onClick={() => props.onRespond(props.id, true, false, { mode: ["default"] })}
-        >
-          Build, ask first
-        </button>
+        >{t("Build, ask first")}</button>
         <button
           className="mln-btn mln-btn--primary"
-          title="Start building and accept file edits automatically"
+          title={t("Start building and accept file edits automatically")}
           onClick={() => props.onRespond(props.id, true, true, { mode: ["acceptEdits"] })}
-        >
-          Build
-        </button>
+        >{t("Build")}</button>
       </div>
     </div>
   );
@@ -169,7 +157,7 @@ export function QuestionCard(props: {
   if (props.answered) {
     const a = props.answered;
     return (
-      <div className="ag-ask ag-ask--done" role="group" aria-label="The agent's question, answered">
+      <div className="ag-ask ag-ask--done" role="group" aria-label={t("The agent's question, answered")}>
         {props.questions.map((q) => {
           // Claude records an answer as one string ("a, b"); Melon's own answers are lists.
           const raw: unknown = a.answers[q.id] ?? a.answers[q.question];
@@ -182,7 +170,7 @@ export function QuestionCard(props: {
                 {got.length ? (
                   q.secret ? "••••••" : got.join(", ")
                 ) : (
-                  <span className="ag-quiet">{a.skipped ? "Skipped" : "No answer yet"}</span>
+                  <span className="ag-quiet">{a.skipped ? t("Skipped") : t("No answer yet")}</span>
                 )}
               </div>
             </div>
@@ -207,7 +195,7 @@ export function QuestionCard(props: {
   const submit = () =>
     props.onRespond(props.id, true, false, Object.fromEntries(props.questions.map((q) => [q.id, answerFor(q)])));
   return (
-    <div className="ag-ask" role="group" aria-label="The agent has a question">
+    <div className="ag-ask" role="group" aria-label={t("The agent has a question")}>
       {props.questions.map((q) => (
         <div key={q.id} className="ag-ask__q">
           {q.header && <div className="ag-ask__h">{q.header}</div>}
@@ -235,7 +223,7 @@ export function QuestionCard(props: {
             <input
               className="ag-ask__other"
               type={q.secret ? "password" : "text"}
-              placeholder="Or type your own answer"
+              placeholder={t("Or type your own answer")}
               value={other[q.id] ?? ""}
               onChange={(e) => {
                 setOther((x) => ({ ...x, [q.id]: e.target.value }));
@@ -249,14 +237,10 @@ export function QuestionCard(props: {
       <div className="ag-approve__actions">
         <button
           className="mln-btn mln-btn--ghost"
-          title="Let the agent decide"
+          title={t("Let the agent decide")}
           onClick={() => props.onRespond(props.id, false)}
-        >
-          Skip
-        </button>
-        <button className="mln-btn mln-btn--primary" disabled={!ready} onClick={submit}>
-          Send answer
-        </button>
+        >{t("Skip")}</button>
+        <button className="mln-btn mln-btn--primary" disabled={!ready} onClick={submit}>{t("Send answer")}</button>
       </div>
     </div>
   );
@@ -284,22 +268,22 @@ export function FailureCard({ text, failure, rowKey }: { text: string; failure: 
   };
   let fix: { label: string; run: () => void; title?: string } | null = null;
   if (failure.action === "signin" && pl?.auth === "browser")
-    fix = { label: "Sign In", run: () => own.run(pl.id, "signIn") };
+    fix = { label: t("Sign In"), run: () => own.run(pl.id, "signIn") };
   else if (failure.action === "install" && pl?.managedInstall)
-    fix = { label: "Install", run: () => own.run(pl.id, "install") };
+    fix = { label: t("Install"), run: () => own.run(pl.id, "install") };
   else if (failure.action === "signin" && pl?.authHint)
-    fix = { label: "Sign In", title: `Runs ${pl.authHint}`, run: () => runInTerminal(pl.authHint!) };
+    fix = { label: t("Sign In"), title: t("Runs {authHint}", { authHint: pl.authHint }), run: () => runInTerminal(pl.authHint!) };
   else if (failure.action === "install" && pl?.installHint)
     fix = {
-      label: pl.auth === "oauth" && pl.authHint ? "Install and Sign In" : "Install",
-      title: `Runs ${pl.installHint}`,
+      label: pl.auth === "oauth" && pl.authHint ? t("Install and Sign In") : t("Install"),
+      title: t("Runs {installHint}", { installHint: pl.installHint }),
       run: () => runInTerminal(installAndSignIn(pl)),
     };
   else if (failure.action === "update" && pl?.updateHint)
-    fix = { label: `Update ${pl.label}`, title: `Runs ${pl.updateHint}`, run: () => runInTerminal(pl.updateHint!) };
+    fix = { label: t("Update {label}", { label: pl.label }), title: t("Runs {updateHint}", { updateHint: pl.updateHint }), run: () => runInTerminal(pl.updateHint!) };
   else if (failure.action === "reconnect" && spaceId)
     fix = {
-      label: "Reconnect",
+      label: t("Reconnect"),
       run: () => {
         setBusy(true);
         void client
@@ -317,13 +301,11 @@ export function FailureCard({ text, failure, rowKey }: { text: string; failure: 
         {own.error && <div className="ag-fail__detail">{own.error}</div>}
       </div>
       {retry && retry.key === rowKey && (
-        <button className="mln-btn mln-btn--ghost ag-fail__btn" title="Once you're signed in, send the same message again" onClick={retry.run}>
-          Send Again
-        </button>
+        <button className="mln-btn mln-btn--ghost ag-fail__btn" title={t("Once you're signed in, send the same message again")} onClick={retry.run}>{t("Send Again")}</button>
       )}
       {fix && (
         <button className="mln-btn mln-btn--primary ag-fail__btn" title={fix.title} disabled={busy || Boolean(own.busy)} onClick={fix.run}>
-          {busy ? "Connecting…" : own.busy === "install" ? "Installing…" : fix.label}
+          {busy ? t("Connecting…") : own.busy === "install" ? t("Installing…") : fix.label}
         </button>
       )}
     </div>
@@ -361,7 +343,7 @@ export function installAndSignIn(pl: PlatformInfo): string {
   // Claude's installer puts it in ~/.local/bin, which this shell may not have on its PATH yet.
   const native = cmd.includes("claude.ai/install");
   const auth = signIn && native ? (ps ? `& "$env:USERPROFILE\\.local\\bin\\claude.exe" auth login` : `"$HOME/.local/bin/claude" auth login`) : signIn;
-  const noNpm = `Installing ${pl.label} needs Node.js (npm): get it from https://nodejs.org, then try again.`;
+  const noNpm = t("Installing {label} needs Node.js (npm): get it from https://nodejs.org, then try again.", { label: pl.label });
   if (ps) {
     // Windows PowerShell 5.1: no `&&`; `$?` says whether the last command worked.
     const run = auth ? `${cmd}; if ($?) { ${auth} }` : cmd;

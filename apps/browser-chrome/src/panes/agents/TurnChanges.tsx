@@ -12,6 +12,7 @@ import { parsePatch } from "../gitModel.js";
 import { stampLabel } from "./timeline/rows.js";
 import type { FileChangeEntry } from "./threadTypes.js";
 import { Counts, dirOf } from "./ui.js";
+import { t as tr } from "@melon/i18n";
 
 export interface TurnDiff {
   turnId: string;
@@ -68,7 +69,7 @@ export function TurnChangesPanel(props: {
       parsed.find((f) => samePath(f.path, props.focus!)) ?? (entry?.diff ? parsePatch(entry.diff)[0] : undefined);
     const data: DiffData = { kind: "ready", files: file ? [file] : [] };
     return (
-      <aside className="ag-changes" aria-label={`Turn ${turn.number} changes`}>
+      <aside className="ag-changes" aria-label={tr("Turn {number} changes", { number: turn.number })}>
         <FileDiffPanel
           path={file?.path ?? shortPath(props.focus, props.cwd)}
           deleted={entry?.kind === "delete"}
@@ -92,12 +93,12 @@ export function TurnChangesPanel(props: {
   }
 
   return (
-    <aside className="ag-changes" aria-label={`Turn ${turn.number} changes`}>
+    <aside className="ag-changes" aria-label={tr("Turn {number} changes", { number: turn.number })}>
       <div className="mln-bar">
         <button
           className="mln-icon-btn ag-iconbtn"
-          title="Previous turn with changes"
-          aria-label="Previous turn with changes"
+          title={tr("Previous turn with changes")}
+          aria-label={tr("Previous turn with changes")}
           disabled={at === 0}
           onClick={() => step(-1)}
         >
@@ -105,20 +106,18 @@ export function TurnChangesPanel(props: {
         </button>
         <button
           className="mln-icon-btn ag-iconbtn"
-          title="Next turn with changes"
-          aria-label="Next turn with changes"
+          title={tr("Next turn with changes")}
+          aria-label={tr("Next turn with changes")}
           disabled={at === props.turns.length - 1}
           onClick={() => step(1)}
         >
           <LineIcon name="right" />
         </button>
-        <span className="ag-changes__title">Turn {turn.number}</span>
+        <span className="ag-changes__title">{tr("Turn {number}", { number: turn.number })}</span>
         <Counts add={add} del={del} />
         <span className="mln-bar__spacer" />
-        <button className="ag-link" onClick={props.onAll} title="Everything that differs from the last commit">
-          All changes
-        </button>
-        <button className="mln-icon-btn ag-iconbtn" title="Close" aria-label="Close changes" onClick={props.onClose}>
+        <button className="ag-link" onClick={props.onAll} title={tr("Everything that differs from the last commit")}>{tr("All changes")}</button>
+        <button className="mln-icon-btn ag-iconbtn" title={tr("Close")} aria-label={tr("Close changes")} onClick={props.onClose}>
           <LineIcon name="close" />
         </button>
       </div>
@@ -134,16 +133,14 @@ export function TurnChangesPanel(props: {
             <LineIcon name={fileIconName(f.path)} size={14} />
             <span className="ag-files__name">{baseName(f.path)}</span>
             <span className="ag-files__dir">{dirOf(shortPath(f.path, props.cwd))}</span>
-            {f.kind === "create" && <span className="ag-tag">New</span>}
-            {f.kind === "delete" && <span className="ag-tag">Deleted</span>}
+            {f.kind === "create" && <span className="ag-tag">{tr("New")}</span>}
+            {f.kind === "delete" && <span className="ag-tag">{tr("Deleted")}</span>}
             <span className="ag-spacer" />
             <Counts add={f.add ?? 0} del={f.del ?? 0} />
           </button>
         ))}
         {!turn.diff && !turn.files.some((f) => f.diff) && (
-          <div className="ag-turnchanges__note">
-            This turn's diff wasn't kept, only which files it edited. Open a file, or see All changes.
-          </div>
+          <div className="ag-turnchanges__note">{tr("This turn's diff wasn't kept, only which files it edited. Open a file, or see All changes.")}</div>
         )}
       </div>
     </aside>

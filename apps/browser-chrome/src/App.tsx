@@ -11,6 +11,7 @@ import { Omnibar } from "./chrome/Omnibar.js";
 import { Sidebar } from "./chrome/Sidebar.js";
 import { StatusBar } from "./chrome/StatusBar.js";
 import { useApp } from "./store.js";
+import { t } from "@melon/i18n";
 
 export function App(): ReactNode {
   const connected = useConnected();
@@ -22,11 +23,11 @@ export function App(): ReactNode {
       <div className="content">
         <Omnibar />
         {!connected ? (
-          <EmptyState title="Connecting to the Core…" hint="Start it with `pnpm dev:core` (ws://127.0.0.1:8787)." />
+          <EmptyState title={t("Connecting to the Core…")} hint={t("Start it with `pnpm dev:core` (ws://127.0.0.1:8787).")} />
         ) : spaces.length === 0 ? (
           <EmptyState
-            title="No Spaces yet"
-            hint="Create one from the sidebar — a Space is a project (usually a folder)."
+            title={t("No Spaces yet")}
+            hint={t("Create one from the sidebar — a Space is a project (usually a folder).")}
           />
         ) : (
           <ContentArea />

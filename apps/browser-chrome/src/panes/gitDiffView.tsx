@@ -14,6 +14,7 @@ import {
   splitRows,
   type DiffRow,
 } from "./gitModel.js";
+import { locale, t } from "@melon/i18n";
 
 export type DiffView = "unified" | "split";
 export type OpenFile = (path: string, line?: number) => void;
@@ -47,7 +48,7 @@ export function EmptyState(props: {
 export function PathLabel(props: { path: string; oldPath?: string }): ReactNode {
   const { name, dir } = splitPath(props.path);
   return (
-    <span className="git-path" title={props.oldPath ? `${props.oldPath} to ${props.path}` : props.path}>
+    <span className="git-path" title={props.oldPath ? t("{oldPath} to {path}", { oldPath: props.oldPath, path: props.path }) : props.path}>
       {props.oldPath && (
         <>
           <span className="git-path__dir">{splitPath(props.oldPath).name}</span>
@@ -130,15 +131,15 @@ function FileBody(props: { file: GitFileDiff; view: DiffView; openable: boolean;
     const line = (e.target as HTMLElement).closest<HTMLElement>(".gd-no.is-link")?.dataset.line;
     if (line) onOpen(file.path, Number(line));
   };
-  const openAction = openable ? { action: "Open in editor", onAction: () => onOpen(file.path) } : {};
+  const openAction = openable ? { action: t("Open in editor"), onAction: () => onOpen(file.path) } : {};
   if (looksBinary(file))
-    return <EmptyState icon="file" title="Binary file" hint="There is no text diff to show." {...openAction} />;
+    return <EmptyState icon="file" title={t("Binary file")} hint={t("There is no text diff to show.")} {...openAction} />;
   if (file.hunks.length === 0)
     return (
       <EmptyState
         icon="file"
-        title={file.oldPath ? "Renamed with no content changes" : "No content changes"}
-        hint={file.oldPath ? undefined : "This file may be empty, or only its mode changed."}
+        title={file.oldPath ? t("Renamed with no content changes") : t("No content changes")}
+        hint={file.oldPath ? undefined : t("This file may be empty, or only its mode changed.")}
       />
     );
   if (isTooLarge(file) && !forced) {
@@ -146,9 +147,9 @@ function FileBody(props: { file: GitFileDiff; view: DiffView; openable: boolean;
     return (
       <EmptyState
         icon="diff"
-        title="This diff is large"
-        hint={`${lines.toLocaleString()} changed lines may be slow to show.`}
-        action="Show it anyway"
+        title={t("This diff is large")}
+        hint={t("{lines} changed lines may be slow to show.", { lines: lines.toLocaleString(locale()) })}
+        action={t("Show it anyway")}
         onAction={() => setForced(true)}
       />
     );
@@ -187,8 +188,8 @@ function CommitFile(props: { file: GitFileDiff; view: DiffView; startOpen: boole
         <button
           className="git-act"
           aria-expanded={open}
-          title={open ? "Collapse" : "Expand"}
-          aria-label={open ? "Collapse" : "Expand"}
+          title={open ? t("Collapse") : t("Expand")}
+          aria-label={open ? t("Collapse") : t("Expand")}
           onClick={() => setOpen(!open)}
         >
           <LineIcon name={open ? "down" : "right"} size={14} />
@@ -198,8 +199,8 @@ function CommitFile(props: { file: GitFileDiff; view: DiffView; startOpen: boole
         <Counts add={stats.add} del={stats.del} />
         <button
           className="git-act"
-          title="Open in editor"
-          aria-label="Open in editor"
+          title={t("Open in editor")}
+          aria-label={t("Open in editor")}
           onClick={() => props.onOpen(file.path, firstChangedLine(file))}
         >
           <LineIcon name="open" size={14} />
@@ -223,12 +224,12 @@ export function DiffSkeleton(): ReactNode {
 
 export function ViewToggle(props: { view: DiffView; onChange: (v: DiffView) => void }): ReactNode {
   return (
-    <div className="mln-segmented git-seg git-seg--icons" role="group" aria-label="Diff layout">
+    <div className="mln-segmented git-seg git-seg--icons" role="group" aria-label={t("Diff layout")}>
       <button
         className={props.view === "unified" ? "is-on" : ""}
         aria-pressed={props.view === "unified"}
-        title="Unified"
-        aria-label="Unified"
+        title={t("Unified")}
+        aria-label={t("Unified")}
         onClick={() => props.onChange("unified")}
       >
         <LineIcon name="unified" size={14} />
@@ -236,8 +237,8 @@ export function ViewToggle(props: { view: DiffView; onChange: (v: DiffView) => v
       <button
         className={props.view === "split" ? "is-on" : ""}
         aria-pressed={props.view === "split"}
-        title="Side by side"
-        aria-label="Side by side"
+        title={t("Side by side")}
+        aria-label={t("Side by side")}
         onClick={() => props.onChange("split")}
       >
         <LineIcon name="split" size={14} />
@@ -250,7 +251,7 @@ export type DiffData =
   { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; files: GitFileDiff[] };
 
 const BackButton = (props: { onBack: () => void }): ReactNode => (
-  <button className="git-act git-back" title="Back to the list" aria-label="Back to the list" onClick={props.onBack}>
+  <button className="git-act git-back" title={t("Back to the list")} aria-label={t("Back to the list")} onClick={props.onBack}>
     <LineIcon name="left" size={16} />
   </button>
 );
@@ -285,8 +286,8 @@ export function FileDiffPanel(props: {
         {props.onOpenInGit && (
           <button
             className="mln-icon-btn git-iconbtn"
-            title="Open in Source Control"
-            aria-label="Open in Source Control"
+            title={t("Open in Source Control")}
+            aria-label={t("Open in Source Control")}
             onClick={props.onOpenInGit}
           >
             <LineIcon name="branch" />
@@ -295,8 +296,8 @@ export function FileDiffPanel(props: {
         <button
           className="mln-icon-btn git-iconbtn"
           disabled={props.deleted || isDir}
-          title={props.deleted ? "This file was deleted" : "Open in editor (Return)"}
-          aria-label="Open in editor"
+          title={props.deleted ? t("This file was deleted") : t("Open in editor (Return)")}
+          aria-label={t("Open in editor")}
           onClick={() => props.onOpen(path, file ? firstChangedLine(file) : undefined)}
         >
           <LineIcon name="open" />
@@ -304,13 +305,13 @@ export function FileDiffPanel(props: {
       </div>
       <div className="git-right__body mln-scroll">
         {isDir ? (
-          <EmptyState icon="folder" title="Untracked folder" hint="Stage it to see the files inside." />
+          <EmptyState icon="folder" title={t("Untracked folder")} hint={t("Stage it to see the files inside.")} />
         ) : data.kind === "error" ? (
           <EmptyState
             icon="warning"
-            title="Could not load this diff"
+            title={t("Could not load this diff")}
             hint={data.message}
-            action="Try again"
+            action={t("Try again")}
             onAction={props.onRetry}
           />
         ) : data.kind === "ready" && file ? (
@@ -318,13 +319,13 @@ export function FileDiffPanel(props: {
         ) : data.kind === "ready" && props.conflict ? (
           <EmptyState
             icon="warning"
-            title="This file has conflicts"
-            hint="Resolve them in the editor, then mark the file resolved."
-            action="Open in editor"
+            title={t("This file has conflicts")}
+            hint={t("Resolve them in the editor, then mark the file resolved.")}
+            action={t("Open in editor")}
             onAction={() => props.onOpen(path)}
           />
         ) : data.kind === "ready" ? (
-          <EmptyState icon="diff" title="No differences to show" hint="The file may have changed back on disk." />
+          <EmptyState icon="diff" title={t("No differences to show")} hint={t("The file may have changed back on disk.")} />
         ) : (
           <DiffSkeleton />
         )}
@@ -372,16 +373,16 @@ export function CommitDiffPanel(props: {
         {data.kind === "error" ? (
           <EmptyState
             icon="warning"
-            title="Could not load this commit"
+            title={t("Could not load this commit")}
             hint={data.message}
-            action="Try again"
+            action={t("Try again")}
             onAction={props.onRetry}
           />
         ) : files && files.length === 0 ? (
           <EmptyState
             icon="commit"
-            title="No file changes"
-            hint="This commit changes nothing compared to its parent."
+            title={t("No file changes")}
+            hint={t("This commit changes nothing compared to its parent.")}
           />
         ) : files ? (
           files.map((f, i) => (

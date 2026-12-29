@@ -22,6 +22,7 @@ import {
   RowSkeleton,
   SMALL_PANE_CSS,
 } from "./WebPanes.js";
+import { locale, t as tr } from "@melon/i18n";
 
 type Filter = "all" | "needs" | "running" | "done";
 
@@ -35,25 +36,25 @@ function StateIcon(props: { run: AgentRun }): ReactNode {
     case "running":
     case "thinking":
       return (
-        <span className="ac-state ac-state--running" title={props.run.state === "thinking" ? "Thinking" : "Running"}>
+        <span className="ac-state ac-state--running" title={props.run.state === "thinking" ? tr("Thinking") : tr("Running")}>
           <LineIcon name="arc" className="ac-spin" />
         </span>
       );
     case "waiting":
       return (
-        <span className="ac-state ac-state--waiting" title="Waiting for you">
+        <span className="ac-state ac-state--waiting" title={tr("Waiting for you")}>
           <LineIcon name="question" />
         </span>
       );
     case "error":
       return (
-        <span className="ac-state ac-state--error" title="Failed">
+        <span className="ac-state ac-state--error" title={tr("Failed")}>
           <LineIcon name="xCircle" />
         </span>
       );
     default:
       return (
-        <span className="ac-state ac-state--done" title="Done">
+        <span className="ac-state ac-state--done" title={tr("Done")}>
           <LineIcon name="checkCircle" />
         </span>
       );
@@ -63,10 +64,10 @@ function StateIcon(props: { run: AgentRun }): ReactNode {
 function dayLabel(ts: number, now: number): string {
   const startOfDay = (t: number) => new Date(t).setHours(0, 0, 0, 0);
   const days = Math.round((startOfDay(now) - startOfDay(ts)) / 86400000);
-  if (days === 0) return "Today";
-  if (days === 1) return "Yesterday";
+  if (days === 0) return tr("Today");
+  if (days === 1) return tr("Yesterday");
   const d = new Date(ts);
-  return d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString(locale(), {
     weekday: days < 7 ? "long" : undefined,
     month: days < 7 ? undefined : "long",
     day: days < 7 ? undefined : "numeric",
@@ -81,7 +82,7 @@ function duration(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-const tokens = (n: number | undefined) => (n ?? 0).toLocaleString();
+const tokens = (n: number | undefined) => (n ?? 0).toLocaleString(locale());
 
 export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
   const client = useClient();
@@ -124,7 +125,7 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
     openTab({
       id: `tool:${PANE.agents}`,
       component: PANE.agents,
-      title: "Agents",
+      title: tr("Agents"),
       params: { spaceId: run.spaceId },
     });
   };
@@ -149,8 +150,8 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
     e.preventDefault();
     const picked = await nativeMenu(
       [
-        { id: "open", label: "Open in Agents" },
-        { id: "copy", label: "Copy working directory" },
+        { id: "open", label: tr("Open in Agents") },
+        { id: "copy", label: tr("Copy working directory") },
       ],
       e.clientX,
       e.clientY,
@@ -162,7 +163,7 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
   const timeOf = (r: AgentRun): string => {
     if (isRunning(r)) return `for ${duration(now - r.startedAt)}`;
     // Runs don't record when they started waiting, only when they started.
-    if (r.state === "waiting") return `Started ${relTime(r.startedAt, now)}`;
+    if (r.state === "waiting") return tr("Started {value}", { value: relTime(r.startedAt, now) });
     return relTime(lastEvent(r), now);
   };
 
@@ -174,7 +175,7 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
         data-run={r.id}
         tabIndex={first ? 0 : -1}
         className="mln-listrow ac-row"
-        title="Open in Agents"
+        title={tr("Open in Agents")}
         onClick={() => jump(r)}
         onContextMenu={(e) => void onRowMenu(e, r)}
       >
@@ -187,7 +188,7 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
               {spaceName(r.spaceId)} · {r.model ?? r.adapter}
             </span>
             {r.usage && (
-              <span className="ac-usage" title="Input and output tokens">
+              <span className="ac-usage" title={tr("Input and output tokens")}>
                 <LineIcon name="up" size={12} />
                 {tokens(r.usage.inputTokens)}
                 <LineIcon name="down" size={12} />
@@ -197,8 +198,8 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
             )}
           </span>
         </span>
-        <span className="ac-time" title={new Date(lastEvent(r)).toLocaleString()}>
-          {r.state === "error" ? `Failed ${relTime(lastEvent(r), now)}` : timeOf(r)}
+        <span className="ac-time" title={new Date(lastEvent(r)).toLocaleString(locale())}>
+          {r.state === "error" ? tr("Failed {value}", { value: relTime(lastEvent(r), now) }) : timeOf(r)}
         </span>
       </button>
     );
@@ -234,7 +235,7 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
         openTab({
           id: `tool:${PANE.agents}`,
           component: PANE.agents,
-          title: "Agents",
+          title: tr("Agents"),
           params: { spaceId: activeSpaceId },
         })
     : undefined;
@@ -247,21 +248,21 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
           value={filter}
           onChange={setFilter}
           options={[
-            { value: "all", label: "All" },
-            { value: "needs", label: needs.length ? `Needs you ${needs.length}` : "Needs you" },
-            { value: "running", label: running.length ? `Running ${running.length}` : "Running" },
-            { value: "done", label: "Done" },
+            { value: "all", label: tr("All") },
+            { value: "needs", label: needs.length ? tr("Needs you {count}", { count: needs.length }) : tr("Needs you") },
+            { value: "running", label: running.length ? tr("Running {count}", { count: running.length }) : tr("Running") },
+            { value: "done", label: tr("Done") },
           ]}
         />
         <span className="mln-bar__spacer" />
         {runSpaces.length > 1 && (
           <select
             className="mln-select ac-select"
-            aria-label="Filter by Space"
+            aria-label={tr("Filter by Space")}
             value={spaceFilter}
             onChange={(e) => setSpaceFilter(e.target.value)}
           >
-            <option value="all">All Spaces</option>
+            <option value="all">{tr("All Spaces")}</option>
             {runSpaces.map((id) => (
               <option key={id} value={id}>
                 {spaceName(id)}
@@ -269,35 +270,33 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
             ))}
           </select>
         )}
-        <button className="mln-icon-btn" title="Refresh" aria-label="Refresh" onClick={refresh}>
+        <button className="mln-icon-btn" title={tr("Refresh")} aria-label={tr("Refresh")} onClick={refresh}>
           <LineIcon name="refresh" />
         </button>
       </div>
       {snap && error && <InlineError message={error} onRetry={refresh} onDismiss={() => setError(null)} />}
       {snap === null ? (
         error ? (
-          <PaneError title="Couldn't load activity" message={error} onRetry={refresh} />
+          <PaneError title={tr("Couldn't load activity")} message={error} onRetry={refresh} />
         ) : (
           <RowSkeleton rows={6} twoLine />
         )
       ) : (snap.agents ?? []).length === 0 ? (
         <PaneEmpty
           icon="activity"
-          title="No agent activity yet"
-          hint="Agents running in any Space show up here."
+          title={tr("No agent activity yet")}
+          hint={tr("Agents running in any Space show up here.")}
           action={
             openAgents && (
-              <button className="mln-btn" onClick={openAgents}>
-                Open Agents
-              </button>
+              <button className="mln-btn" onClick={openAgents}>{tr("Open Agents")}</button>
             )
           }
         />
       ) : ordered.length === 0 ? (
         <PaneEmpty
           icon="activity"
-          title="Nothing here right now"
-          hint="No runs match this filter."
+          title={tr("Nothing here right now")}
+          hint={tr("No runs match this filter.")}
           action={
             <button
               className="mln-btn"
@@ -305,15 +304,13 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
                 setFilter("all");
                 setSpaceFilter("all");
               }}
-            >
-              Show everything
-            </button>
+            >{tr("Show everything")}</button>
           }
         />
       ) : (
         <div ref={list} className="pane-body sp-rows" style={{ display: "block" }} onKeyDown={onListKey}>
-          {showNeeds && section("Needs you", needs, "ac-tone-needs")}
-          {showRunning && section("Running", running)}
+          {showNeeds && section(tr("Needs you"), needs, "ac-tone-needs")}
+          {showRunning && section(tr("Running"), running)}
           {showDone && days.map((d) => section(d.label, d.runs))}
         </div>
       )}
@@ -339,6 +336,6 @@ const CSS = `
 .ac-metatext{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ac-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--text-faint)}
 .ac-usage{display:inline-flex;flex:none;align-items:center;gap:2px;color:var(--text-faint);font-variant-numeric:tabular-nums}
-.ac-usage svg:last-of-type{margin-left:4px}
+.ac-usage svg:last-of-type{margin-inline-start:4px}
 .ac-time{flex:none;color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums}
 `;

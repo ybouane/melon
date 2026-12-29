@@ -93,6 +93,7 @@ import { squircleSvg } from "./squircle.js";
 import { ScenePlayer } from "./videoPlayer.js";
 import type { Plates } from "./videoDraw.js";
 import type { ClipInfo } from "./videoExport.js";
+import { t as tr } from "@melon/i18n";
 
 // MediaBunny (probing and the export) is big: load it with the studio, not with every tool page.
 type Exporter = typeof import("./videoExport.js");
@@ -101,11 +102,11 @@ const loadExporter = (): Promise<Exporter> => (exporterModule ??= import("./vide
 
 type Tool = "none" | "pen" | "highlight" | "arrow" | "rect" | "hide";
 const TOOLS: ToolDef<Tool>[] = [
-  { id: "pen", icon: "pen", label: "Pen", key: "P" },
-  { id: "highlight", icon: "highlight", label: "Highlighter", key: "H" },
-  { id: "arrow", icon: "arrow", label: "Arrow", key: "A" },
-  { id: "rect", icon: "rect", label: "Rectangle", key: "R" },
-  { id: "hide", icon: "hide", label: "Hide", key: "B" },
+  { id: "pen", icon: "pen", label: tr("Pen"), key: "P" },
+  { id: "highlight", icon: "highlight", label: tr("Highlighter"), key: "H" },
+  { id: "arrow", icon: "arrow", label: tr("Arrow"), key: "A" },
+  { id: "rect", icon: "rect", label: tr("Rectangle"), key: "R" },
+  { id: "hide", icon: "hide", label: tr("Hide"), key: "B" },
 ];
 // Encoders choke on huge frames: cap the long side (a Retina window recording + padding can exceed 4K).
 const VIDEO_MAX_LONG = 3840;
@@ -333,7 +334,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             if (!alive) return;
             console.warn("[Melon] the camera recording couldn't be loaded", camUrl, e);
             if (left > 0) window.setTimeout(() => alive && probe(left - 1), 1500);
-            else flashRef.current("The camera recording couldn't be loaded", "error"); // the editor opens without it
+            else flashRef.current(tr("The camera recording couldn't be loaded"), "error"); // the editor opens without it
           },
         );
     };
@@ -824,7 +825,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     if (instant) {
       // Nothing would change: the original file, as recorded.
       downloadBlob(clip.blob, `Melon Recording ${stamp}.${extFor(clip.blob.type)}`);
-      flash("Video downloaded");
+      flash(tr("Video downloaded"));
       return;
     }
     const fallback = vfExport !== false ? null : pickMime(withVoice || withSystem);
@@ -860,12 +861,12 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       if (ac.signal.aborted) throw new DOMException("Render aborted", "AbortError");
       setProgress(eta(1, performance.now()));
       downloadBlob(blob, filename);
-      flash("Video downloaded");
+      flash(tr("Video downloaded"));
     } catch (e) {
-      if (ac.signal.aborted) flash("Export canceled", "info");
+      if (ac.signal.aborted) flash(tr("Export canceled"), "info");
       else {
         console.warn("[Melon] export failed", e);
-        flash("Export failed", "error");
+        flash(tr("Export failed"), "error");
       }
     } finally {
       release();
@@ -954,9 +955,9 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
           className="mln-btn mln-btn--primary sx-act"
           onClick={save}
           disabled={exporting || !ready}
-          title={keys(instant ? "Save the recording as is (⌘S)" : "Export the trimmed video (⌘S)")}
+          title={keys(instant ? tr("Save the recording as is (⌘S)") : tr("Export the trimmed video (⌘S)"))}
         >
-          <Icon name="download" size={15} /> {instant ? "Save" : "Export"}
+          <Icon name="download" size={15} /> {instant ? tr("Save") : tr("Export")}
         </button>
       </StudioBar>
 
@@ -992,7 +993,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             />
           </div>
           {showSkeleton && (
-            <div className="sx-skel" aria-label="Loading recording">
+            <div className="sx-skel" aria-label={tr("Loading recording")}>
               <span className="mln-skeleton" />
             </div>
           )}
@@ -1001,17 +1002,15 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
               <div className="mln-empty__icon">
                 <Icon name="record" />
               </div>
-              <div className="mln-empty__title">This recording couldn't be loaded</div>
-              <div className="mln-empty__hint">It may have expired or still be finishing. Try again in a moment.</div>
-              <button className="mln-btn" onClick={() => setLoadTick((t) => t + 1)}>
-                Try again
-              </button>
+              <div className="mln-empty__title">{tr("This recording couldn't be loaded")}</div>
+              <div className="mln-empty__hint">{tr("It may have expired or still be finishing. Try again in a moment.")}</div>
+              <button className="mln-btn" onClick={() => setLoadTick((t) => t + 1)}>{tr("Try again")}</button>
             </div>
           )}
           {progress && <ExportCard progress={progress} onCancel={cancelExport} size={`${(fitted ?? out).w} × ${(fitted ?? out).h}`} />}
         </div>
 
-        <aside className="sx-insp mln-scroll" aria-label="Style" aria-disabled={exporting || undefined} ref={inspRef}>
+        <aside className="sx-insp mln-scroll" aria-label={tr("Style")} aria-disabled={exporting || undefined} ref={inspRef}>
           <PresetSection style={style} onChange={(s) => update(s)} />
           <FrameSection
             style={style}
@@ -1020,33 +1019,33 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             outputLabel={ready ? `${(fitted ?? out).w} × ${(fitted ?? out).h}` : undefined}
           />
           {(sysHasAudio || camHasAudio) && (
-            <Section title="Audio">
+            <Section title={tr("Audio")}>
               <div className="sx-stack">
                 {sysHasAudio && (
                   <>
-                    <Row label="Computer sound">
+                    <Row label={tr("Computer sound")}>
                       <Segmented<"on" | "off">
                         options={[
-                          { value: "on", label: "On" },
-                          { value: "off", label: "Muted" },
+                          { value: "on", label: tr("On") },
+                          { value: "off", label: tr("Muted") },
                         ]}
                         value={sysOn ? "on" : "off"}
                         onChange={(v) => setSysOn(v === "on")}
                       />
                     </Row>
                     {sysOn && (
-                      <Row label="Level" value={`${sysLevel}%`}>
+                      <Row label={tr("Level")} value={`${sysLevel}%`}>
                         <Slider value={sysLevel} min={0} max={100} onChange={setSysLevel} />
                       </Row>
                     )}
                   </>
                 )}
                 {camHasAudio && (
-                  <Row label="Microphone">
+                  <Row label={tr("Microphone")}>
                     <Segmented<"on" | "off">
                       options={[
-                        { value: "on", label: "On" },
-                        { value: "off", label: "Muted" },
+                        { value: "on", label: tr("On") },
+                        { value: "off", label: tr("Muted") },
                       ]}
                       value={voiceOn ? "on" : "off"}
                       onChange={(v) => setVoiceOn(v === "on")}
@@ -1057,18 +1056,18 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             </Section>
           )}
           {camId && !voiceOnly && (
-            <Section title="Camera">
+            <Section title={tr("Camera")}>
               <div className="sx-stack">
                 {!voiceOnly && <CamStylePicker value={camStyle} onChange={setCamStyle} cutout={cutout} />}
                 {camStyle === "cutout" && cutout === "wait" && (
-                  <div className="vx-trimnote">Removing the background… The camera shows in a circle until it's ready.</div>
+                  <div className="vx-trimnote">{tr("Removing the background… The camera shows in a circle until it's ready.")}</div>
                 )}
                 {camStyle !== "off" && (
                   <>
-                    <Row label="Size" value={`${camSize}%`}>
+                    <Row label={tr("Size")} value={`${camSize}%`}>
                       <Slider value={camSize} min={10} max={50} onChange={setCamSize} />
                     </Row>
-                    <div className="vx-trimnote">Drag the camera on the video to move it.</div>
+                    <div className="vx-trimnote">{tr("Drag the camera on the video to move it.")}</div>
                   </>
                 )}
               </div>
@@ -1119,12 +1118,12 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
                       {h.label ?? `${HIDE_MODES.find((m) => m.value === h.mode)?.label} ${i + 1}`}
                     </span>
                     <span className="vx-hide-span">
-                      {h.t0 <= 0.05 && h.t1 >= duration - 0.05 ? "whole video" : `${fmtShort(h.t0)} – ${fmtShort(h.t1)}`}
+                      {h.t0 <= 0.05 && h.t1 >= duration - 0.05 ? tr("whole video") : `${fmtShort(h.t0)} – ${fmtShort(h.t1)}`}
                     </span>
                     <button
                       className="vx-hide-x"
-                      aria-label="Remove hidden area"
-                      title="Remove"
+                      aria-label={tr("Remove hidden area")}
+                      title={tr("Remove")}
                       onClick={(e) => {
                         e.stopPropagation();
                         setHides((l) => l.filter((x) => x.id !== h.id));
@@ -1135,7 +1134,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
                     </button>
                   </div>
                 ))}
-                <div className="vx-trimnote">Drag a bar under the timeline to choose when it hides.</div>
+                <div className="vx-trimnote">{tr("Drag a bar under the timeline to choose when it hides.")}</div>
               </div>
             )}
           </HideSection>
@@ -1166,11 +1165,9 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             style={style}
             update={update}
           />
-          <Section title="Export">
+          <Section title={tr("Export")}>
             <div className="vx-trimnote">
-              {instant
-                ? `Saves the original recording (${fmtDuration(duration)}) as is.`
-                : `Exports ${fmtDuration(keptLen)}${keptLen < duration - 0.05 ? ` of ${fmtDuration(duration)}` : ""} at ${fps} fps.`}
+              {instant ? tr("Saves the original recording ({value}) as is.", { value: fmtDuration(duration) }) : keptLen < duration - 0.05 ? tr("Exports {kept} of {duration} at {fps} fps.", { kept: fmtDuration(keptLen), duration: fmtDuration(duration), fps }) : tr("Exports {kept} at {fps} fps.", { kept: fmtDuration(keptLen), fps })}
             </div>
           </Section>
         </aside>
@@ -1217,10 +1214,10 @@ function ExportCard({
 }): ReactNode {
   const pct = Math.round(progress.fraction * 100);
   return (
-    <div className="vx-scrim" role="dialog" aria-label="Exporting video">
+    <div className="vx-scrim" role="dialog" aria-label={tr("Exporting video")}>
       <div className="vx-card">
         <div className="vx-card__head">
-          <span className="vx-card__title">Exporting video</span>
+          <span className="vx-card__title">{tr("Exporting video")}</span>
           <span className="vx-card__pct">{pct}%</span>
         </div>
         <div className="vx-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
@@ -1228,16 +1225,13 @@ function ExportCard({
         </div>
         <div className="vx-card__meta">
           <span>
-            {fmtLeft(progress.elapsedSec)} elapsed
-            {progress.remainingSec != null && ` · about ${fmtLeft(progress.remainingSec)} left`}
+            {fmtLeft(progress.elapsedSec)}{" "}{tr("elapsed")}{progress.remainingSec != null && tr(" · about {value} left", { value: fmtLeft(progress.remainingSec) })}
           </span>
           <span>{size}</span>
         </div>
         <div className="vx-card__foot">
-          <span className="vx-card__hint">You can switch to other tabs while it exports.</span>
-          <button className="mln-btn sx-act" onClick={onCancel}>
-            Cancel
-          </button>
+          <span className="vx-card__hint">{tr("You can switch to other tabs while it exports.")}</span>
+          <button className="mln-btn sx-act" onClick={onCancel}>{tr("Cancel")}</button>
         </div>
       </div>
     </div>
@@ -1253,12 +1247,12 @@ function parseCamAt(v: string | null): { x: number; y: number; size: number } | 
 }
 
 const CAM_STYLES: { value: CamStyle; label: string }[] = [
-  { value: "circle-ring", label: "Circle with border" },
-  { value: "circle", label: "Circle" },
-  { value: "squircle-ring", label: "Rounded with border" },
-  { value: "squircle", label: "Rounded" },
-  { value: "cutout", label: "Cutout (background removed)" },
-  { value: "off", label: "Hidden" },
+  { value: "circle-ring", label: tr("Circle with border") },
+  { value: "circle", label: tr("Circle") },
+  { value: "squircle-ring", label: tr("Rounded with border") },
+  { value: "squircle", label: tr("Rounded") },
+  { value: "cutout", label: tr("Cutout (background removed)") },
+  { value: "off", label: tr("Hidden") },
 ];
 const SQUIRCLE_ICON = squircleSvg(4, 4, 24, 24, 24 * SQUIRCLE_RADIUS);
 
@@ -1270,7 +1264,7 @@ function CamStylePicker(props: {
   cutout: ClipInfo | "wait" | "none";
 }): ReactNode {
   return (
-    <div className="vx-camstyles" role="radiogroup" aria-label="Camera style">
+    <div className="vx-camstyles" role="radiogroup" aria-label={tr("Camera style")}>
       {CAM_STYLES.map((o) => {
         const unavailable = o.value === "cutout" && props.cutout === "none";
         const on = props.value === o.value;
@@ -1281,7 +1275,7 @@ function CamStylePicker(props: {
             role="radio"
             aria-checked={on}
             aria-label={o.label}
-            title={unavailable ? "Background removal isn't available for this recording" : o.label}
+            title={unavailable ? tr("Background removal isn't available for this recording") : o.label}
             disabled={unavailable}
             className={`vx-camstyle${on ? " is-on" : ""}`}
             onClick={() => props.onChange(o.value)}
@@ -1327,7 +1321,7 @@ const VIDEO_CSS = `
 .vx-progress.any i{width:35%;transition:none;animation:vx-any 1.2s ease-in-out infinite}
 @keyframes vx-any{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
 @media (prefers-reduced-motion:reduce){.vx-progress.any i{animation:none;width:100%;opacity:.5}}
-.vx-cap-t{font:inherit;font-size:11px;color:var(--text-dim);background:none;border:none;cursor:pointer;min-width:30px;text-align:left;padding:0}
+.vx-cap-t{font:inherit;font-size:11px;color:var(--text-dim);background:none;border:none;cursor:pointer;min-width:30px;text-align: start;padding:0}
 .vx-cap-in{flex:1;min-width:0;font:inherit;font-size:12px;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text)}
 .vx-cap-actions{display:flex;gap:6px;flex-wrap:wrap}
 .vx-hide{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);cursor:pointer;font-size:12px}
@@ -1352,7 +1346,7 @@ const VIDEO_CSS = `
 .vx-cs-ring{fill:none;stroke:currentColor;stroke-width:2}
 .vx-cs-person{fill:currentColor}
 .vx-cs-off{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;opacity:.7}
-.vx-cs-wait{position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;border:1.5px solid currentColor;border-right-color:transparent;animation:vx-spin .8s linear infinite}
+.vx-cs-wait{position:absolute;top:3px;inset-inline-end:3px;width:8px;height:8px;border-radius:50%;border:1.5px solid currentColor;border-inline-end-color:transparent;animation:vx-spin .8s linear infinite}
 @keyframes vx-spin{to{transform:rotate(360deg)}}
 /* The toast sits above the timeline. */
 .sx-root .sx-toast{bottom:92px}

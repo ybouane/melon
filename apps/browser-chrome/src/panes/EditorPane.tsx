@@ -58,12 +58,13 @@ import { nativeMenu } from "../nativeMenu.js";
 import { openSourceControl, pathInRepo, useRepoStatus } from "./gitShared.js";
 import { diffStats } from "./gitModel.js";
 import { Banner, PathBar, PopItem, Popover } from "./filesUi.js";
+import { t as tr } from "@melon/i18n";
 
 type View = "code" | "preview" | "split";
 const VIEWS: { id: View; label: string; icon: string }[] = [
-  { id: "code", label: "Edit", icon: "edit" },
-  { id: "split", label: "Split", icon: "split" },
-  { id: "preview", label: "Preview", icon: "eye" },
+  { id: "code", label: tr("Edit"), icon: "edit" },
+  { id: "split", label: tr("Split"), icon: "split" },
+  { id: "preview", label: tr("Preview"), icon: "eye" },
 ];
 type Status = "loading" | "ready" | "missing" | "error";
 type Disk = { t: "changed"; content: string; bom: string; lossy: boolean } | { t: "deleted" } | null;
@@ -93,7 +94,7 @@ function Skeleton(): ReactNode {
 export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { spaceId, path, line } = paneParams(props);
-  const filename = path ? baseName(path) : "Editor";
+  const filename = path ? baseName(path) : tr("Editor");
 
   // ── Document ──
   const [status, setStatus] = useState<Status>(path && spaceId ? "loading" : "ready");
@@ -133,7 +134,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const [lang, setLang] = useState(() => (path ? languageForPath(path) : "plaintext"));
 
   // ── Space ──
-  const [rootLabel, setRootLabel] = useState("Project");
+  const [rootLabel, setRootLabel] = useState(tr("Project"));
   const [rootPath, setRootPath] = useState<string | null>(null);
   const [remote, setRemote] = useState(false);
   // ── Git: this file's state in its repository (the Space folder's, a nested one, or one outside it) ──
@@ -192,7 +193,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
         const isRemote = !!(s?.folder?.ssh || s?.folder?.environmentId);
         setRemote(isRemote);
         const base = s?.folder?.path ? baseName(s.folder.path) : "";
-        setRootLabel(base && base !== "~" && base !== "/" ? base : "Home");
+        setRootLabel(base && base !== "~" && base !== "/" ? base : tr("Home"));
         setRootPath(s?.folder?.path ?? null);
         // The Core starts a Space's file watcher on its first listing; an editor opened on its own needs that too.
         if (!isRemote && path) void client.call("fs.tree", { spaceId, dir: parentOf(path) }).catch(() => {});
@@ -296,10 +297,10 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       }
       const started = () => {
         deliver();
-        setCopyNote({ text: `Downloading ${filename}…` });
+        setCopyNote({ text: tr("Downloading {filename}…", { filename }) });
       };
       // The browser silently drops a download with no recent click or key press behind it: ask for one.
-      if (navigator.userActivation && !navigator.userActivation.isActive) setCopyNote({ text: `${filename} is ready to save.`, again: started });
+      if (navigator.userActivation && !navigator.userActivation.isActive) setCopyNote({ text: tr("{filename} is ready to save.", { filename }), again: started });
       else started();
     } catch (e) {
       setSaveError(errorText(e));
@@ -339,7 +340,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       if (st) mtimeRef.current = st.mtime;
     } catch (e) {
       const msg = errorText(e);
-      setSaveError(isPermission(msg) ? "You don't have permission to write to this file." : msg);
+      setSaveError(isPermission(msg) ? tr("You don't have permission to write to this file.") : msg);
     } finally {
       if (writingRef.current === content) writingRef.current = null;
     }
@@ -598,7 +599,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       },
       wordWrap: kind === "markdown" ? "on" : "off",
       readOnly: locked,
-      readOnlyMessage: { value: "This file is read-only." },
+      readOnlyMessage: { value: tr("This file is read-only.") },
     }),
     [minimap, view, kind, locked],
   );
@@ -704,12 +705,10 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             <div className="mln-empty__icon">
               <Ico name="file" size={22} />
             </div>
-            <div className="mln-empty__title">No file open</div>
-            <div className="mln-empty__hint">Open a file from the Files tool to edit it here.</div>
+            <div className="mln-empty__title">{tr("No file open")}</div>
+            <div className="mln-empty__hint">{tr("Open a file from the Files tool to edit it here.")}</div>
             {spaceId && (
-              <button className="mln-btn" onClick={(ev) => openFilesAt(".", ev)}>
-                Open Files
-              </button>
+              <button className="mln-btn" onClick={(ev) => openFilesAt(".", ev)}>{tr("Open Files")}</button>
             )}
           </div>
         )}
@@ -732,8 +731,8 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           onMenu={(c, ev) =>
             void nativeMenu(
               [
-                { id: "copyPath", label: "Copy Path" },
-                { id: "copyRel", label: "Copy Relative Path" },
+                { id: "copyPath", label: tr("Copy Path") },
+                { id: "copyRel", label: tr("Copy Relative Path") },
               ],
               ev.clientX,
               ev.clientY,
@@ -742,15 +741,13 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
               else if (picked === "copyRel") copyPaths([relativePath(c.path, rootPath)]);
             })
           }
-          trailing={dirty ? <span className="ed-dirty" title="Unsaved changes" /> : undefined}
+          trailing={dirty ? <span className="ed-dirty" title={tr("Unsaved changes")} /> : undefined}
         />
         {showEditorChrome && previewable && view !== "code" && (
-          <button className="mln-btn mln-btn--ghost" title="Print the preview" onClick={() => prevRef.current && printPreview(prevRef.current)}>
-            Print
-          </button>
+          <button className="mln-btn mln-btn--ghost" title={tr("Print the preview")} onClick={() => prevRef.current && printPreview(prevRef.current)}>{tr("Print")}</button>
         )}
         {showEditorChrome && previewable && (
-          <div className="mln-segmented" role="group" aria-label="View">
+          <div className="mln-segmented" role="group" aria-label={tr("View")}>
             {VIEWS.map((v) => (
               <button
                 key={v.id}
@@ -768,14 +765,14 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       </div>
 
       {peek && (
-        <Popover anchor={peek.anchor} minWidth={220} label="Folder contents" onClose={() => setPeek(null)}>
+        <Popover anchor={peek.anchor} minWidth={220} label={tr("Folder contents")} onClose={() => setPeek(null)}>
           <div className="ed-peek">
             {peekSorted === null ? (
               <div className="fx-pop-empty">
                 <span className="fx-spin" />
               </div>
             ) : peekSorted.length === 0 ? (
-              <div className="fx-pop-empty">This folder is empty</div>
+              <div className="fx-pop-empty">{tr("This folder is empty")}</div>
             ) : (
               peekSorted.map((it) => (
                 <PopItem
@@ -792,7 +789,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             <div className="fx-pop-sep" />
             <PopItem
               icon={<Ico name="reveal" />}
-              label="Reveal in Files"
+              label={tr("Reveal in Files")}
               onSelect={(ev) => {
                 const d = peek.dir;
                 setPeek(null);
@@ -805,9 +802,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
 
       {locked && status === "ready" && !isMedia && (
         <Banner tone="info" icon="lock">
-          {lossy
-            ? "This file isn't UTF-8 text, so it is open read-only: saving it here would damage it."
-            : "This file is read-only. You can read it here, but changes can't be saved."}
+          {lossy ? tr("This file isn't UTF-8 text, so it is open read-only: saving it here would damage it.") : tr("This file is read-only. You can read it here, but changes can't be saved.")}
         </Banner>
       )}
       {disk?.t === "changed" && (
@@ -816,23 +811,17 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           icon="warning"
           actions={
             <>
-              <button className="fx-banner-btn" onClick={() => reloadFromDisk(disk)}>
-                Reload
-              </button>
+              <button className="fx-banner-btn" onClick={() => reloadFromDisk(disk)}>{tr("Reload")}</button>
               <button
                 className="fx-banner-btn"
                 onClick={() => {
                   ignoredDiskRef.current = disk.content;
                   setDisk(null);
                 }}
-              >
-                Keep mine
-              </button>
+              >{tr("Keep mine")}</button>
             </>
           }
-        >
-          {filename} changed on disk, and you have unsaved edits.
-        </Banner>
+        >{tr("{filename} changed on disk, and you have unsaved edits.", { filename })}</Banner>
       )}
       {disk?.t === "deleted" && (
         <Banner
@@ -840,18 +829,12 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           icon="warning"
           actions={
             <>
-              <button className="fx-banner-btn" onClick={() => void save()}>
-                Save again
-              </button>
-              <button className="fx-banner-btn" onClick={() => window.close()}>
-                Close
-              </button>
+              <button className="fx-banner-btn" onClick={() => void save()}>{tr("Save again")}</button>
+              <button className="fx-banner-btn" onClick={() => window.close()}>{tr("Close")}</button>
             </>
           }
           onDismiss={() => setDisk(null)}
-        >
-          {filename} was deleted from disk.
-        </Banner>
+        >{tr("{filename} was deleted from disk.", { filename })}</Banner>
       )}
       {copyNote && (
         <Banner
@@ -859,9 +842,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           icon="download"
           actions={
             copyNote.again && (
-              <button className="fx-banner-btn" onClick={copyNote.again}>
-                Save
-              </button>
+              <button className="fx-banner-btn" onClick={copyNote.again}>{tr("Save")}</button>
             )
           }
           onDismiss={() => setCopyNote(null)}
@@ -872,15 +853,11 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       {saveError && (
         <Banner
           actions={
-            <button className="fx-banner-btn" onClick={() => void save()}>
-              Retry
-            </button>
+            <button className="fx-banner-btn" onClick={() => void save()}>{tr("Retry")}</button>
           }
           onDismiss={() => setSaveError(null)}
         >
-          <span title={saveError}>
-            Couldn't save {filename}. {saveError}
-          </span>
+          <span title={saveError}>{tr("Couldn't save {filename}. {saveError}", { filename, saveError })}</span>
         </Banner>
       )}
 
@@ -892,27 +869,23 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             <div className="mln-empty__icon">
               <Ico name="file" size={22} />
             </div>
-            <div className="mln-empty__title">{filename} doesn't exist</div>
-            <div className="mln-empty__hint">It may have been moved or deleted. You can create it again at {path}.</div>
+            <div className="mln-empty__title">{tr("{filename} doesn't exist", { filename })}</div>
+            <div className="mln-empty__hint">{tr("It may have been moved or deleted. You can create it again at {path}.", { path })}</div>
             {suggest && suggest.length > 0 && (
               <div className="ed-suggest">
-                <div className="ed-suggest__title">Did you mean</div>
+                <div className="ed-suggest__title">{tr("Did you mean")}</div>
                 {suggest.map((p) => (
                   <button key={p} className="ed-suggest__row" title={p} onClick={(e) => openFileInEditor(p, e)}>
                     <FileTypeIcon entry={{ name: baseName(p), kind: "file" }} size={16} />
                     <span className="ed-suggest__name">{baseName(p)}</span>
-                    <span className="ed-suggest__dir">{p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "Space folder"}</span>
+                    <span className="ed-suggest__dir">{p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : tr("Space folder")}</span>
                   </button>
                 ))}
               </div>
             )}
             <div style={{ display: "flex", gap: 6 }}>
-              <button className="mln-btn mln-btn--primary" onClick={() => void createMissing()}>
-                Create file
-              </button>
-              <button className="mln-btn" onClick={() => window.close()}>
-                Close
-              </button>
+              <button className="mln-btn mln-btn--primary" onClick={() => void createMissing()}>{tr("Create file")}</button>
+              <button className="mln-btn" onClick={() => window.close()}>{tr("Close")}</button>
             </div>
           </div>
         ) : status === "error" ? (
@@ -920,11 +893,9 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             <div className="mln-empty__icon">
               <Ico name="error" size={22} />
             </div>
-            <div className="mln-empty__title">Couldn't open {filename}</div>
+            <div className="mln-empty__title">{tr("Couldn't open {filename}", { filename })}</div>
             <div className="mln-empty__hint">{loadError}</div>
-            <button className="mln-btn" onClick={() => setLoadNonce((n) => n + 1)}>
-              Try again
-            </button>
+            <button className="mln-btn" onClick={() => setLoadNonce((n) => n + 1)}>{tr("Try again")}</button>
           </div>
         ) : isMedia && media ? (
           <MediaPreview
@@ -936,16 +907,12 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             size={media.size}
             actions={
               <div style={{ display: "flex", gap: 6 }}>
-                <button className="mln-btn" onClick={(ev) => openFilesAt(parentOf(path), ev)}>
-                  Reveal in Files
-                </button>
+                <button className="mln-btn" onClick={(ev) => openFilesAt(parentOf(path), ev)}>{tr("Reveal in Files")}</button>
                 {!remote && (
                   <button
                     className="mln-btn mln-btn--ghost"
                     onClick={() => void client.call("fs.reveal", { spaceId, path }).catch(() => {})}
-                  >
-                    Reveal in Finder
-                  </button>
+                  >{tr("Reveal in Finder")}</button>
                 )}
               </div>
             }

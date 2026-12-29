@@ -45,13 +45,14 @@ import {
 import { findV1Notes, markV1Imported, v1Imported, type V1Note } from "../notes/v1import.js";
 import { paneParams } from "./util.js";
 import { errorText, InlineError, PaneEmpty, PaneError, RowSkeleton, SMALL_PANE_CSS } from "./WebPanes.js";
+import { t as tr, tn } from "@melon/i18n";
 
 type Client = ReturnType<typeof useClient>;
 
 // The editor (Milkdown, CodeMirror languages, Yjs) is a chunk of its own: the other tools don't load it.
 const NoteEditor = lazy(() => import("../notes/NoteEditor.js").then((m) => ({ default: m.NoteEditor })));
 
-const UNTITLED = "Untitled";
+const UNTITLED = tr("Untitled");
 const lastKey = (spaceId: string) => `melon.notes.last.${spaceId}`;
 const expandedKey = (spaceId: string) => `melon.notes.expanded.${spaceId}`;
 
@@ -190,7 +191,7 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
   }, [nodes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The tab is named after the note it shows, as an Editor tab is after its file.
-  const openTitle = openNode ? titleOf(openNode) : "Notes";
+  const openTitle = openNode ? titleOf(openNode) : tr("Notes");
   useEffect(() => {
     document.title = openTitle;
   }, [openTitle]);
@@ -299,7 +300,7 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
         spaceId,
         parentId,
         kind,
-        title: kind === "folder" ? "New folder" : "",
+        title: kind === "folder" ? tr("New folder") : "",
       });
       merge(node);
       if (parentId) toggle(parentId, true);
@@ -343,7 +344,7 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
     let first: NoteNode | null = null;
     try {
       for (const [i, f] of files.entries()) {
-        setImporting(files.length > 1 ? `Importing ${i + 1} of ${files.length}` : "Importing");
+        setImporting(files.length > 1 ? tr("Importing {value} of {count}", { value: i + 1, count: files.length }) : tr("Importing"));
         const { title, body } = splitTitle(await f.text(), baseName(f.name));
         const { node } = await client.call("notes.create", { spaceId, parentId, kind: "note", title, markdown: body });
         merge(node);
@@ -370,7 +371,7 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
         spaceId,
         parentId: null,
         kind: "folder",
-        title: "Imported notes",
+        title: tr("Imported notes"),
       }));
       merge(folder);
     } catch (e) {
@@ -408,21 +409,21 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
   const onRowMenu = async (n: NoteNode, x: number, y: number, anchor?: DOMRect) => {
     setSelectedId(n.id);
     const items: MenuItem[] = [
-      { id: "new-note", label: n.kind === "folder" ? "New Note in Folder" : "New Note" },
-      { id: "new-folder", label: n.kind === "folder" ? "New Folder Inside" : "New Folder" },
+      { id: "new-note", label: n.kind === "folder" ? tr("New Note in Folder") : tr("New Note") },
+      { id: "new-folder", label: n.kind === "folder" ? tr("New Folder Inside") : tr("New Folder") },
       { type: "separator" },
-      { id: "rename", label: "Rename" },
-      { id: "icon", label: "Change Icon…" },
+      { id: "rename", label: tr("Rename") },
+      { id: "icon", label: tr("Change Icon…") },
       { type: "separator" },
       ...(n.kind === "note"
         ? ([
-            { id: "copy", label: "Copy as Markdown" },
-            { id: "export", label: "Export Markdown…" },
+            { id: "copy", label: tr("Copy as Markdown") },
+            { id: "export", label: tr("Export Markdown…") },
           ] as MenuItem[])
         : []),
-      { id: "import", label: "Import Markdown…" },
+      { id: "import", label: tr("Import Markdown…") },
       { type: "separator" },
-      { id: "delete", label: n.kind === "folder" ? "Delete Folder…" : "Delete…" },
+      { id: "delete", label: n.kind === "folder" ? tr("Delete Folder…") : tr("Delete…") },
     ];
     const picked = await nativeMenu(items, x, y);
     const target = parentFor(n.id);
@@ -443,10 +444,10 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
     e.preventDefault();
     const picked = await nativeMenu(
       [
-        { id: "new-note", label: "New Note" },
-        { id: "new-folder", label: "New Folder" },
+        { id: "new-note", label: tr("New Note") },
+        { id: "new-folder", label: tr("New Folder") },
         { type: "separator" },
-        { id: "import", label: "Import Markdown…" },
+        { id: "import", label: tr("Import Markdown…") },
       ],
       e.clientX,
       e.clientY,
@@ -583,7 +584,7 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
     return (
       <div className="pane">
         <style>{SMALL_PANE_CSS}</style>
-        <PaneEmpty icon="note" title="Open a Space to see its notes" />
+        <PaneEmpty icon="note" title={tr("Open a Space to see its notes")} />
       </div>
     );
 
@@ -594,7 +595,7 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
       <div className="pane">
         {css}
         {treeError ? (
-          <PaneError title="Couldn't load notes" message={treeError} onRetry={() => void refresh()} />
+          <PaneError title={tr("Couldn't load notes")} message={treeError} onRetry={() => void refresh()} />
         ) : (
           <div className="nt-grid">
             <div className="nt-side">
@@ -633,22 +634,16 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
         {actionError && <InlineError message={actionError} onDismiss={() => setActionError(null)} />}
         <PaneEmpty
           icon="note"
-          title="No notes in this Space yet"
-          hint="Write pages, lists and docs here. They stay with this Space, and sync to your devices if you turn sync on."
+          title={tr("No notes in this Space yet")}
+          hint={tr("Write pages, lists and docs here. They stay with this Space, and sync to your devices if you turn sync on.")}
           action={
             <div className="nt-emptyacts">
               <button className="mln-btn mln-btn--primary" onClick={() => void create("note", null)}>
-                <NIcon name="plus" size={14} />
-                New note
-              </button>
+                <NIcon name="plus" size={14} />{tr("New note")}</button>
               <button className="mln-btn" onClick={() => pickImport(null)}>
-                <NIcon name="importFile" size={14} />
-                Import Markdown
-              </button>
+                <NIcon name="importFile" size={14} />{tr("Import Markdown")}</button>
               {v1.length > 0 && (
-                <button className="sp-link" onClick={() => void importV1()}>
-                  Import {v1.length === 1 ? "1 note" : `${v1.length} notes`} from this Space's folder
-                </button>
+                <button className="sp-link" onClick={() => void importV1()}>{tn(v1.length, "Import {count} note from this Space's folder", "Import {count} notes from this Space's folder")}</button>
               )}
             </div>
           }
@@ -663,7 +658,7 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
       {css}
       {fileInputEl}
       <div className={`nt-grid${openNode ? " has-doc" : ""}`}>
-        <aside className="nt-side" aria-label="Notes">
+        <aside className="nt-side" aria-label={tr("Notes")}>
           <div className="mln-bar">
             <div className="nt-search">
               <NIcon name="search" size={14} className="nt-search__icon" />
@@ -671,8 +666,8 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
                 ref={searchInput}
                 className="sp-input nt-search__input"
                 value={query}
-                aria-label="Search notes"
-                placeholder="Search"
+                aria-label={tr("Search notes")}
+                placeholder={tr("Search")}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") setQuery("");
@@ -690,16 +685,16 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
             </div>
             <button
               className="mln-icon-btn nt-barbtn"
-              title="New folder"
-              aria-label="New folder"
+              title={tr("New folder")}
+              aria-label={tr("New folder")}
               onClick={() => void create("folder", parentFor(selectedId))}
             >
               <NIcon name="folderPlus" />
             </button>
             <button
               className="mln-icon-btn nt-barbtn"
-              title="New note"
-              aria-label="New note"
+              title={tr("New note")}
+              aria-label={tr("New note")}
               onClick={() => void create("note", parentFor(selectedId))}
             >
               <NIcon name="plus" />
@@ -710,14 +705,14 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
             <InlineError message={treeError} onRetry={() => void refresh()} onDismiss={() => setTreeError(null)} />
           )}
           {query.trim() ? (
-            <div className="pane-body sp-rows" ref={treeEl} role="listbox" aria-label="Search results">
+            <div className="pane-body sp-rows" ref={treeEl} role="listbox" aria-label={tr("Search results")}>
               {searchError ? (
-                <div className="nt-nomatch">Search failed: {searchError}</div>
+                <div className="nt-nomatch">{tr("Search failed: {searchError}", { searchError })}</div>
               ) : hits === null ? (
                 <RowSkeleton rows={3} twoLine />
               ) : hits.length === 0 ? (
                 <div className="nt-nomatch">
-                  <div>No notes match “{query.trim()}”.</div>
+                  <div>{tr("No notes match “{query}”.", { query: query.trim() })}</div>
                 </div>
               ) : (
                 hits.map((h, i) => (
@@ -764,7 +759,7 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
               ref={treeEl}
               className={`pane-body nt-tree${drop && drop.id === null ? " is-drop" : ""}`}
               role="tree"
-              aria-label="Notes"
+              aria-label={tr("Notes")}
               onContextMenu={(e) => void onBackgroundMenu(e)}
               onDragOver={onListDragOver}
               onDragLeave={(e) => {
@@ -816,13 +811,12 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
               ) : (
                 <>
                   <NIcon name="importFile" size={14} />
-                  <button className="sp-link nt-foot__link" onClick={() => void importV1()}>
-                    Import {v1.length === 1 ? "1 older note" : `${v1.length} older notes`}
+                  <button className="sp-link nt-foot__link" onClick={() => void importV1()}>{tn(v1.length, "Import {count} older note", "Import {count} older notes")}
                   </button>
                   <button
                     className="sp-strip__x"
-                    aria-label="Dismiss"
-                    title="Don't offer again"
+                    aria-label={tr("Dismiss")}
+                    title={tr("Don't offer again")}
                     onClick={() => {
                       if (spaceId) markV1Imported(spaceId);
                       setV1([]);
@@ -861,13 +855,11 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
           ) : (
             <PaneEmpty
               icon="note"
-              title="Pick a note to keep writing"
-              hint="Or start a new page in this Space."
+              title={tr("Pick a note to keep writing")}
+              hint={tr("Or start a new page in this Space.")}
               action={
                 <button className="mln-btn" onClick={() => void create("note", parentFor(selectedId))}>
-                  <NIcon name="plus" size={14} />
-                  New note
-                </button>
+                  <NIcon name="plus" size={14} />{tr("New note")}</button>
               }
             />
           )}
@@ -946,7 +938,7 @@ function TreeRowView(props: {
       aria-expanded={folder ? props.expanded : undefined}
       tabIndex={props.tabbable ? 0 : -1}
       className={cls}
-      style={{ paddingLeft: 4 + props.row.depth * 16 }}
+      style={{ paddingInlineStart: 4 + props.row.depth * 16 }}
       draggable={!props.renaming}
       onClick={props.renaming ? undefined : props.onClick}
       onDoubleClick={(e) => {
@@ -984,8 +976,8 @@ function TreeRowView(props: {
           <button
             className="nt-act"
             tabIndex={-1}
-            title="More"
-            aria-label="More"
+            title={tr("More")}
+            aria-label={tr("More")}
             onClick={(e) => {
               e.stopPropagation();
               const r = e.currentTarget.getBoundingClientRect();
@@ -998,8 +990,8 @@ function TreeRowView(props: {
             <button
               className="nt-act"
               tabIndex={-1}
-              title="New note in this folder"
-              aria-label="New note in this folder"
+              title={tr("New note in this folder")}
+              aria-label={tr("New note in this folder")}
               onClick={(e) => {
                 e.stopPropagation();
                 props.onAdd();
@@ -1028,7 +1020,7 @@ function RenameInput(props: { initial: string; onDone: (title: string | null) =>
       value={v}
       autoFocus
       placeholder={UNTITLED}
-      aria-label="Name"
+      aria-label={tr("Name")}
       onFocus={(e) => e.currentTarget.select()}
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => setV(e.target.value)}
@@ -1121,10 +1113,10 @@ function NotePage(props: {
   return (
     <div className="nt-pagewrap">
       <div className="mln-bar nt-pagebar">
-        <button className="mln-icon-btn nt-back" title="All notes" aria-label="All notes" onClick={props.onBack}>
+        <button className="mln-icon-btn nt-back" title={tr("All notes")} aria-label={tr("All notes")} onClick={props.onBack}>
           <NIcon name="back" />
         </button>
-        <nav className="nt-crumbs" aria-label="Location">
+        <nav className="nt-crumbs" aria-label={tr("Location")}>
           {props.crumbs.map((c) => (
             <span key={c.id} className="nt-crumb__wrap">
               <button className="nt-crumb" onClick={() => props.onCrumb(c.id)}>
@@ -1141,12 +1133,12 @@ function NotePage(props: {
         </nav>
         <span className="mln-bar__spacer" />
         <span className={`nt-status nt-status--${status}`} aria-live="polite">
-          {status === "error" ? "Not saved yet, retrying" : status === "saving" ? "Saving" : ""}
+          {status === "error" ? tr("Not saved yet, retrying") : status === "saving" ? tr("Saving") : ""}
         </span>
         <button
           className="mln-icon-btn nt-barbtn"
-          title="More"
-          aria-label="More"
+          title={tr("More")}
+          aria-label={tr("More")}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             props.onMenu(r.left, r.bottom + 2);
@@ -1161,8 +1153,8 @@ function NotePage(props: {
             {node.icon ? (
               <button
                 className="nt-bigicon"
-                title="Change icon"
-                aria-label="Change icon"
+                title={tr("Change icon")}
+                aria-label={tr("Change icon")}
                 onClick={(e) => props.onPickIcon(e.currentTarget.getBoundingClientRect())}
               >
                 {node.icon}
@@ -1173,9 +1165,7 @@ function NotePage(props: {
                   className="nt-addicon"
                   onClick={(e) => props.onPickIcon(e.currentTarget.getBoundingClientRect())}
                 >
-                  <NIcon name="smile" size={14} />
-                  Add icon
-                </button>
+                  <NIcon name="smile" size={14} />{tr("Add icon")}</button>
               </div>
             )}
             <textarea
@@ -1184,7 +1174,7 @@ function NotePage(props: {
               rows={1}
               value={title}
               placeholder={UNTITLED}
-              aria-label="Title"
+              aria-label={tr("Title")}
               spellCheck={false}
               onFocus={() => (titleFocused.current = true)}
               onBlur={() => {
@@ -1204,8 +1194,8 @@ function NotePage(props: {
           {phase.p === "error" ? (
             <div className="nt-openerr">
               <PaneError
-                title="Couldn't open this note"
-                message={phase.error ?? "The Core didn't answer."}
+                title={tr("Couldn't open this note")}
+                message={phase.error ?? tr("The Core didn't answer.")}
                 onRetry={() => setAttempt((a) => a + 1)}
               />
             </div>
@@ -1239,7 +1229,7 @@ function NotePage(props: {
 
 function PageSkeleton(props: { bodyOnly?: boolean }): ReactNode {
   return (
-    <div className={props.bodyOnly ? "nt-skel" : "nt-skel nt-skel--page"} aria-busy="true" aria-label="Loading">
+    <div className={props.bodyOnly ? "nt-skel" : "nt-skel nt-skel--page"} aria-busy="true" aria-label={tr("Loading")}>
       {!props.bodyOnly && <span className="mln-skeleton" style={{ width: "46%", height: 26, marginBottom: 10 }} />}
       <span className="mln-skeleton" style={{ width: "88%" }} />
       <span className="mln-skeleton" style={{ width: "74%" }} />
@@ -1272,23 +1262,13 @@ function ConfirmDelete(props: {
       }}
     >
       <div className="mln-pop nt-confirm" role="alertdialog" aria-modal="true" aria-labelledby="nt-confirm-title">
-        <div id="nt-confirm-title" className="nt-confirm__title">
-          Delete “{titleOf(props.node)}”?
-        </div>
+        <div id="nt-confirm-title" className="nt-confirm__title">{tr("Delete “{value}”?", { value: titleOf(props.node) })}</div>
         <div className="nt-confirm__text">
-          {folder && props.count > 0
-            ? `The folder and the ${props.count === 1 ? "note" : `${props.count} items`} in it are deleted on all your devices.`
-            : folder
-              ? "The folder is deleted on all your devices."
-              : "The note is deleted on all your devices."}
+          {folder && props.count > 0 ? tn(props.count, "The folder and the note in it are deleted on all your devices.", "The folder and the {count} items in it are deleted on all your devices.") : folder ? tr("The folder is deleted on all your devices.") : tr("The note is deleted on all your devices.")}
         </div>
         <div className="nt-confirm__acts">
-          <button ref={cancel} className="mln-btn" onClick={props.onCancel}>
-            Cancel
-          </button>
-          <button className="mln-btn nt-danger" onClick={props.onConfirm}>
-            Delete
-          </button>
+          <button ref={cancel} className="mln-btn" onClick={props.onCancel}>{tr("Cancel")}</button>
+          <button className="mln-btn nt-danger" onClick={props.onConfirm}>{tr("Delete")}</button>
         </div>
       </div>
     </div>
@@ -1297,24 +1277,24 @@ function ConfirmDelete(props: {
 
 const CSS = `
 .nt-grid{display:grid;grid-template-columns:248px minmax(0,1fr);flex:1;min-height:0;container-type:inline-size}
-.nt-side{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--border-subtle);background:var(--bg)}
+.nt-side{display:flex;flex-direction:column;min-width:0;min-height:0;border-inline-end:1px solid var(--border-subtle);background:var(--bg)}
 .nt-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
-.nt-side .mln-bar{gap:2px;padding:0 6px 0 8px}
+.nt-side .mln-bar{gap:2px;padding-block: 0 0; padding-inline: 8px 6px}
 .nt-barbtn{width:28px;height:28px;flex:none}
 .nt-barbtn svg{width:16px;height:16px}
-.nt-search{position:relative;display:flex;flex:1;min-width:0;margin-right:4px}
-.nt-search__icon{position:absolute;left:8px;top:50%;transform:translateY(-50%);color:var(--text-faint);pointer-events:none}
-.nt-search__input{height:30px;padding-left:27px;border:0;box-shadow:inset 0 0 0 .5px var(--border)}
+.nt-search{position:relative;display:flex;flex:1;min-width:0;margin-inline-end:4px}
+.nt-search__icon{position:absolute;inset-inline-start:8px;top:50%;transform:translateY(-50%);color:var(--text-faint);pointer-events:none}
+.nt-search__input{height:30px;padding-inline-start:27px;border:0;box-shadow:inset 0 0 0 .5px var(--border)}
 .nt-search__input:focus{box-shadow:inset 0 0 0 1px var(--accent),0 0 0 3px var(--accent-soft)}
 .nt-tree{padding:4px 6px 0;outline:none}
 .nt-tree.is-drop{box-shadow:inset 0 0 0 1.5px var(--accent-line);border-radius:8px}
 .nt-tail{height:40px}
-.nt-row{position:relative;gap:4px;min-height:28px;padding-right:4px;cursor:default;font-size:13px}
+.nt-row{position:relative;gap:4px;min-height:28px;padding-inline-end:4px;cursor:default;font-size:13px}
 .nt-row.is-sel:not(.is-on){background:var(--bg-hover)}
 .nt-row.is-on{background:var(--accent-soft)}
 .nt-row.is-on .nt-name{color:var(--text);font-weight:550}
 .nt-row.drop-inside{background:var(--accent-soft);box-shadow:inset 0 0 0 1.5px var(--accent-line)}
-.nt-row.drop-before::before,.nt-row.drop-after::after{content:"";position:absolute;left:8px;right:4px;height:2px;border-radius:2px;background:var(--accent);pointer-events:none}
+.nt-row.drop-before::before,.nt-row.drop-after::after{content:"";position:absolute;inset-inline-start:8px;inset-inline-end:4px;height:2px;border-radius:2px;background:var(--accent);pointer-events:none}
 .nt-row.drop-before::before{top:-1px}
 .nt-row.drop-after::after{bottom:-1px}
 .nt-chev{display:grid;place-items:center;flex:none;width:18px;height:20px;border-radius:5px;color:var(--text-faint);transition:background .12s var(--ease),color .12s var(--ease)}
@@ -1338,14 +1318,14 @@ const CSS = `
 .nt-hit__main{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}
 .nt-hit__snip{overflow:hidden;color:var(--text-faint);font-size:12px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .nt-nomatch{padding:20px 12px;color:var(--text-muted);font-size:12px;text-align:center;overflow-wrap:anywhere}
-.nt-foot{display:flex;align-items:center;gap:6px;flex:none;min-height:38px;padding:0 4px 0 12px;border-top:1px solid var(--border-subtle);color:var(--text-muted);font-size:12px}
-.nt-foot__link{flex:1;min-width:0;padding:0 2px;overflow:hidden;text-align:left;white-space:nowrap;text-overflow:ellipsis}
+.nt-foot{display:flex;align-items:center;gap:6px;flex:none;min-height:38px;padding-block: 0 0; padding-inline: 12px 4px;border-top:1px solid var(--border-subtle);color:var(--text-muted);font-size:12px}
+.nt-foot__link{flex:1;min-width:0;padding:0 2px;overflow:hidden;text-align: start;white-space:nowrap;text-overflow:ellipsis}
 .nt-foot__text{flex:1;color:var(--text-muted)}
 .nt-emptyacts{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:4px}
 .nt-emptyacts .mln-btn{min-width:180px}
 
 .nt-pagewrap{display:flex;flex-direction:column;flex:1;min-height:0}
-.nt-pagebar{gap:4px;padding:0 8px 0 14px}
+.nt-pagebar{gap:4px;padding-block: 0 0; padding-inline: 14px 8px}
 .nt-back{display:none;width:28px;height:28px}
 .nt-crumbs{display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap}
 .nt-crumb__wrap{display:inline-flex;align-items:center;min-width:0;flex:0 1 auto}
@@ -1354,10 +1334,10 @@ button.nt-crumb:hover{background:var(--bg-hover);color:var(--text)}
 button.nt-crumb:active{background:var(--bg-active)}
 button.nt-crumb:focus-visible{outline:none;box-shadow:var(--ring)}
 .nt-crumb.is-current{display:block;min-width:0;line-height:26px;color:var(--text);text-overflow:ellipsis}
-.nt-crumb__icon{font-size:13px;margin-right:5px}
-.nt-crumb:not(.is-current) .nt-crumb__icon{margin-right:0}
+.nt-crumb__icon{font-size:13px;margin-inline-end:5px}
+.nt-crumb:not(.is-current) .nt-crumb__icon{margin-inline-end:0}
 .nt-crumb__sep{flex:none;padding:0 1px;color:var(--text-faint)}
-.nt-status{flex:none;margin-right:4px;color:var(--text-faint);font-size:12px;white-space:nowrap}
+.nt-status{flex:none;margin-inline-end:4px;color:var(--text-faint);font-size:12px;white-space:nowrap}
 .nt-status--error{color:var(--warning)}
 .nt-scroll{flex:1;min-height:0;overflow:auto;scroll-padding:80px 0}
 .nt-page{max-width:820px;margin:0 auto;padding:0 72px}
@@ -1365,11 +1345,11 @@ button.nt-crumb:focus-visible{outline:none;box-shadow:var(--ring)}
 .nt-head.has-icon{padding-top:36px}
 .nt-headacts{display:flex;height:28px;margin-bottom:6px;opacity:0;transition:opacity .14s var(--ease)}
 .nt-head:hover .nt-headacts,.nt-headacts:focus-within{opacity:1}
-.nt-addicon{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 9px 0 7px;border:0;border-radius:7px;background:transparent;color:var(--text-faint);font:500 12.5px/1 var(--font-ui);transition:background .12s var(--ease),color .12s var(--ease)}
+.nt-addicon{display:inline-flex;align-items:center;gap:6px;height:28px;padding-block: 0 0; padding-inline: 7px 9px;border:0;border-radius:7px;background:transparent;color:var(--text-faint);font:500 12.5px/1 var(--font-ui);transition:background .12s var(--ease),color .12s var(--ease)}
 .nt-addicon:hover{background:var(--bg-hover);color:var(--text-muted)}
 .nt-addicon:active{background:var(--bg-active)}
 .nt-addicon:focus-visible{outline:none;box-shadow:var(--ring)}
-.nt-bigicon{display:grid;place-items:center;width:76px;height:76px;margin:0 0 10px -6px;border:0;border-radius:14px;background:transparent;font-size:58px;line-height:1;transition:background .14s var(--ease),transform .14s var(--ease)}
+.nt-bigicon{display:grid;place-items:center;width:76px;height:76px;margin-block: 0 10px; margin-inline: -6px 0;border:0;border-radius:14px;background:transparent;font-size:58px;line-height:1;transition:background .14s var(--ease),transform .14s var(--ease)}
 .nt-bigicon:hover{background:var(--bg-hover)}
 .nt-bigicon:active{transform:scale(.96)}
 .nt-bigicon:focus-visible{outline:none;box-shadow:var(--ring)}
@@ -1395,12 +1375,12 @@ button.nt-crumb:focus-visible{outline:none;box-shadow:var(--ring)}
   .nt-page{padding:0 28px}
 }
 @container (max-width: 560px){
-  .nt-side,.nt-main{grid-column:1/-1;grid-row:1;border-right:0}
+  .nt-side,.nt-main{grid-column:1/-1;grid-row:1;border-inline-end:0}
   .nt-grid .nt-main{display:none}
   .nt-grid.has-doc .nt-main{display:flex}
   .nt-grid.has-doc .nt-side{display:none}
   .nt-back{display:inline-flex}
-  .nt-pagebar{padding-left:6px}
+  .nt-pagebar{padding-inline-start:6px}
   .nt-page{padding:0 20px}
 }
 `;

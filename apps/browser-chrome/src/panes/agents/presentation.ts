@@ -10,6 +10,7 @@
 import { baseName, describeTool, parseUnifiedDiff, shortPath } from "../agentModel.js";
 import { childItems, orderedTurns, type ThreadState } from "./threadClient.js";
 import type { FileChangeEntry, ItemType, LivePhase, ThreadInfo, ThreadItem, ThreadRequest, ThreadTurn } from "./threadTypes.js";
+import { t as tr } from "@melon/i18n";
 
 /** Item types that are "work": folded into a work group. */
 const WORK_TYPES = new Set<ItemType>([
@@ -123,16 +124,16 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 
 /** `one`: the file's name when the clause covers a single file ("Read AppDelegate.swift", as Claude Code says it). */
 const CLAUSE: Record<WorkAction, (n: number, one?: string) => string> = {
-  command: (n) => `Ran ${plural(n, "command", "commands")}`,
-  edit: (n, one) => (n === 1 && one ? `Edited ${one}` : `Edited ${plural(n, "file", "files")}`),
-  read: (n, one) => (n === 1 && one ? `Read ${one}` : `Read ${plural(n, "file", "files")}`),
-  "code-search": (n) => (n === 1 ? "Searched the code" : `Searched the code ${n} times`),
-  search: (n) => (n === 1 ? "Searched the web" : `Searched the web ${n} times`),
-  fetch: (n) => `Fetched ${plural(n, "page", "pages")}`,
-  delegate: (n) => `Delegated to ${plural(n, "subagent", "subagents")}`,
-  mcp: (n) => `Used ${plural(n, "tool", "tools")}`,
-  other: (n) => `Used ${plural(n, "tool", "tools")}`,
-  hook: (n) => `Ran ${plural(n, "hook", "hooks")}`,
+  command: (n) => tr("Ran {value}", { value: plural(n, "command", "commands") }),
+  edit: (n, one) => (n === 1 && one ? tr("Edited {one}", { one }) : tr("Edited {value}", { value: plural(n, "file", "files") })),
+  read: (n, one) => (n === 1 && one ? tr("Read {one}", { one }) : tr("Read {value}", { value: plural(n, "file", "files") })),
+  "code-search": (n) => (n === 1 ? tr("Searched the code") : tr("Searched the code {n} times", { n })),
+  search: (n) => (n === 1 ? tr("Searched the web") : tr("Searched the web {n} times", { n })),
+  fetch: (n) => tr("Fetched {value}", { value: plural(n, "page", "pages") }),
+  delegate: (n) => tr("Delegated to {value}", { value: plural(n, "subagent", "subagents") }),
+  mcp: (n) => tr("Used {value}", { value: plural(n, "tool", "tools") }),
+  other: (n) => tr("Used {value}", { value: plural(n, "tool", "tools") }),
+  hook: (n) => tr("Ran {value}", { value: plural(n, "hook", "hooks") }),
   notice: (n) => plural(n, "update", "updates"),
 };
 // Changes first, as T3 ranks them (summaryActionPriority): what the agent did to the project matters most.
@@ -166,7 +167,7 @@ export function summarizeWork(items: ReadonlyArray<ThreadItem>): string {
   const own = items.map((i) => i.payload.groupLabel).find((x): x is string => typeof x === "string" && x.length > 0);
   if (own) return own;
   const tools = items.filter((i) => i.type !== "reasoning");
-  if (!tools.length) return items.length > 1 ? `Thought ${items.length} times` : "Thought";
+  if (!tools.length) return items.length > 1 ? tr("Thought {count} times", { count: items.length }) : tr("Thought");
   const groups = new Map<WorkAction, { first: number; ids: Set<string> }>();
   tools.forEach((it, i) => {
     const a = workAction(it);
@@ -189,7 +190,7 @@ export function summarizeWork(items: ReadonlyArray<ThreadItem>): string {
   const clauses = shown.map((g) => CLAUSE[g.action](g.count, g.one));
   if (rest > 0) clauses.push(plural(rest, "other step", "other steps"));
   const running = tools.filter(isItemActive).length;
-  if (running > 0) clauses.push(`${running} still running`);
+  if (running > 0) clauses.push(tr("{running} still running", { running }));
   return clauses.map((c, i) => (i === 0 ? c : c.charAt(0).toLowerCase() + c.slice(1))).join(", ");
 }
 
@@ -244,16 +245,16 @@ export interface ItemDescription {
 }
 
 const PRESENT: Record<string, string> = {
-  Read: "Reading",
-  Created: "Writing",
-  Edited: "Editing",
-  Ran: "Running",
-  Listed: "Listing",
-  Searched: "Searching for",
-  "Searched the web": "Searching the web for",
-  Fetched: "Fetching",
-  Delegated: "Delegating",
-  "Updated the plan": "Updating the plan",
+  Read: tr("Reading"),
+  Created: tr("Writing"),
+  Edited: tr("Editing"),
+  Ran: tr("Running"),
+  Listed: tr("Listing"),
+  Searched: tr("Searching for"),
+  "Searched the web": tr("Searching the web for"),
+  Fetched: tr("Fetching"),
+  Delegated: tr("Delegating"),
+  "Updated the plan": tr("Updating the plan"),
 };
 
 export function describeItem(it: ThreadItem, cwd?: string): ItemDescription {
@@ -274,18 +275,18 @@ export function describeItem(it: ThreadItem, cwd?: string): ItemDescription {
   if (it.type === "hook") {
     const h = p.hook ?? {};
     return {
-      verb: `Hook ${h.name ?? ""}`.trim(),
-      present: `Running hook ${h.name ?? ""}`.trim(),
+      verb: tr("Hook {value}", { value: h.name ?? "" }).trim(),
+      present: tr("Running hook {value}", { value: h.name ?? "" }).trim(),
       target: [h.event, h.outcome].filter(Boolean).join(" · "),
       icon: "tool",
       mono: false,
     };
   }
   if (it.type === "system_notice")
-    return { verb: "Note", present: "Note", target: oneLine(p.text ?? ""), icon: "list", mono: false };
+    return { verb: tr("Note"), present: tr("Note"), target: oneLine(p.text ?? ""), icon: "list", mono: false };
   if (it.type === "mcp_tool" || it.type === "dynamic_tool") {
     const name = (p.title ?? tool).replace(/^mcp__([^_]+)__/, "$1 · ");
-    return { verb: name, present: `Using ${name}`, target: d.target === name ? "" : target, icon: "tool", mono: false };
+    return { verb: name, present: tr("Using {name}", { name }), target: d.target === name ? "" : target, icon: "tool", mono: false };
   }
   // Counts the item carries (per file), else what its input says (Edit's old/new strings).
   const counted = p.changes?.some((c) => c.add != null || c.del != null);
@@ -342,12 +343,12 @@ export function formatElapsed(ms: number): string {
 }
 
 const PHASE_HINT: Partial<Record<LivePhase, string>> = {
-  starting: "Starting",
-  requesting: "Waiting for the model",
-  thinking: "Thinking",
-  compacting: "Compacting context",
-  waiting_on_you: "Waiting for you",
-  settling: "Finishing",
+  starting: tr("Starting"),
+  requesting: tr("Waiting for the model"),
+  thinking: tr("Thinking"),
+  compacting: tr("Compacting context"),
+  waiting_on_you: tr("Waiting for you"),
+  settling: tr("Finishing"),
 };
 
 /** The phase hint after "Working for …": "Retrying 2/10 in 8s", "Compacting context". */
@@ -367,11 +368,11 @@ export function phaseHint(
   if (live.phase === "retrying" && live.retry) {
     const of = live.retry.max ? `${live.retry.attempt}/${live.retry.max}` : String(live.retry.attempt);
     const wait = live.retry.delayMs ? ` in ${Math.max(1, Math.round(live.retry.delayMs / 1000))}s` : "";
-    return `${live.retry.why ? `${live.retry.why} · ` : ""}Retrying ${of}${wait}`;
+    return `${live.retry.why ? `${live.retry.why} · ` : ""}${tr("Retrying {of}", { of })}${wait}`;
   }
   if (live.phase === "thinking" && live.thinkingTokens) {
     const t = live.thinkingTokens;
-    return `Thinking · ~${t >= 1000 ? `${(t / 1000).toFixed(t >= 10_000 ? 0 : 1)}k` : t} tokens`;
+    return tr("Thinking · ~{count} tokens", { count: t >= 1000 ? `${(t / 1000).toFixed(t >= 10_000 ? 0 : 1)}k` : t });
   }
   return live.phase ? PHASE_HINT[live.phase] : undefined;
 }
@@ -440,7 +441,7 @@ export function earlierSummary(items: ReadonlyArray<ThreadItem>): string {
     const w = summarizeWork(work);
     parts.push(parts.length ? w.charAt(0).toLowerCase() + w.slice(1) : w);
   }
-  return parts.length ? `Earlier attempt · ${parts.join(", ")}` : "Earlier attempt";
+  return parts.length ? tr("Earlier attempt · {value}", { value: parts.join(", ") }) : tr("Earlier attempt");
 }
 
 const isExternalDivider = (i: ThreadItem): boolean => i.type === "divider" && i.payload.divider === "external";
@@ -672,7 +673,7 @@ function turnRows(
       kind: "external",
       key: `item:${coreDivider.itemId}`,
       turn,
-      label: turn.externalLabel ?? "another app",
+      label: turn.externalLabel ?? tr("another app"),
       count: 0,
       text: coreDivider.payload.text ?? "",
     });
@@ -681,7 +682,7 @@ function turnRows(
       kind: "external",
       key: `${turn.turnId}:ext`,
       turn,
-      label: turn.externalLabel ?? "another app",
+      label: turn.externalLabel ?? tr("another app"),
       count: run.count,
     });
   // Every later user message is a steer: it lands where it was read, splitting the work around it.
@@ -911,29 +912,29 @@ export function importStatus(
 ): { text: string; fraction?: number; error?: string } | null {
   const p = thread?.importProgress;
   if (!p) return null;
-  if (p.error) return { text: "Couldn't read the whole history", error: p.error };
+  if (p.error) return { text: tr("Couldn't read the whole history"), error: p.error };
   const fraction = p.bytesTotal > 0 ? Math.max(0, Math.min(1, p.bytesDone / p.bytesTotal)) : undefined;
   const pct = fraction !== undefined ? ` · ${Math.round(fraction * 100)}%` : "";
   switch (p.phase) {
     case "recent":
-      return { text: "Importing history · newest messages first", ...(fraction !== undefined ? { fraction } : {}) };
+      return { text: tr("Importing history · newest messages first"), ...(fraction !== undefined ? { fraction } : {}) };
     case "history":
-      return { text: `Importing earlier history${pct}`, ...(fraction !== undefined ? { fraction } : {}) };
+      return { text: tr("Importing earlier history{pct}", { pct }), ...(fraction !== undefined ? { fraction } : {}) };
     case "subagents":
-      return { text: "Importing subagent transcripts", fraction: 1 };
+      return { text: tr("Importing subagent transcripts"), fraction: 1 };
     case "reparse":
-      return { text: `The session file changed outside Melon: reading it again${pct}`, ...(fraction !== undefined ? { fraction } : {}) };
+      return { text: tr("The session file changed outside Melon: reading it again{pct}", { pct }), ...(fraction !== undefined ? { fraction } : {}) };
   }
 }
 
 export function compactionLabel(it: ThreadItem): string {
-  if (it.status === "running") return "Compacting context";
-  if (it.status === "failed") return "Context compaction failed";
+  if (it.status === "running") return tr("Compacting context");
+  if (it.status === "failed") return tr("Context compaction failed");
   const k = (n: number): string => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
   const p = it.payload;
   return p.preTokens && p.postTokens
-    ? `Compacted · ${k(p.preTokens)} → ${k(p.postTokens)} tokens`
-    : "Compacted the conversation";
+    ? tr("Compacted · {value} → {value2} tokens", { value: k(p.preTokens), value2: k(p.postTokens) })
+    : tr("Compacted the conversation");
 }
 
 /** Live subagents for the bar above the composer. */
@@ -987,11 +988,11 @@ export function threadNowLine(
     const tool = need?.payload.tool ?? pendingItem?.payload.tool;
     const input = need?.payload.args ?? pendingItem?.payload.input;
     const kind = need?.kind ?? (pendingItem?.type === "user_input_request" ? "question" : "approval");
-    if (kind === "question" || kind === "elicitation") return { tone: "needs", text: "Needs you: answer a question" };
-    if (kind === "plan_review" || tool === "ExitPlanMode") return { tone: "needs", text: "Needs you: review the plan" };
+    if (kind === "question" || kind === "elicitation") return { tone: "needs", text: tr("Needs you: answer a question") };
+    if (kind === "plan_review" || tool === "ExitPlanMode") return { tone: "needs", text: tr("Needs you: review the plan") };
     const d = describeTool(tool ?? "tool", input);
     const target = d.icon === "edit" || d.icon === "file" ? baseName(d.target) : d.target;
-    return { tone: "needs", text: `Needs you: ${d.ask}${target ? ` ${target}` : ""}` };
+    return { tone: "needs", text: tr("Needs you: {what}", { what: target ? `${d.ask} ${target}` : d.ask }) };
   }
   const bg = liveSubagents(state).filter((i) => i.type === "background_task" || i.payload.background);
   if (bg.length) return { tone: "busy", text: `${plural(bg.length, "background task", "background tasks")} running` };

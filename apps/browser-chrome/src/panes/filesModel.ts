@@ -4,6 +4,7 @@
  */
 import type { FsEntry, GitFileState, SpaceId } from "@melon/types";
 import type { MelonClient } from "@melon/client";
+import { locale, t as tr } from "@melon/i18n";
 
 // ── Paths ────────────────────────────────────────────────────────────────────────────────────────────
 // Space-relative inside the Space's folder ("." is the folder itself); absolute ("/…") or home ("~/…") outside it.
@@ -131,13 +132,13 @@ const GIT_LETTER: Partial<Record<GitFileState, string>> = {
   conflicted: "C",
 };
 const GIT_LABEL: Partial<Record<GitFileState, string>> = {
-  modified: "Modified",
-  staged: "Staged",
-  added: "Added",
-  deleted: "Deleted",
-  renamed: "Renamed",
-  untracked: "Untracked",
-  conflicted: "Conflicted",
+  modified: tr("Modified"),
+  staged: tr("Staged"),
+  added: tr("Added"),
+  deleted: tr("Deleted"),
+  renamed: tr("Renamed"),
+  untracked: tr("Untracked"),
+  conflicted: tr("Conflicted"),
 };
 // Sort order: what needs attention first.
 const GIT_RANK: Partial<Record<GitFileState, number>> = {
@@ -170,7 +171,7 @@ export interface SortSpec {
   key: SortKey;
   dir: "asc" | "desc";
 }
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const collator = new Intl.Collator(locale(), { numeric: true, sensitivity: "base" });
 
 /** Folders always come first; entries missing the sorted field sink to the bottom whichever way it runs. */
 export function sortEntries(
@@ -348,8 +349,8 @@ export function duplicateName(name: string, taken: ReadonlySet<string>): string 
 /** A human reason a name can't be used, or null. `allowNested` is for "New File", which accepts "a/b.txt". */
 export function nameProblem(name: string, allowNested = false): string | null {
   const nm = name.trim();
-  if (!nm) return "A name is required.";
-  if (nm === "." || nm === "..") return `“${nm}” can't be used as a name.`;
+  if (!nm) return tr("A name is required.");
+  if (nm === "." || nm === "..") return tr("“{nm}” can't be used as a name.", { nm });
   if (!allowNested && nm.includes("/")) return "A name can't contain “/”.";
   if (nm.split("/").includes("..")) return "A name can't contain “..”.";
   return null;
@@ -379,14 +380,14 @@ export function familyOf(e: { name: string; kind: string }): Family {
 }
 
 const FAMILY_LABEL: Record<Family, string> = {
-  folder: "Folder",
-  code: "Source code",
-  doc: "Document",
-  data: "Data",
-  image: "Image",
-  media: "Media",
-  archive: "Archive",
-  file: "File",
+  folder: tr("Folder"),
+  code: tr("Source code"),
+  doc: tr("Document"),
+  data: tr("Data"),
+  image: tr("Image"),
+  media: tr("Media"),
+  archive: tr("Archive"),
+  file: tr("File"),
 };
 /** "PNG image"-style kind line for metadata panels. */
 export function kindLabel(e: { name: string; kind: string }): string {
@@ -408,11 +409,11 @@ export function formatBytes(n?: number): string {
 export function formatModified(ms: number | undefined, now: number = Date.now()): string {
   if (ms == null || !Number.isFinite(ms)) return "";
   const diff = now - ms;
-  if (diff >= 0 && diff < 60_000) return "Just now";
-  if (diff >= 0 && diff < 3_600_000) return `${Math.floor(diff / 60_000)} min ago`;
+  if (diff >= 0 && diff < 60_000) return tr("Just now");
+  if (diff >= 0 && diff < 3_600_000) return tr("{value} min ago", { value: Math.floor(diff / 60_000) });
   const d = new Date(ms);
   const today = new Date(now);
-  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const time = d.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
   const dayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
   if (ms >= dayStart && ms < dayStart + 86_400_000) return `Today, ${time}`;
   if (ms >= dayStart - 86_400_000 && ms < dayStart) return `Yesterday, ${time}`;
@@ -420,13 +421,13 @@ export function formatModified(ms: number | undefined, now: number = Date.now())
     d.getFullYear() === today.getFullYear()
       ? { month: "short", day: "numeric" }
       : { month: "short", day: "numeric", year: "numeric" };
-  return d.toLocaleDateString(undefined, opts);
+  return d.toLocaleDateString(locale(), opts);
 }
 
 /** Strip the "Error:" noise RPC failures carry, leaving a sentence to show the user. */
 export function errorText(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
-  return raw.replace(/^(\w*Error:\s*)+/, "").trim() || "Something went wrong.";
+  return raw.replace(/^(\w*Error:\s*)+/, "").trim() || tr("Something went wrong.");
 }
 
 export interface TextPart {

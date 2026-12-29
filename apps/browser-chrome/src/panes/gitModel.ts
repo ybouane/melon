@@ -1,5 +1,6 @@
 /** Pure logic behind the Git tool: grouping, diff layout, word highlights and small formatters. */
 import type { GitBranch, GitDiffHunk, GitFileDiff, GitFileStatus } from "@melon/types";
+import { locale, t as tr } from "@melon/i18n";
 
 export type GitGroup = "conflict" | "staged" | "unstaged";
 export type StatusTone = "modified" | "added" | "deleted" | "renamed" | "conflict";
@@ -38,17 +39,17 @@ export function groupFiles(files: GitFileStatus[]): Record<GitGroup, GitRow[]> {
 export function statusMeta(state: string): { letter: string; tone: StatusTone; label: string } {
   switch (state) {
     case "added":
-      return { letter: "A", tone: "added", label: "Added" };
+      return { letter: "A", tone: "added", label: tr("Added") };
     case "untracked":
-      return { letter: "U", tone: "added", label: "Untracked" };
+      return { letter: "U", tone: "added", label: tr("Untracked") };
     case "deleted":
-      return { letter: "D", tone: "deleted", label: "Deleted" };
+      return { letter: "D", tone: "deleted", label: tr("Deleted") };
     case "renamed":
-      return { letter: "R", tone: "renamed", label: "Renamed" };
+      return { letter: "R", tone: "renamed", label: tr("Renamed") };
     case "conflicted":
-      return { letter: "C", tone: "conflict", label: "Conflict" };
+      return { letter: "C", tone: "conflict", label: tr("Conflict") };
     default:
-      return { letter: "M", tone: "modified", label: "Modified" };
+      return { letter: "M", tone: "modified", label: tr("Modified") };
   }
 }
 
@@ -204,17 +205,17 @@ export function firstChangedLine(file: GitFileDiff): number | undefined {
 export function relativeTime(ms: number, now = Date.now()): string {
   if (!Number.isFinite(ms)) return "";
   const s = Math.round((now - ms) / 1000);
-  if (s < 60) return "just now";
+  if (s < 60) return tr("just now");
   const m = Math.round(s / 60);
-  if (m < 60) return `${m} min ago`;
+  if (m < 60) return tr("{m} min ago", { m });
   const h = Math.round(m / 60);
-  if (h < 24) return `${h} hr ago`;
+  if (h < 24) return tr("{h} hr ago", { h });
   const d = Math.round(h / 24);
-  if (d === 1) return "yesterday";
-  if (d < 30) return `${d} days ago`;
+  if (d === 1) return tr("yesterday");
+  if (d < 30) return tr("{d} days ago", { d });
   const date = new Date(ms);
   const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(locale(), {
     month: "short",
     day: "numeric",
     ...(sameYear ? {} : { year: "numeric" }),

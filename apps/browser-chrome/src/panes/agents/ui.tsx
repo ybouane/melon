@@ -7,6 +7,7 @@ import { baseName, type StepIcon } from "../agentModel.js";
 import { LineIcon } from "../gitIcons.js";
 import type { AgentImage } from "@melon/types";
 import { ProseCtx } from "./context.js";
+import { t } from "@melon/i18n";
 
 /** Premium animated indicator — a dual-arc conic ring with a soft glow (not the overused spinner glyph). */
 export function Spinner({ size = 14, color }: { size?: number; color?: string }): ReactNode {
@@ -59,7 +60,7 @@ export function DiffText({ diff }: { diff: string }): ReactNode {
   const lines = diff.split("\n");
   const shown = lines.slice(0, 800);
   return (
-    <pre className="ag-diff" aria-label="Changes made in this turn">
+    <pre className="ag-diff" aria-label={t("Changes made in this turn")}>
       {shown.map((l, i) => (
         <div
           key={i}
@@ -304,15 +305,15 @@ export function Lightbox(props: { srcs: string[]; index: number; onClose: () => 
   }, [srcs.length, onClose]);
   useEffect(() => setZoom(false), [i]);
   return (
-    <div className="ag-lightbox" role="dialog" aria-modal="true" aria-label="Image" onClick={onClose}>
+    <div className="ag-lightbox" role="dialog" aria-modal="true" aria-label={t("Image")} onClick={onClose}>
       <div className={`ag-lightbox__stage ${zoom ? "is-zoom" : ""}`} onClick={(e) => e.stopPropagation()}>
-        <img src={srcs[i]} alt="" onClick={() => setZoom((z) => !z)} title={zoom ? "Fit to window" : "Actual size"} />
+        <img src={srcs[i]} alt="" onClick={() => setZoom((z) => !z)} title={zoom ? t("Fit to window") : t("Actual size")} />
       </div>
       {srcs.length > 1 && (
         <>
           <button
             className="ag-lightbox__nav is-prev"
-            aria-label="Previous image"
+            aria-label={t("Previous image")}
             disabled={i === 0}
             onClick={(e) => (e.stopPropagation(), setI(i - 1))}
           >
@@ -320,7 +321,7 @@ export function Lightbox(props: { srcs: string[]; index: number; onClose: () => 
           </button>
           <button
             className="ag-lightbox__nav is-next"
-            aria-label="Next image"
+            aria-label={t("Next image")}
             disabled={i === srcs.length - 1}
             onClick={(e) => (e.stopPropagation(), setI(i + 1))}
           >
@@ -331,7 +332,7 @@ export function Lightbox(props: { srcs: string[]; index: number; onClose: () => 
           </span>
         </>
       )}
-      <button className="ag-lightbox__close" aria-label="Close" onClick={onClose}>
+      <button className="ag-lightbox__close" aria-label={t("Close")} onClick={onClose}>
         <LineIcon name="close" size={14} />
       </button>
     </div>
@@ -349,7 +350,7 @@ export function CopyButton({ text, className = "ag-copy" }: { text: string; clas
   return (
     <button
       className={className}
-      title="Copy"
+      title={t("Copy")}
       onClick={(e) => {
         e.stopPropagation();
         void navigator.clipboard.writeText(text);
@@ -357,7 +358,7 @@ export function CopyButton({ text, className = "ag-copy" }: { text: string; clas
         setTimeout(() => setDone(false), 1100);
       }}
     >
-      {done ? <span className="ag-copied">Copied</span> : <span dangerouslySetInnerHTML={{ __html: COPY_SVG }} />}
+      {done ? <span className="ag-copied">{t("Copied")}</span> : <span dangerouslySetInnerHTML={{ __html: COPY_SVG }} />}
     </button>
   );
 }

@@ -14,6 +14,7 @@ import { Elapsed } from "./timeline/rows.js";
 import { formatElapsed } from "./presentation.js";
 import type { AvailabilityState, ThreadItem, ThreadLive, ThreadTurn } from "./threadTypes.js";
 import type { PlanWindow } from "../agentModel.js";
+import { locale, t as tr } from "@melon/i18n";
 
 export interface Banner {
   key: string;
@@ -51,20 +52,18 @@ export function ownershipBanner(
     return {
       key: "ownership",
       tone: "info",
-      title: "Handed off to the terminal",
+      title: tr("Handed off to the terminal"),
       detail: cmd ? (
         <span className="ag-banner__cmd">
           <code>{cmd}</code>
           <CopyButton text={cmd} className="ag-copy ag-copy--inline" />
         </span>
-      ) : (
-        "Melon closed its session so another app can carry it on."
-      ),
+      ) : (tr("Melon closed its session so another app can carry it on.")),
       actions: [
         ...(cmd && a.openInTerminal
-          ? [{ label: "Open in Terminal", onClick: () => a.openInTerminal!(cmd), primary: true }]
+          ? [{ label: tr("Open in Terminal"), onClick: () => a.openInTerminal!(cmd), primary: true }]
           : []),
-        ...(a.takeBack ? [{ label: "Take back", onClick: a.takeBack }] : []),
+        ...(a.takeBack ? [{ label: tr("Take back"), onClick: a.takeBack }] : []),
       ],
     };
   }
@@ -72,9 +71,9 @@ export function ownershipBanner(
     return {
       key: "ownership",
       tone: "warn",
-      title: "This session can't be carried on here",
+      title: tr("This session can't be carried on here"),
       detail: av.reasonText ?? av.reason,
-      actions: a.forkNow ? [{ label: "Fork into this Space", onClick: a.forkNow, primary: true }] : [],
+      actions: a.forkNow ? [{ label: tr("Fork into this Space"), onClick: a.forkNow, primary: true }] : [],
     };
   }
   return null;
@@ -88,7 +87,7 @@ export function retryBanner(live: ThreadLive | null | undefined): Banner | null 
     key: "retry",
     tone: "warn",
     busy: true,
-    title: `${r.why ?? "The provider is busy"} · retrying ${of}${r.delayMs ? ` in ${Math.max(1, Math.round(r.delayMs / 1000))}s` : ""}`,
+    title: `${r.why ?? tr("The provider is busy")} · ${r.delayMs ? tr("retrying {of} in {seconds}s", { of, seconds: Math.max(1, Math.round(r.delayMs / 1000)) }) : tr("retrying {of}", { of })}`,
   };
 }
 
@@ -98,14 +97,14 @@ export function usageLimitBanner(plan: PlanWindow[], now = Date.now()): Banner |
   const when = hit.resetsAt ? new Date(hit.resetsAt) : null;
   const at = when
     ? hit.resetsAt! - now < 86_400_000
-      ? when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-      : when.toLocaleDateString([], { weekday: "short", hour: "numeric", minute: "2-digit" })
+      ? when.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" })
+      : when.toLocaleDateString(locale(), { weekday: "short", hour: "numeric", minute: "2-digit" })
     : null;
   return {
     key: "usage",
     tone: "danger",
-    title: "Usage limit reached",
-    detail: at ? `It resets at ${at}. Queued messages wait until then.` : "Queued messages wait until it resets.",
+    title: tr("Usage limit reached"),
+    detail: at ? tr("It resets at {at}. Queued messages wait until then.", { at }) : tr("Queued messages wait until it resets."),
   };
 }
 
@@ -188,21 +187,19 @@ export function ThreadNow({ line }: { line: { tone: "needs" | "busy" | "external
 export function SubagentBar(props: { items: ThreadItem[]; onStop?: (itemId: string) => void }): ReactNode {
   if (!props.items.length) return null;
   return (
-    <div className="ag-subbar" aria-label="Subagents">
+    <div className="ag-subbar" aria-label={tr("Subagents")}>
       {props.items.map((it) => {
         const p = it.payload;
-        const name = p.subagentType || (it.type === "background_task" ? "Background" : "Subagent");
+        const name = p.subagentType || (it.type === "background_task" ? tr("Background") : tr("Subagent"));
         return (
           <div key={it.itemId} className="ag-subbar__item" title={p.description ?? p.summary}>
             <Spinner size={10} />
             <span className="ag-subbar__name">{name}</span>
             <span className="ag-subbar__what">{p.summary ?? p.description ?? p.lastTool ?? ""}</span>
-            {p.toolUses != null && <span className="ag-subbar__dim">{p.toolUses} tools</span>}
+            {p.toolUses != null && <span className="ag-subbar__dim">{tr("{toolUses} tools", { toolUses: p.toolUses })}</span>}
             {it.startedAt && <Elapsed className="ag-subbar__dim" live since={it.startedAt} />}
             {props.onStop && (
-              <button className="ag-link" onClick={() => props.onStop!(it.itemId)}>
-                Stop
-              </button>
+              <button className="ag-link" onClick={() => props.onStop!(it.itemId)}>{tr("Stop")}</button>
             )}
           </div>
         );
@@ -222,7 +219,7 @@ export interface QueueActions {
 }
 
 const gateLabel = (t: ThreadTurn, holder?: string): string =>
-  t.gate === "external_free" ? `When ${holder ?? "the other app"} closes` : t.gate === "manual" ? "Parked" : "Next";
+  t.gate === "external_free" ? tr("When {value} closes", { value: holder ?? "the other app" }) : t.gate === "manual" ? tr("Parked") : tr("Next");
 
 /** Queued messages: edit in place, steer now, cancel; Alt+↑/↓ reorders (T3 QueuedRunsControl). */
 export function QueueStrip(props: {
@@ -239,14 +236,12 @@ export function QueueStrip(props: {
   if (!props.queue.length) return null;
   const a = props.actions;
   return (
-    <ul className="ag-queue" aria-label="Queued messages">
+    <ul className="ag-queue" aria-label={tr("Queued messages")}>
       {props.paused && (
         <li className="ag-queue__paused">
           {props.paused}
           {props.onResume && (
-            <button className="ag-link" onClick={props.onResume}>
-              Resume queue
-            </button>
+            <button className="ag-link" onClick={props.onResume}>{tr("Resume queue")}</button>
           )}
         </li>
       )}
@@ -272,7 +267,7 @@ export function QueueStrip(props: {
               className="ag-queue__edit"
               autoFocus
               value={editing.text}
-              aria-label="Edit queued message"
+              aria-label={tr("Edit queued message")}
               onChange={(e) => setEditing({ id: q.turnId, text: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && editing.text.trim()) {
@@ -299,8 +294,8 @@ export function QueueStrip(props: {
             <span className="ag-queue__move">
               <button
                 className="ag-icon"
-                aria-label="Move up"
-                title="Move up (⌥↑)"
+                aria-label={tr("Move up")}
+                title={tr("Move up (⌥↑)")}
                 disabled={i === 0}
                 onClick={() => a.move!(q.turnId, -1)}
               >
@@ -308,8 +303,8 @@ export function QueueStrip(props: {
               </button>
               <button
                 className="ag-icon"
-                aria-label="Move down"
-                title="Move down (⌥↓)"
+                aria-label={tr("Move down")}
+                title={tr("Move down (⌥↓)")}
                 disabled={i === props.queue.length - 1}
                 onClick={() => a.move!(q.turnId, 1)}
               >
@@ -323,31 +318,25 @@ export function QueueStrip(props: {
               onClick={() =>
                 a.editInComposer ? a.editInComposer(q.turnId) : setEditing({ id: q.turnId, text: q.text ?? "" })
               }
-            >
-              Edit
-            </button>
+            >{tr("Edit")}</button>
           )}
           {props.busy
             ? a.steer &&
               q.gate !== "external_free" && (
                 <button
                   className="ag-link"
-                  title="Send it into the running turn now"
+                  title={tr("Send it into the running turn now")}
                   onClick={() => a.steer!(q.turnId)}
-                >
-                  Steer now
-                </button>
+                >{tr("Steer now")}</button>
               )
             : a.sendNow &&
               q.gate !== "external_free" && (
-                <button className="ag-link" title="Send it now" onClick={() => a.sendNow!(q.turnId)}>
-                  Send now
-                </button>
+                <button className="ag-link" title={tr("Send it now")} onClick={() => a.sendNow!(q.turnId)}>{tr("Send now")}</button>
               )}
           <button
             className="ag-icon ag-queue__x"
-            title="Remove from the queue"
-            aria-label="Remove queued message"
+            title={tr("Remove from the queue")}
+            aria-label={tr("Remove queued message")}
             onClick={() => a.cancel(q.turnId)}
           >
             <LineIcon name="close" size={10} />

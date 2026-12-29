@@ -4,6 +4,7 @@
  */
 import { Component, Suspense, lazy, useState, type ReactNode } from "react";
 import { DiffText } from "../ui.js";
+import { t } from "@melon/i18n";
 
 const PierreDiff = lazy(() => import("./PierreDiff.js"));
 
@@ -31,7 +32,7 @@ export function DiffView({ diff }: { diff: string }): ReactNode {
   if (!usePierre()) return plain;
   return (
     <div className="ag-diffview">
-      <div className="mln-segmented ag-diffview__mode" role="tablist" aria-label="Diff layout">
+      <div className="mln-segmented ag-diffview__mode" role="tablist" aria-label={t("Diff layout")}>
         {(["unified", "split"] as const).map((m) => (
           <button
             key={m}
@@ -40,7 +41,7 @@ export function DiffView({ diff }: { diff: string }): ReactNode {
             className={style === m ? "is-on" : ""}
             onClick={() => setStyle(m)}
           >
-            {m === "unified" ? "Unified" : "Split"}
+            {m === "unified" ? t("Unified") : t("Split")}
           </button>
         ))}
       </div>

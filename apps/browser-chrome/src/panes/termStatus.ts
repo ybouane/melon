@@ -1,3 +1,4 @@
+import { t } from "@melon/i18n";
 /** Pure logic behind the Terminal tool: connection labels, exit summaries, OSC 7 cwd, git HEAD and file links. */
 export interface PtyStatusLike {
   state: "connecting" | "reconnecting" | "connected" | "failed";
@@ -11,9 +12,9 @@ export function statusLabel(s: PtyStatusLike | null): { text: string; tone: "inf
   if (!s) return null;
   switch (s.state) {
     case "reconnecting":
-      return { text: `Reconnecting… (${s.attempt}/${s.maxAttempts})`, tone: "info" };
+      return { text: t("Reconnecting… ({attempt}/{maxAttempts})", { attempt: s.attempt, maxAttempts: s.maxAttempts }), tone: "info" };
     case "failed":
-      return { text: "Connection lost", tone: "error" };
+      return { text: t("Connection lost"), tone: "error" };
     default:
       return null; // connecting (first attempt) / connected: nothing to show
   }
@@ -52,11 +53,11 @@ export function closedPhase(o: {
 
 /** One line for the exited card. Codes above 128 mean "killed by signal N". */
 export function exitSummary(code: number | null): { text: string; failed: boolean } {
-  if (code === null) return { text: "The session ended", failed: false };
-  if (code === 0) return { text: "Exit code 0", failed: false };
+  if (code === null) return { text: t("The session ended"), failed: false };
+  if (code === 0) return { text: t("Exit code 0"), failed: false };
   const signal: Record<number, string> = { 129: "hung up", 130: "interrupted", 137: "killed", 143: "terminated" };
   const why = signal[code];
-  return { text: why ? `Exit code ${code}, ${why}` : `Exit code ${code}`, failed: true };
+  return { text: why ? t("Exit code {code}, {why}", { code, why }) : t("Exit code {code}", { code }), failed: true };
 }
 
 /** The footer's shell-state dot + label. */
@@ -65,18 +66,18 @@ export function footerState(
   conn: PtyStatusLike | null,
 ): { label: string; tone: "ok" | "busy" | "off" | "bad" } {
   if (conn?.state === "reconnecting")
-    return { label: `Reconnecting ${conn.attempt}/${conn.maxAttempts}`, tone: "busy" };
+    return { label: t("Reconnecting {attempt}/{maxAttempts}", { attempt: conn.attempt, maxAttempts: conn.maxAttempts }), tone: "busy" };
   switch (phase.kind) {
     case "connecting":
-      return { label: "Starting", tone: "busy" };
+      return { label: t("Starting"), tone: "busy" };
     case "exited":
-      return { label: phase.code === null ? "Exited" : `Exited ${phase.code}`, tone: "off" };
+      return { label: phase.code === null ? t("Exited") : t("Exited {code}", { code: phase.code }), tone: "off" };
     case "disconnected":
-      return { label: "Disconnected", tone: "bad" };
+      return { label: t("Disconnected"), tone: "bad" };
     case "error":
-      return { label: "Failed", tone: "bad" };
+      return { label: t("Failed"), tone: "bad" };
     default:
-      return { label: "Running", tone: "ok" };
+      return { label: t("Running"), tone: "ok" };
   }
 }
 
@@ -193,6 +194,6 @@ export function findFileLinks(text: string): FileLink[] {
 /** The count in the find bar. */
 export function findCountLabel(text: string, r: { resultIndex: number; resultCount: number } | null): string {
   if (!text || !r) return "";
-  if (r.resultCount === 0) return "No results";
+  if (r.resultCount === 0) return t("No results");
   return r.resultIndex < 0 ? `${r.resultCount}+` : `${r.resultIndex + 1} of ${r.resultCount}`;
 }

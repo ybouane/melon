@@ -7,6 +7,7 @@ import { Ico } from "./filesIcons.js";
 import { Popover, PopItem } from "./filesUi.js";
 import { filterLanguages, indentLabel, languageLabel } from "./editorModel.js";
 import type { LspState } from "./lspClient.js";
+import { t } from "@melon/i18n";
 
 export const LANGS = [
   "plaintext",
@@ -52,13 +53,13 @@ export const LANGS = [
 
 function lspTooltip(lsp: LspState | null, language: string): string {
   const name = languageLabel(language);
-  if (!lsp) return `${name} language server`;
-  if (lsp.status === "starting") return `Starting the ${name} language server`;
-  if (lsp.status === "none") return `No language server for ${name}`;
-  if (lsp.status === "error") return `The ${name} language server failed: ${lsp.detail}`;
+  if (!lsp) return t("{name} language server", { name });
+  if (lsp.status === "starting") return t("Starting the {name} language server", { name });
+  if (lsp.status === "none") return t("No language server for {name}", { name });
+  if (lsp.status === "error") return t("The {name} language server failed: {detail}", { name, detail: lsp.detail });
   return lsp.features.length
-    ? `${name} language server ready: ${lsp.features.join(", ")}`
-    : `${name} language server ready`;
+    ? t("{name} language server ready: {value}", { name, value: lsp.features.join(", ") })
+    : t("{name} language server ready", { name });
 }
 
 function LanguagePicker({
@@ -75,13 +76,13 @@ function LanguagePicker({
   const [q, setQ] = useState("");
   const list = filterLanguages(LANGS, current, q);
   return (
-    <Popover anchor={anchor} align="end" minWidth={200} label="Language" onClose={onClose}>
+    <Popover anchor={anchor} align="end" minWidth={200} label={t("Language")} onClose={onClose}>
       <div className="ed-lang-filter">
         <input
           className="mln-input"
           data-autofocus
           value={q}
-          placeholder="Filter languages"
+          placeholder={t("Filter languages")}
           spellCheck={false}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
@@ -92,7 +93,7 @@ function LanguagePicker({
       {list.map((id) => (
         <PopItem key={id} label={languageLabel(id)} checked={id === current} onSelect={() => onPick(id)} />
       ))}
-      {list.length === 0 && <div className="fx-pop-empty">No matching language</div>}
+      {list.length === 0 && <div className="fx-pop-empty">{t("No matching language")}</div>}
     </Popover>
   );
 }
@@ -132,7 +133,7 @@ export function EditorStatus(p: EditorStatusProps): ReactNode {
   return (
     <div className="ed-status">
       {p.git && (
-        <button className={`ed-stat ed-git is-${p.git.state}`} title="Show the changes in Source Control" onClick={p.git.onOpen}>
+        <button className={`ed-stat ed-git is-${p.git.state}`} title={t("Show the changes in Source Control")} onClick={p.git.onOpen}>
           <span className="ed-git__dot" />
           {p.git.label}
           {p.git.add !== undefined && p.git.add > 0 && <span className="ed-git__add">+{p.git.add}</span>}
@@ -140,13 +141,11 @@ export function EditorStatus(p: EditorStatusProps): ReactNode {
         </button>
       )}
       {p.readOnly && (
-        <span className="ed-stat is-static" title="This file can't be saved from here">
-          <Ico name="lock" size={13} />
-          Read-only
-        </span>
+        <span className="ed-stat is-static" title={t("This file can't be saved from here")}>
+          <Ico name="lock" size={13} />{t("Read-only")}</span>
       )}
       {(p.errors > 0 || p.warnings > 0) && (
-        <button className="ed-stat" title="Go to next problem" onClick={p.onNextProblem}>
+        <button className="ed-stat" title={t("Go to next problem")} onClick={p.onNextProblem}>
           {p.errors > 0 && (
             <span className="ed-prob is-err">
               <Ico name="error" size={13} />
@@ -172,23 +171,19 @@ export function EditorStatus(p: EditorStatusProps): ReactNode {
       )}
       <span className="ed-spacer" />
       {p.selection && <span className="ed-stat is-static ed-hide-narrow">{p.selection}</span>}
-      <button className="ed-stat" title="Go to line" onClick={p.onGoToLine}>
-        Ln {p.line}, Col {p.col}
-      </button>
+      <button className="ed-stat" title={t("Go to line")} onClick={p.onGoToLine}>{t("Ln {line}, Col {col}", { line: p.line, col: p.col })}</button>
       <button
         className={`ed-stat ed-hide-tiny ${menu?.which === "indent" ? "is-open" : ""}`}
-        title="Indentation"
+        title={t("Indentation")}
         aria-haspopup="menu"
         onClick={(e) => toggle("indent", e.currentTarget)}
       >
         {indentLabel(p.insertSpaces, p.tabSize)}
       </button>
-      <span className="ed-stat is-static ed-hide-narrow" title="Files are read and written as UTF-8">
-        UTF-8
-      </span>
+      <span className="ed-stat is-static ed-hide-narrow" title={t("Files are read and written as UTF-8")}>{t("UTF-8")}</span>
       <button
         className={`ed-stat ed-hide-narrow ${menu?.which === "eol" ? "is-open" : ""}`}
-        title="Line endings"
+        title={t("Line endings")}
         aria-haspopup="menu"
         onClick={(e) => toggle("eol", e.currentTarget)}
       >
@@ -196,7 +191,7 @@ export function EditorStatus(p: EditorStatusProps): ReactNode {
       </button>
       <button
         className={`ed-stat ${menu?.which === "lang" ? "is-open" : ""}`}
-        title="Language"
+        title={t("Language")}
         aria-haspopup="menu"
         onClick={(e) => toggle("lang", e.currentTarget)}
       >
@@ -204,10 +199,10 @@ export function EditorStatus(p: EditorStatusProps): ReactNode {
       </button>
 
       {menu?.which === "indent" && (
-        <Popover anchor={menu.anchor} align="end" label="Indentation" onClose={close}>
-          <div className="mln-pop__label">Indent using</div>
+        <Popover anchor={menu.anchor} align="end" label={t("Indentation")} onClose={close}>
+          <div className="mln-pop__label">{t("Indent using")}</div>
           <PopItem
-            label="Spaces"
+            label={t("Spaces")}
             checked={p.insertSpaces}
             onSelect={() => {
               p.onIndent(true);
@@ -215,14 +210,14 @@ export function EditorStatus(p: EditorStatusProps): ReactNode {
             }}
           />
           <PopItem
-            label="Tabs"
+            label={t("Tabs")}
             checked={!p.insertSpaces}
             onSelect={() => {
               p.onIndent(false);
               close();
             }}
           />
-          <div className="mln-pop__label">Size</div>
+          <div className="mln-pop__label">{t("Size")}</div>
           {[2, 4, 8].map((n) => (
             <PopItem
               key={n}
@@ -236,7 +231,7 @@ export function EditorStatus(p: EditorStatusProps): ReactNode {
           ))}
           <div className="fx-pop-sep" />
           <PopItem
-            label="Show minimap"
+            label={t("Show minimap")}
             checked={p.minimap}
             onSelect={() => {
               p.onMinimap(!p.minimap);
@@ -246,7 +241,7 @@ export function EditorStatus(p: EditorStatusProps): ReactNode {
         </Popover>
       )}
       {menu?.which === "eol" && (
-        <Popover anchor={menu.anchor} align="end" label="Line endings" onClose={close}>
+        <Popover anchor={menu.anchor} align="end" label={t("Line endings")} onClose={close}>
           {(["LF", "CRLF"] as const).map((e) => (
             <PopItem
               key={e}

@@ -32,6 +32,7 @@ import {
   type GitRow,
 } from "./gitModel.js";
 import { GIT_CSS } from "./gitStyles.js";
+import { t as tr, tn } from "@melon/i18n";
 
 const LOG_PAGE = 100;
 const DIFF_VIEW_KEY = "melon.git.diffView";
@@ -60,7 +61,7 @@ interface ActionError {
   retry?: () => void;
 }
 
-const GROUP_TITLE: Record<GitGroup, string> = { conflict: "Conflicts", staged: "Staged", unstaged: "Unstaged" };
+const GROUP_TITLE: Record<GitGroup, string> = { conflict: tr("Conflicts"), staged: tr("Staged"), unstaged: tr("Unstaged") };
 /** Order of the list top to bottom, which is also the order arrow keys walk. */
 const GROUP_ORDER: GitGroup[] = ["conflict", "staged", "unstaged"];
 
@@ -291,20 +292,20 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     if (selKey === key) setSelKey(neighborKey(rowKeys, key));
   };
 
-  const pull = () => spaceId && run("pull", "Pull failed", () => client.call("git.pull", { spaceId, ...rp }));
-  const push = () => spaceId && run("push", "Push failed", () => client.call("git.push", { spaceId, ...rp }));
+  const pull = () => spaceId && run("pull", tr("Pull failed"), () => client.call("git.pull", { spaceId, ...rp }));
+  const push = () => spaceId && run("push", tr("Push failed"), () => client.call("git.push", { spaceId, ...rp }));
   const switchBranch = (branch: string) =>
-    spaceId && run("checkout", `Could not switch to ${branch}`, () => client.call("git.checkout", { spaceId, ...rp, branch }));
+    spaceId && run("checkout", tr("Could not switch to {branch}", { branch }), () => client.call("git.checkout", { spaceId, ...rp, branch }));
   const createBranch = (branch: string) =>
     spaceId &&
-    run("checkout", `Could not create ${branch}`, () => client.call("git.checkout", { spaceId, ...rp, branch, create: true }));
+    run("checkout", tr("Could not create {branch}", { branch }), () => client.call("git.checkout", { spaceId, ...rp, branch, create: true }));
 
   const stageRows = (list: GitRow[]) => {
     if (!spaceId || !list.length) return;
     const paths = list.map((r) => r.path);
     rowAction(
       list.map((r) => r.key),
-      "Could not stage",
+      tr("Could not stage"),
       () => client.call("git.stage", { spaceId, ...rp, paths }),
     );
   };
@@ -313,7 +314,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     const paths = list.map((r) => r.path);
     rowAction(
       list.map((r) => r.key),
-      "Could not unstage",
+      tr("Could not unstage"),
       () => client.call("git.unstage", { spaceId, ...rp, paths }),
     );
   };
@@ -323,7 +324,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     const paths = list.map((r) => r.path);
     rowAction(
       list.map((r) => r.key),
-      "Could not discard",
+      tr("Could not discard"),
       () => client.call("git.discard", { spaceId, ...rp, paths }),
     );
   };
@@ -340,7 +341,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
   const commit = () => {
     if (!spaceId || !message.trim() || groups.staged.length === 0 || busy) return;
     const text = message;
-    run("commit", "Commit failed", async () => {
+    run("commit", tr("Commit failed"), async () => {
       const made = await client.call("git.commit", { spaceId, ...rp, message: text });
       setMessage("");
       setJustCommitted(made.shortHash);
@@ -357,7 +358,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
   };
   const openPr = (url: string) => {
     if (isSinglePane()) window.open(url, "_blank");
-    else openTab({ id: `web:${url}`, component: PANE.browser, title: "PR", params: { url } });
+    else openTab({ id: `web:${url}`, component: PANE.browser, title: tr("PR"), params: { url } });
   };
 
   // ── Column divider: dragged via a CSS variable so the diff doesn't re-render per pixel.
@@ -431,12 +432,12 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
   const rowMenu = async (e: React.MouseEvent, row: GitRow) => {
     e.preventDefault();
     const items: MenuItem[] = [
-      { id: "open", label: "Open in Editor", enabled: row.state !== "deleted" && !row.path.endsWith("/") },
+      { id: "open", label: tr("Open in Editor"), enabled: row.state !== "deleted" && !row.path.endsWith("/") },
       { type: "separator" },
-      { id: "toggle", label: row.group === "staged" ? "Unstage" : "Stage" },
-      ...(row.group === "unstaged" ? [{ id: "discard", label: "Discard Changes" }] : []),
+      { id: "toggle", label: row.group === "staged" ? tr("Unstage") : tr("Stage") },
+      ...(row.group === "unstaged" ? [{ id: "discard", label: tr("Discard Changes") }] : []),
       { type: "separator" },
-      { id: "copy", label: "Copy Path" },
+      { id: "copy", label: tr("Copy Path") },
     ];
     const pick = await nativeMenu(items, e.clientX, e.clientY);
     if (pick === "open") openFile(row.path);
@@ -448,8 +449,8 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     e.preventDefault();
     const pick = await nativeMenu(
       [
-        { id: "hash", label: "Copy Hash" },
-        { id: "subject", label: "Copy Subject" },
+        { id: "hash", label: tr("Copy Hash") },
+        { id: "subject", label: tr("Copy Subject") },
       ],
       e.clientX,
       e.clientY,
@@ -476,34 +477,34 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
         {blocked === "no-folder" && (
           <EmptyState
             icon="folder"
-            title="This Space has no folder"
-            hint="Git works on the folder a Space is bound to."
+            title={tr("This Space has no folder")}
+            hint={tr("Git works on the folder a Space is bound to.")}
           />
         )}
         {blocked === "no-git" && (
           <EmptyState
             icon="warning"
-            title="Git isn't installed on this computer"
-            hint="Install Git, then check again."
-            action="Check again"
+            title={tr("Git isn't installed on this computer")}
+            hint={tr("Install Git, then check again.")}
+            action={tr("Check again")}
             onAction={refresh}
           />
         )}
         {blocked === "not-repo" && (
           <EmptyState
             icon="branch"
-            title="This folder is not a Git repository"
-            hint="Run git init in a terminal, then check again."
-            action="Check again"
+            title={tr("This folder is not a Git repository")}
+            hint={tr("Run git init in a terminal, then check again.")}
+            action={tr("Check again")}
             onAction={refresh}
           />
         )}
         {blocked === "failed" && (
           <EmptyState
             icon="warning"
-            title="Could not read this repository"
+            title={tr("Could not read this repository")}
             hint={statusError ?? ""}
-            action="Try again"
+            action={tr("Try again")}
             onAction={refresh}
           />
         )}
@@ -521,11 +522,11 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
   const commitHint =
     stagedCount === 0
       ? rows.length
-        ? "Only staged files are committed. Stage a file to continue."
-        : "Nothing to commit."
+        ? tr("Only staged files are committed. Stage a file to continue.")
+        : tr("Nothing to commit.")
       : message.trim()
         ? `${stagedCount} ${stagedCount === 1 ? "file" : "files"} staged`
-        : "Write a message to commit.";
+        : tr("Write a message to commit.");
 
   const renderRow = (row: GitRow): ReactNode => {
     const meta = statusMeta(row.state);
@@ -545,8 +546,8 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
         <LineIcon name={fileIconName(row.path)} className="git-ficon" />
         {asking ? (
           <ConfirmDiscard
-            ask={row.state === "untracked" ? "Delete this file?" : "Discard changes?"}
-            action={row.state === "untracked" ? "Delete" : "Discard"}
+            ask={row.state === "untracked" ? tr("Delete this file?") : tr("Discard changes?")}
+            action={row.state === "untracked" ? tr("Delete") : tr("Discard")}
             onYes={() => {
               stepAside(row.key);
               discardRows([row]);
@@ -562,8 +563,8 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
               {row.group === "unstaged" && (
                 <button
                   className="git-act"
-                  title={row.state === "untracked" ? "Delete file" : "Discard changes"}
-                  aria-label={`Discard ${row.path}`}
+                  title={row.state === "untracked" ? tr("Delete file") : tr("Discard changes")}
+                  aria-label={tr("Discard {path}", { path: row.path })}
                   onClick={(e) => {
                     e.stopPropagation();
                     setConfirm(row.key);
@@ -575,13 +576,9 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
               <button
                 className="git-act"
                 title={
-                  row.group === "staged"
-                    ? "Unstage (Space)"
-                    : row.group === "conflict"
-                      ? "Mark resolved (Space)"
-                      : "Stage (Space)"
+                  row.group === "staged" ? tr("Unstage (Space)") : row.group === "conflict" ? tr("Mark resolved (Space)") : tr("Stage (Space)")
                 }
-                aria-label={`${row.group === "staged" ? "Unstage" : "Stage"} ${row.path}`}
+                aria-label={row.group === "staged" ? tr("Unstage {path}", { path: row.path }) : tr("Stage {path}", { path: row.path })}
                 onClick={(e) => {
                   e.stopPropagation();
                   // The button may leave with its row; the list keeps the focus so the keyboard carries on.
@@ -613,8 +610,8 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
         <div className="git-grouphdr">
           {confirm === askKey ? (
             <ConfirmDiscard
-              ask={`Discard ${list.length} ${list.length === 1 ? "change" : "changes"}?`}
-              action="Discard"
+              ask={tn(list.length, "Discard {count} change?", "Discard {count} changes?")}
+              action={tr("Discard")}
               onYes={() => {
                 setSelKey(selRow?.group === group ? null : selKey);
                 discardRows(list);
@@ -630,8 +627,8 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
                 {group === "unstaged" && (
                   <button
                     className="git-act"
-                    title="Discard all"
-                    aria-label="Discard all"
+                    title={tr("Discard all")}
+                    aria-label={tr("Discard all")}
                     onClick={() => setConfirm(askKey)}
                   >
                     <LineIcon name="undo" size={14} />
@@ -640,8 +637,8 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
                 {group === "staged" ? (
                   <button
                     className="git-act"
-                    title="Unstage all"
-                    aria-label="Unstage all"
+                    title={tr("Unstage all")}
+                    aria-label={tr("Unstage all")}
                     onClick={() => unstageRows(list)}
                   >
                     <LineIcon name="minus" size={14} />
@@ -649,8 +646,8 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
                 ) : (
                   <button
                     className="git-act"
-                    title={group === "conflict" ? "Mark all resolved" : "Stage all"}
-                    aria-label={group === "conflict" ? "Mark all resolved" : "Stage all"}
+                    title={group === "conflict" ? tr("Mark all resolved") : tr("Stage all")}
+                    aria-label={group === "conflict" ? tr("Mark all resolved") : tr("Stage all")}
                     onClick={() => stageRows(list)}
                   >
                     <LineIcon name={group === "conflict" ? "check" : "plus"} size={14} />
@@ -686,9 +683,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
             working={busy === "pull"}
             disabled={!!busy || !status}
             title={
-              status?.upstream
-                ? `Pull from ${status.upstream}${status.behind ? ` (${status.behind} behind)` : ""}`
-                : "Pull (no upstream branch set)"
+              status?.upstream ? status.behind ? tr("Pull from {upstream} ({count} behind)", { upstream: status.upstream, count: status.behind }) : tr("Pull from {upstream}", { upstream: status.upstream }) : tr("Pull (no upstream branch set)")
             }
             onClick={pull}
           />
@@ -698,9 +693,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
             working={busy === "push"}
             disabled={!!busy || !status}
             title={
-              status?.upstream
-                ? `Push to ${status.upstream}${status.ahead ? ` (${status.ahead} ahead)` : ""}`
-                : "Push (no upstream branch set)"
+              status?.upstream ? status.ahead ? tr("Push to {upstream} ({count} ahead)", { upstream: status.upstream, count: status.ahead }) : tr("Push to {upstream}", { upstream: status.upstream }) : tr("Push (no upstream branch set)")
             }
             onClick={push}
           />
@@ -713,18 +706,14 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
               aria-selected={tab === "changes"}
               className={tab === "changes" ? "is-on" : ""}
               onClick={() => setTab("changes")}
-            >
-              Changes
-              {changeCount > 0 && <span className="git-tabcount">{changeCount}</span>}
+            >{tr("Changes")}{changeCount > 0 && <span className="git-tabcount">{changeCount}</span>}
             </button>
             <button
               role="tab"
               aria-selected={tab === "history"}
               className={tab === "history" ? "is-on" : ""}
               onClick={() => setTab("history")}
-            >
-              History
-            </button>
+            >{tr("History")}</button>
           </div>
           {spaceId && (
             <MorePanel
@@ -745,22 +734,22 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
         {(actionError || (statusError && status)) && (
           <div className="git-err" role="alert">
             <span className="git-err__body">
-              <span className="git-err__title">{actionError?.title ?? "Could not refresh"}</span>
+              <span className="git-err__title">{actionError?.title ?? tr("Could not refresh")}</span>
               <span className="git-err__msg mln-scroll">{actionError?.message ?? statusError}</span>
             </span>
             <span className="git-err__actions">
               <button
                 className="git-act"
-                title="Try again"
-                aria-label="Try again"
+                title={tr("Try again")}
+                aria-label={tr("Try again")}
                 onClick={() => (actionError?.retry ? actionError.retry() : refresh())}
               >
                 <LineIcon name="restart" size={14} />
               </button>
               <button
                 className="git-act"
-                title="Dismiss"
-                aria-label="Dismiss"
+                title={tr("Dismiss")}
+                aria-label={tr("Dismiss")}
                 onClick={() => {
                   setActionError(null);
                   setStatusError(null);
@@ -786,9 +775,9 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
             ) : rows.length === 0 ? (
               <EmptyState
                 icon="check"
-                title="No changes"
-                hint="The working tree matches the last commit."
-                action="View history"
+                title={tr("No changes")}
+                hint={tr("The working tree matches the last commit.")}
+                action={tr("View history")}
                 onAction={() => setTab("history")}
               />
             ) : (
@@ -796,7 +785,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
                 ref={listRef}
                 className="git-list mln-scroll"
                 role="listbox"
-                aria-label="Changed files"
+                aria-label={tr("Changed files")}
                 aria-activedescendant={selKey ? `git-row-${selKey}` : undefined}
                 tabIndex={0}
                 onKeyDown={onListKey}
@@ -810,8 +799,8 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
                 className="mln-textarea git-msg"
                 value={message}
                 rows={1}
-                placeholder="Commit message"
-                aria-label="Commit message"
+                placeholder={tr("Commit message")}
+                aria-label={tr("Commit message")}
                 onChange={(e) => setMessage(e.target.value)}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -822,14 +811,14 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
               />
               <div className="git-commitbox__meta">
                 {justCommitted ? (
-                  <span className="git-commitbox__hint is-done">Committed {justCommitted}</span>
+                  <span className="git-commitbox__hint is-done">{tr("Committed {justCommitted}", { justCommitted })}</span>
                 ) : (
                   <span className="git-commitbox__hint">{commitHint}</span>
                 )}
                 {subject.tone !== "none" && (
                   <span
                     className={`git-commitbox__count ${subject.tone}`}
-                    title="Subject line length; 72 is the usual limit"
+                    title={tr("Subject line length; 72 is the usual limit")}
                   >
                     {subject.length}/72
                   </span>
@@ -837,7 +826,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
                 {canCommit && (
                   <span className="git-commitbox__keys">
                     <span className="mln-kbd">{keys("⌘")}</span>
-                    <span className="mln-kbd">Return</span>
+                    <span className="mln-kbd">{tr("Return")}</span>
                   </span>
                 )}
               </div>
@@ -848,7 +837,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
                   className={busy === "commit" ? "git-spin" : undefined}
                 />
                 <span className="git-commitbtn__name">
-                  {detached || !branchName ? "Commit" : `Commit to ${branchName}`}
+                  {detached || !branchName ? tr("Commit") : tr("Commit to {branchName}", { branchName })}
                 </span>
               </button>
             </div>
@@ -856,9 +845,9 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
         ) : logError && !commits ? (
           <EmptyState
             icon="warning"
-            title="Could not load history"
+            title={tr("Could not load history")}
             hint={logError}
-            action="Try again"
+            action={tr("Try again")}
             onAction={() => setLogNonce((n) => n + 1)}
           />
         ) : !commits ? (
@@ -871,13 +860,13 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
             ))}
           </div>
         ) : commits.length === 0 ? (
-          <EmptyState icon="commit" title="No commits yet" hint="Your first commit will appear here." />
+          <EmptyState icon="commit" title={tr("No commits yet")} hint={tr("Your first commit will appear here.")} />
         ) : (
           <div
             ref={historyRef}
             className="git-list mln-scroll"
             role="listbox"
-            aria-label="Commits"
+            aria-label={tr("Commits")}
             tabIndex={0}
             onKeyDown={onHistoryKey}
           >
@@ -900,9 +889,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
               </div>
             ))}
             {commits.length >= logLimit && (
-              <button className="mln-btn mln-btn--ghost git-showmore" onClick={() => setLogLimit(logLimit + LOG_PAGE)}>
-                Show more
-              </button>
+              <button className="mln-btn mln-btn--ghost git-showmore" onClick={() => setLogLimit(logLimit + LOG_PAGE)}>{tr("Show more")}</button>
             )}
           </div>
         )}
@@ -912,10 +899,10 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
         className="git-divider"
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize columns"
+        aria-label={tr("Resize columns")}
         aria-valuenow={column}
         tabIndex={0}
-        title="Drag to resize. Double-click to reset."
+        title={tr("Drag to resize. Double-click to reset.")}
         onPointerDown={startResize}
         onDoubleClick={() => resizeTo(COLUMN_DEFAULT)}
         onKeyDown={(e) => {
@@ -939,8 +926,8 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
           ) : (
             <EmptyState
               icon="commit"
-              title="Select a commit to see what it changed"
-              action={commits?.length ? "Show the latest" : undefined}
+              title={tr("Select a commit to see what it changed")}
+              action={commits?.length ? tr("Show the latest") : undefined}
               onAction={() => setSelCommit(commits?.[0] ?? null)}
             />
           )
@@ -957,13 +944,13 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
             onRetry={() => setDiffNonce((n) => n + 1)}
           />
         ) : !status ? null : rows.length === 0 ? (
-          <EmptyState icon="diff" title="Nothing to compare" hint="Changes to your files will show up here." />
+          <EmptyState icon="diff" title={tr("Nothing to compare")} hint={tr("Changes to your files will show up here.")} />
         ) : (
           <EmptyState
             icon="diff"
-            title="Select a file to see its diff"
-            hint="Up and down move through the list, Space stages, Return opens the file."
-            action="Show the first change"
+            title={tr("Select a file to see its diff")}
+            hint={tr("Up and down move through the list, Space stages, Return opens the file.")}
+            action={tr("Show the first change")}
             onAction={() => setSelKey(rowKeys[0] ?? null)}
           />
         )}
@@ -997,9 +984,7 @@ function ConfirmDiscard(props: {
       <button autoFocus className="mln-btn git-btn-sm git-btn-danger" onClick={props.onYes}>
         {props.action}
       </button>
-      <button className="mln-btn mln-btn--ghost git-btn-sm" onClick={() => props.onNo(true)}>
-        Cancel
-      </button>
+      <button className="mln-btn mln-btn--ghost git-btn-sm" onClick={() => props.onNo(true)}>{tr("Cancel")}</button>
     </span>
   );
 }
@@ -1052,7 +1037,7 @@ function RepoBar(props: { repo?: string }): ReactNode {
     u.searchParams.delete("path");
     window.location.href = u.toString();
   };
-  const name = props.repo ? props.repo.replace(/\/+$/, "").split("/").pop() || props.repo : "Space folder";
+  const name = props.repo ? props.repo.replace(/\/+$/, "").split("/").pop() || props.repo : tr("Space folder");
   return (
     <div className="git-repo">
       <LineIcon name="folder" size={12} />
@@ -1061,7 +1046,7 @@ function RepoBar(props: { repo?: string }): ReactNode {
           className="git-repo__input"
           autoFocus
           value={value}
-          placeholder="Path to a repository, e.g. ~/Projects/app"
+          placeholder={tr("Path to a repository, e.g. ~/Projects/app")}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") go(value.trim());
@@ -1071,16 +1056,12 @@ function RepoBar(props: { repo?: string }): ReactNode {
         />
       ) : (
         <>
-          <span className="git-repo__name" title={props.repo ?? "The Space folder's repository"}>
+          <span className="git-repo__name" title={props.repo ?? tr("The Space folder's repository")}>
             {name}
           </span>
-          <button className="git-repo__btn" onClick={() => setEditing(true)} title="Open another repository">
-            Change…
-          </button>
+          <button className="git-repo__btn" onClick={() => setEditing(true)} title={tr("Open another repository")}>{tr("Change…")}</button>
           {props.repo && (
-            <button className="git-repo__btn" onClick={() => go("")} title="Back to the Space folder's repository">
-              Space folder
-            </button>
+            <button className="git-repo__btn" onClick={() => go("")} title={tr("Back to the Space folder's repository")}>{tr("Space folder")}</button>
           )}
         </>
       )}

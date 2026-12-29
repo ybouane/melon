@@ -3,6 +3,7 @@
  * picture and an accent colour. `drawCaption` paints one caption at one moment onto a canvas the size of the project.
  */
 import { wrapWords, type Caption } from "./captions.js";
+import { t as tr } from "@melon/i18n";
 
 export type CaptionStyleId = "clean" | "karaoke" | "pop" | "highlight" | "reveal" | "minimal";
 export type CaptionSize = "s" | "m" | "l";
@@ -21,12 +22,12 @@ export interface CaptionLook {
 }
 
 export const CAPTION_STYLES: { value: CaptionStyleId; label: string; note: string }[] = [
-  { value: "clean", label: "Clean", note: "White on a dark bar" },
-  { value: "karaoke", label: "Karaoke", note: "The spoken word lights up" },
-  { value: "pop", label: "Pop", note: "Bold, the current word grows" },
-  { value: "highlight", label: "Marker", note: "A colour box follows the word" },
-  { value: "reveal", label: "Reveal", note: "Words appear as they are said" },
-  { value: "minimal", label: "Minimal", note: "Light text with a soft shadow" },
+  { value: "clean", label: tr("Clean"), note: tr("White on a dark bar") },
+  { value: "karaoke", label: tr("Karaoke"), note: tr("The spoken word lights up") },
+  { value: "pop", label: tr("Pop"), note: tr("Bold, the current word grows") },
+  { value: "highlight", label: tr("Marker"), note: tr("A colour box follows the word") },
+  { value: "reveal", label: tr("Reveal"), note: tr("Words appear as they are said") },
+  { value: "minimal", label: tr("Minimal"), note: tr("Light text with a soft shadow") },
 ];
 
 export const CAPTION_ACCENTS = ["#FFD60A", "#34C759", "#0A84FF", "#FF453A", "#FFFFFF"] as const;

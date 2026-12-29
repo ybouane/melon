@@ -8,6 +8,7 @@ import { useClient } from "@melon/client";
 import { PANE, type PaneKind } from "@melon/layout";
 import { useApp } from "../store.js";
 import { toggleTheme } from "../theme.js";
+import { t } from "@melon/i18n";
 
 interface Command {
   id: string;
@@ -43,22 +44,22 @@ export function Omnibar(): ReactNode {
   // Command registry for the `>` palette (§6B verb palette).
   const commands = useMemo<Command[]>(() => {
     const panes: [PaneKind, string][] = [
-      [PANE.files, "Files"],
+      [PANE.files, t("Files")],
       [PANE.git, "Git"],
-      [PANE.agents, "Agents"],
-      [PANE.terminal, "Terminal"],
-      [PANE.notes, "Notes"],
-      [PANE.tasks, "Tasks"],
-      [PANE.search, "Search"],
-      [PANE.activity, "Activity"],
-      [PANE.docs, "Docs"],
-      [PANE.preview, "Preview"],
-      [PANE.logs, "Logs"],
+      [PANE.agents, t("Agents")],
+      [PANE.terminal, t("Terminal")],
+      [PANE.notes, t("Notes")],
+      [PANE.tasks, t("Tasks")],
+      [PANE.search, t("Search")],
+      [PANE.activity, t("Activity")],
+      [PANE.docs, t("Docs")],
+      [PANE.preview, t("Preview")],
+      [PANE.logs, t("Logs")],
     ];
     return [
-      ...panes.map(([k, label]) => ({ id: `open:${k}`, label: `Open ${label}`, run: () => openPane(k, label) })),
-      { id: "theme", label: "Toggle light/dark theme", run: () => toggleTheme() },
-      { id: "reload", label: "Reload window", run: () => location.reload() },
+      ...panes.map(([k, label]) => ({ id: `open:${k}`, label: t("Open {label}", { label }), run: () => openPane(k, label) })),
+      { id: "theme", label: t("Toggle light/dark theme"), run: () => toggleTheme() },
+      { id: "reload", label: t("Reload window"), run: () => location.reload() },
     ];
   }, [openTab]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -96,12 +97,12 @@ export function Omnibar(): ReactNode {
         .replace(/^find:/, "")
         .replace(/^#/, "")
         .trim();
-      openTab({ id: `tool:${PANE.search}`, component: PANE.search, title: "Search", params: { query: term } });
+      openTab({ id: `tool:${PANE.search}`, component: PANE.search, title: t("Search"), params: { query: term } });
     } else if (q.startsWith("!")) {
       openTab({
         id: `tool:${PANE.terminal}`,
         component: PANE.terminal,
-        title: "Terminal",
+        title: t("Terminal"),
         params: { command: q.slice(1).trim() },
       });
     } else if (looksLikeUrl(q)) {
@@ -134,7 +135,7 @@ export function Omnibar(): ReactNode {
         <input
           ref={inputRef}
           value={value}
-          placeholder="Search, URL, @file, !command, #find, >actions  (⌘K)"
+          placeholder={t("Search, URL, @file, !command, #find, >actions  (⌘K)")}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={onKeyDown}
           style={{ width: "100%" }}

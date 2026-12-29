@@ -22,6 +22,7 @@ import type { OpenModifiers } from "../toolUrl.js";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
 import { errorText } from "./filesModel.js";
 import { Popover } from "./filesUi.js";
+import { locale, t as tr, tn } from "@melon/i18n";
 
 type Match = RpcResult<"search.grep">["matches"][number];
 type Group = { path: string; matches: Match[] };
@@ -213,7 +214,7 @@ export const ContentSearch = forwardRef<
           files: 0,
           done: true,
           truncated: false,
-          error: /unknown method|method not found|search\.grep/i.test(text) ? "This Space's server is older than the app. Update it to search inside files." : text,
+          error: /unknown method|method not found|search\.grep/i.test(text) ? tr("This Space's server is older than the app. Update it to search inside files.") : text,
         });
       }
     }, TYPING_MS);
@@ -241,11 +242,11 @@ export const ContentSearch = forwardRef<
     setSelected(keyOf(m));
     const picked = await nativeMenu(
       [
-        { id: "open", label: `Open at line ${m.line}` },
-        { id: "tab", label: "Open in New Tab" },
+        { id: "open", label: tr("Open at line {line}", { line: m.line }) },
+        { id: "tab", label: tr("Open in New Tab") },
         { type: "separator" },
-        { id: "path", label: "Copy Path" },
-        { id: "line", label: "Copy Line" },
+        { id: "path", label: tr("Copy Path") },
+        { id: "line", label: tr("Copy Line") },
       ],
       x,
       y,
@@ -316,55 +317,51 @@ export const ContentSearch = forwardRef<
     <div className="fx-content">
       <div className="fx-filters">
         <span className="fx-opts">
-          {toggleButton("caseSensitive", "Aa", "Match case")}
-          {toggleButton("word", "ab", "Match whole words")}
-          {toggleButton("regex", ".*", "Regular expression")}
+          {toggleButton("caseSensitive", "Aa", tr("Match case"))}
+          {toggleButton("word", "ab", tr("Match whole words"))}
+          {toggleButton("regex", ".*", tr("Regular expression"))}
         </span>
         <button
           className={`fx-types ${opts.types.length ? "is-on" : ""}`}
           aria-haspopup="menu"
           aria-expanded={!!typesAt}
-          title="Search only some file types"
+          title={tr("Search only some file types")}
           onClick={(e) => setTypesAt(typesAt ? null : e.currentTarget)}
         >
-          {opts.types.length === 0 ? "All types" : opts.types.length <= 3 ? opts.types.map((t) => `.${t}`).join(" ") : `${opts.types.length} types`}
+          {opts.types.length === 0 ? tr("All types") : opts.types.length <= 3 ? opts.types.map((t) => `.${t}`).join(" ") : tr("{count} types", { count: opts.types.length })}
           <Ico name="chevron" size={11} />
         </button>
         <input
           className="fx-glob"
           value={opts.include}
           onChange={(e) => set({ include: e.target.value })}
-          placeholder="Only in: src, *.test.ts"
-          aria-label="Files or folders to search"
-          title="Folders, file names or patterns, separated by commas"
+          placeholder={tr("Only in: src, *.test.ts")}
+          aria-label={tr("Files or folders to search")}
+          title={tr("Folders, file names or patterns, separated by commas")}
           spellCheck={false}
         />
         <input
           className="fx-glob"
           value={opts.exclude}
           onChange={(e) => set({ exclude: e.target.value })}
-          placeholder="Leave out: dist, *.min.js"
-          aria-label="Files or folders to leave out"
-          title="Folders, file names or patterns, separated by commas"
+          placeholder={tr("Leave out: dist, *.min.js")}
+          aria-label={tr("Files or folders to leave out")}
+          title={tr("Folders, file names or patterns, separated by commas")}
           spellCheck={false}
         />
-        <label className="fx-ignored" title="Also search what .gitignore leaves out">
-          <input type="checkbox" checked={opts.ignored} onChange={(e) => set({ ignored: e.target.checked })} />
-          Ignored files
-        </label>
+        <label className="fx-ignored" title={tr("Also search what .gitignore leaves out")}>
+          <input type="checkbox" checked={opts.ignored} onChange={(e) => set({ ignored: e.target.checked })} />{tr("Ignored files")}</label>
         {filtered && (
-          <button className="fx-reset" onClick={() => set({ types: [], include: "", exclude: "" })}>
-            Clear filters
-          </button>
+          <button className="fx-reset" onClick={() => set({ types: [], include: "", exclude: "" })}>{tr("Clear filters")}</button>
         )}
       </div>
       {typesAt && (
-        <Popover anchor={typesAt} onClose={() => setTypesAt(null)} label="File types" minWidth={200}>
+        <Popover anchor={typesAt} onClose={() => setTypesAt(null)} label={tr("File types")} minWidth={200}>
           <input
             data-autofocus
             className="fx-types__find"
-            placeholder="Find or type an extension"
-            aria-label="Find or type an extension"
+            placeholder={tr("Find or type an extension")}
+            aria-label={tr("Find or type an extension")}
             value={typeFilter}
             spellCheck={false}
             onChange={(e) => setTypeFilter(e.target.value)}
@@ -376,20 +373,18 @@ export const ContentSearch = forwardRef<
             }}
           />
           {opts.types.length > 0 && (
-            <button className="mln-pop__item" onClick={() => set({ types: [] })}>
-              All types
-            </button>
+            <button className="mln-pop__item" onClick={() => set({ types: [] })}>{tr("All types")}</button>
           )}
           {types === null ? (
-            <div className="fx-types__note">Looking…</div>
+            <div className="fx-types__note">{tr("Looking…")}</div>
           ) : listed.length === 0 ? (
-            <div className="fx-types__note">{wanted ? `↵ to search .${wanted} files` : "No file types here"}</div>
+            <div className="fx-types__note">{wanted ? tr("↵ to search .{wanted} files", { wanted }) : tr("No file types here")}</div>
           ) : (
             listed.map((t) => (
               <button key={t.ext} className="mln-pop__item fx-type" role="menuitemcheckbox" aria-checked={opts.types.includes(t.ext)} onClick={() => toggleType(t.ext)}>
                 <span className="fx-type__tick">{opts.types.includes(t.ext) ? "✓" : ""}</span>
                 <span className="fx-type__ext">.{t.ext}</span>
-                <span className="fx-type__n">{t.count ? t.count.toLocaleString() : ""}</span>
+                <span className="fx-type__n">{t.count ? t.count.toLocaleString(locale()) : ""}</span>
               </button>
             ))
           )}
@@ -398,9 +393,9 @@ export const ContentSearch = forwardRef<
 
       {state && groups.length > 0 && (
         <div className="fx-count" role="status">
-          {state.total.toLocaleString()} {state.total === 1 ? "line" : "lines"} in {state.files.toLocaleString()} {state.files === 1 ? "file" : "files"}
-          {!state.done && " · searching…"}
-          {state.truncated && " · stopped there, narrow the search to see the rest"}
+          {tr("{lines} in {files}", { lines: tn(state.total, "{count} line", "{count} lines"), files: tn(state.files, "{count} file", "{count} files") })}
+          {!state.done && tr(" · searching…")}
+          {state.truncated && tr(" · stopped there, narrow the search to see the rest")}
         </div>
       )}
       <div ref={list} className="fx-hitlist mln-scroll">
@@ -422,34 +417,28 @@ export const ContentSearch = forwardRef<
             </div>
             {!query.trim() ? (
               <>
-                <div className="mln-empty__title">Search inside the files of {folderName}</div>
-                <div className="mln-empty__hint">Type above. Matching lines appear as they're found.</div>
+                <div className="mln-empty__title">{tr("Search inside the files of {folderName}", { folderName })}</div>
+                <div className="mln-empty__hint">{tr("Type above. Matching lines appear as they're found.")}</div>
               </>
             ) : state?.error ? (
               <>
-                <div className="mln-empty__title">Couldn't search</div>
+                <div className="mln-empty__title">{tr("Couldn't search")}</div>
                 <div className="mln-empty__hint">{state.error}</div>
-                <button className="mln-btn" onClick={() => setRun((n) => n + 1)}>
-                  Try again
-                </button>
+                <button className="mln-btn" onClick={() => setRun((n) => n + 1)}>{tr("Try again")}</button>
               </>
             ) : !state?.done || state.query !== query ? (
-              <div className="mln-empty__title">Searching…</div>
+              <div className="mln-empty__title">{tr("Searching…")}</div>
             ) : (
               <>
-                <div className="mln-empty__title">No line contains “{query}”</div>
+                <div className="mln-empty__title">{tr("No line contains “{query}”", { query })}</div>
                 <div className="mln-empty__hint">
-                  {filtered ? "Some files are filtered out." : opts.ignored ? "Binary and very large files aren't searched." : "Files ignored by .gitignore aren't searched."}
+                  {filtered ? tr("Some files are filtered out.") : opts.ignored ? tr("Binary and very large files aren't searched.") : tr("Files ignored by .gitignore aren't searched.")}
                 </div>
                 {filtered ? (
-                  <button className="mln-btn" onClick={() => set({ types: [], include: "", exclude: "" })}>
-                    Clear filters
-                  </button>
+                  <button className="mln-btn" onClick={() => set({ types: [], include: "", exclude: "" })}>{tr("Clear filters")}</button>
                 ) : (
                   !opts.ignored && (
-                    <button className="mln-btn" onClick={() => set({ ignored: true })}>
-                      Search ignored files too
-                    </button>
+                    <button className="mln-btn" onClick={() => set({ ignored: true })}>{tr("Search ignored files too")}</button>
                   )
                 )}
               </>
@@ -480,22 +469,22 @@ export const CONTENT_CSS = `
 .fx-types__note{padding:8px;color:var(--text-faint);font-size:12px}
 .fx-type{display:flex;align-items:center;gap:8px}
 .fx-type__tick{width:12px;color:var(--accent-text)}
-.fx-type__ext{flex:1;text-align:left;font-family:var(--font-mono)}
+.fx-type__ext{flex:1;text-align: start;font-family:var(--font-mono)}
 .fx-type__n{color:var(--text-faint);font-variant-numeric:tabular-nums}
 .fx-hitlist{flex:1;min-height:0;overflow:auto;padding:0 6px 8px}
 .fx-hitlist>.mln-empty{min-height:100%}
 .fx-hits{content-visibility:auto;contain-intrinsic-size:auto 140px}
-.fx-hitfile,.fx-hit{display:flex;align-items:center;gap:6px;width:100%;border:0;border-radius:7px;background:transparent;color:var(--text);font:12.5px var(--font-ui);text-align:left;cursor:default}
+.fx-hitfile,.fx-hit{display:flex;align-items:center;gap:6px;width:100%;border:0;border-radius:7px;background:transparent;color:var(--text);font:12.5px var(--font-ui);text-align: start;cursor:default}
 .fx-hitfile{min-height:28px;padding:0 8px}
 .fx-hitfile:hover,.fx-hit:hover{background:var(--bg-hover)}
 .fx-hitfile>svg:first-child{flex:none;color:var(--text-faint);transition:transform .12s}
 .fx-hitfile.is-open>svg:first-child{transform:rotate(90deg)}
 .fx-hitfile__name{flex:none;max-width:60%;overflow:hidden;font-weight:600;white-space:nowrap;text-overflow:ellipsis}
 .fx-hitfile__dir{min-width:0;overflow:hidden;color:var(--text-faint);white-space:nowrap;text-overflow:ellipsis}
-.fx-hitfile__n{margin-left:auto;color:var(--text-faint);font-variant-numeric:tabular-nums}
-.fx-hit{min-height:24px;padding:0 8px 0 26px;gap:10px}
+.fx-hitfile__n{margin-inline-start:auto;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.fx-hit{min-height:24px;padding-block: 0 0; padding-inline: 26px 8px;gap:10px}
 .fx-hit.is-on{background:var(--accent-soft)}
-.fx-hit__line{flex:none;width:34px;color:var(--text-faint);font:11.5px var(--font-mono);text-align:right}
+.fx-hit__line{flex:none;width:34px;color:var(--text-faint);font:11.5px var(--font-mono);text-align: end}
 .fx-hit__text{flex:1;min-width:0;overflow:hidden;font:12px/1.6 var(--font-mono);white-space:pre;text-overflow:ellipsis}
 .fx-hit mark{border-radius:3px;background:color-mix(in srgb,var(--accent) 32%,transparent);color:var(--text)}
 `;

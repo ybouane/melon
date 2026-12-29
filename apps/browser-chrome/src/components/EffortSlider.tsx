@@ -3,10 +3,11 @@
  * draggable knob). Levels: Low · Medium · High · Max. Click a dot or drag the knob.
  */
 import { useRef, type ReactNode } from "react";
+import { t as tr } from "@melon/i18n";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export const EFFORTS: Effort[] = ["low", "medium", "high", "max"];
-const LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "X-High", max: "Max", ultra: "Ultra" };
+const LABEL: Record<Effort, string> = { low: tr("Low"), medium: tr("Medium"), high: tr("High"), xhigh: "X-High", max: tr("Max"), ultra: tr("Ultra") };
 export const isEffort = (v: string): v is Effort => v in LABEL;
 
 export function EffortSlider({
@@ -53,8 +54,7 @@ export function EffortSlider({
 
   return (
     <div className="eff">
-      <div className="eff-label">
-        Effort <b>{LABEL[value]}</b>
+      <div className="eff-label">{tr("Effort")}{" "}<b>{LABEL[value]}</b>
       </div>
       <div
         className="eff-track"
@@ -65,7 +65,7 @@ export function EffortSlider({
         aria-valuemin={0}
         aria-valuemax={last}
         aria-valuenow={idx}
-        aria-label="Reasoning effort"
+        aria-label={tr("Reasoning effort")}
         onKeyDown={onKey}
       >
         <div className="eff-fill" style={{ width: `${pct}%` }} />

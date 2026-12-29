@@ -59,7 +59,7 @@ export const GIT_CSS = `
 .git-branchbtn:active:not(:disabled){background:var(--bg-active)}
 .git-branchbtn:focus-visible{outline:none;box-shadow:var(--ring)}
 .git-branchbtn:disabled{opacity:.55}
-.git-branchbtn__name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.git-branchbtn__name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align: start}
 .git-branchbtn__caret{color:var(--text-faint)}
 .git-sync{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;min-width:28px;height:28px;padding:0 6px;border:0;border-radius:8px;background:transparent;color:var(--text-muted);font:600 12px/1 var(--font-ui);font-variant-numeric:tabular-nums;cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease),transform var(--dur) var(--ease)}
 .git-sync:hover:not(:disabled){background:var(--bg-hover);color:var(--text)}
@@ -70,10 +70,10 @@ export const GIT_CSS = `
 .git-sync.is-working{opacity:1;color:var(--text)}
 .git-sub{display:flex;align-items:center;gap:6px;flex:none;padding:6px 10px;border-bottom:1px solid var(--border-subtle)}
 .git-sub .mln-segmented{flex:1;min-width:0}
-.git-tabcount{margin-left:5px;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.git-tabcount{margin-inline-start:5px;color:var(--text-faint);font-variant-numeric:tabular-nums}
 
 /* Popovers. Pinned to the column's left edge, so they stay on screen however narrow it is. */
-.git-pop{position:absolute;left:10px;z-index:30;width:320px;max-width:calc(100vw - 20px)}
+.git-pop{position:absolute;inset-inline-start:10px;z-index:30;width:320px;max-width:calc(100vw - 20px)}
 .git-pop--branch{top:38px;display:flex;flex-direction:column;gap:5px;max-height:min(380px,calc(100vh - 48px))}
 .git-pop--more{top:86px;max-height:min(460px,calc(100vh - 96px));overflow:auto}
 .git-pop__search{height:30px;padding:0 9px;border-radius:8px;flex:none}
@@ -87,14 +87,14 @@ export const GIT_CSS = `
 .git-pop__skeleton{margin:8px 9px;width:60%}
 .git-inline{display:flex;align-items:center;gap:6px;padding:3px 4px}
 .git-inline .mln-input{height:var(--control-h-sm);padding:0 8px;border-radius:8px;font-size:12.5px}
-.git-wt{display:flex;align-items:center;gap:8px;min-height:30px;padding:2px 2px 2px 9px;border-radius:8px}
+.git-wt{display:flex;align-items:center;gap:8px;min-height:30px;padding-block: 2px 2px; padding-inline: 9px 2px;border-radius:8px}
 .git-wt:hover{background:var(--bg-hover)}
 .git-wt .git-path{flex:1}
 .git-wt__chip{height:18px;padding:0 6px;font-size:10.5px;background:var(--bg-hover)}
 .git-wt__ask{flex:1;min-width:0;font-size:12px;color:var(--text);line-height:1.3}
 
 /* Inline errors */
-.git-err{display:flex;align-items:flex-start;gap:8px;flex:none;margin:8px 10px 0;padding:8px 6px 8px 10px;border-radius:10px;background:color-mix(in srgb,var(--danger) 10%,transparent);color:var(--danger);animation:git-fade var(--dur) var(--ease)}
+.git-err{display:flex;align-items:flex-start;gap:8px;flex:none;margin:8px 10px 0;padding-block: 8px 8px; padding-inline: 10px 6px;border-radius:10px;background:color-mix(in srgb,var(--danger) 10%,transparent);color:var(--danger);animation:git-fade var(--dur) var(--ease)}
 .git-err__body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .git-err__title{font:600 12.5px/1.3 var(--font-ui)}
 .git-err__msg{max-height:112px;overflow:auto;color:var(--text);font:11.5px/1.45 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere}
@@ -103,12 +103,12 @@ export const GIT_CSS = `
 
 /* Lists */
 .git-list{flex:1;min-height:0;overflow:auto;padding:0 6px 8px;outline:none}
-.git-grouphdr{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:6px;height:30px;margin:0 -6px;padding:0 6px 0 14px;background:var(--bg);color:var(--text-muted);font:600 12px/1 var(--font-ui)}
+.git-grouphdr{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:6px;height:30px;margin:0 -6px;padding-block: 0 0; padding-inline: 14px 6px;background:var(--bg);color:var(--text-muted);font:600 12px/1 var(--font-ui)}
 .git-grouphdr__count{color:var(--text-faint);font-weight:500;font-variant-numeric:tabular-nums}
-.git-grouphdr__acts{display:flex;align-items:center;gap:0;margin-left:auto;opacity:0;transition:opacity var(--dur) var(--ease)}
+.git-grouphdr__acts{display:flex;align-items:center;gap:0;margin-inline-start:auto;opacity:0;transition:opacity var(--dur) var(--ease)}
 .git-grouphdr:hover .git-grouphdr__acts,.git-grouphdr:focus-within .git-grouphdr__acts{opacity:1}
 .git-group + .git-group{margin-top:6px}
-.git-row{gap:7px;padding:0 4px 0 8px}
+.git-row{gap:7px;padding-block: 0 0; padding-inline: 8px 4px}
 .git-row .git-path{flex:1}
 .git-row.is-pending{opacity:.5}
 .git-list .mln-listrow:active{background:var(--bg-active)}
@@ -122,7 +122,7 @@ export const GIT_CSS = `
 .git-letter.renamed{color:var(--accent-text)}
 .git-confirm{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
 .git-confirm__ask{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}
-.git-grouphdr .git-confirm{margin-left:4px}
+.git-grouphdr .git-confirm{margin-inline-start:4px}
 .git-skeleton-row{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px}
 .git-skeleton-row .mln-skeleton:first-child{flex:none;width:14px;height:14px}
 
@@ -132,7 +132,7 @@ export const GIT_CSS = `
 .git-commit-row__meta{display:flex;align-items:baseline;gap:8px;min-width:0;color:var(--text-faint);font-size:12px}
 .git-commit-row__author{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .git-commit-row__time{flex:none}
-.git-commit-row .git-hash{margin-left:auto}
+.git-commit-row .git-hash{margin-inline-start:auto}
 .git-showmore{display:block;width:100%;margin-top:6px}
 
 /* Commit box */
@@ -154,14 +154,14 @@ export const GIT_CSS = `
 .gd-skeleton{display:flex;flex-direction:column;gap:12px;padding:16px}
 .gd-file{border-bottom:1px solid var(--border-subtle)}
 .gd-file .mln-empty{padding:20px}
-.gd-file__hdr{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:7px;height:36px;padding:0 8px 0 6px;background:var(--bg-raised);border-bottom:1px solid var(--border-subtle)}
+.gd-file__hdr{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:7px;height:36px;padding-block: 0 0; padding-inline: 6px 8px;background:var(--bg-raised);border-bottom:1px solid var(--border-subtle)}
 .gd-file__hdr .git-path{flex:0 1 auto}
-.gd-file__hdr .gd-counts{margin-left:auto;margin-right:2px}
+.gd-file__hdr .gd-counts{margin-inline-start:auto;margin-inline-end:2px}
 .gd-scroll{overflow-x:auto;flex:1 0 auto}
 .gd-body{min-width:100%;width:max-content;font:12px/19px var(--font-mono);color:var(--text)}
 .gd-body.split{width:100%}
 .gd-hunk__hdr{display:flex;align-items:baseline;gap:10px;min-height:26px;padding:4px 12px;background:var(--bg-raised);color:var(--text-faint);font-size:11.5px;line-height:18px;white-space:nowrap}
-.gd-hunk__range{position:sticky;left:12px}
+.gd-hunk__range{position:sticky;inset-inline-start:12px}
 .gd-hunk__section{color:var(--text-muted)}
 .gd-line{--t:transparent;display:grid;background:var(--t)}
 .gd-line.add{--t:var(--diff-add-bg)}
@@ -170,18 +170,18 @@ export const GIT_CSS = `
 .gd-line--unified{grid-template-columns:44px 44px 18px minmax(0,1fr)}
 .gd-line--cell{grid-template-columns:44px 18px minmax(0,1fr);min-width:0}
 /* Gutters stay put while long lines scroll: opaque surface + the same tint, so they match the row behind them. */
-.gd-no{position:sticky;padding-right:8px;text-align:right;color:var(--text-faint);font-size:11px;background:linear-gradient(var(--t),var(--t)),var(--bg);user-select:none}
-.gd-line--unified .gd-no:nth-child(1){left:0}
-.gd-line--unified .gd-no:nth-child(2){left:44px}
+.gd-no{position:sticky;padding-inline-end:8px;text-align: end;color:var(--text-faint);font-size:11px;background:linear-gradient(var(--t),var(--t)),var(--bg);user-select:none}
+.gd-line--unified .gd-no:nth-child(1){inset-inline-start:0}
+.gd-line--unified .gd-no:nth-child(2){inset-inline-start:44px}
 .gd-no.is-link:hover{color:var(--accent-text);text-decoration:underline}
-.gd-sign{position:sticky;left:88px;text-align:center;background:linear-gradient(var(--t),var(--t)),var(--bg);user-select:none}
+.gd-sign{position:sticky;inset-inline-start:88px;text-align:center;background:linear-gradient(var(--t),var(--t)),var(--bg);user-select:none}
 .gd-line--cell .gd-sign{position:static}
 .gd-line.add .gd-sign{color:var(--diff-add-fg)}
 .gd-line.del .gd-sign{color:var(--diff-del-fg)}
-.gd-text{padding-right:16px;white-space:pre}
-.gd-body.split .gd-text{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:8px}
+.gd-text{padding-inline-end:16px;white-space:pre}
+.gd-body.split .gd-text{white-space:pre-wrap;overflow-wrap:anywhere;padding-inline-end:8px}
 .gd-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-.gd-pair>.gd-line+.gd-line{border-left:1px solid var(--border-subtle)}
+.gd-pair>.gd-line+.gd-line{border-inline-start:1px solid var(--border-subtle)}
 .gd-word{border-radius:3px;color:inherit}
 .gd-word.add{background:color-mix(in srgb,var(--diff-add-fg) 28%,transparent)}
 .gd-word.del{background:color-mix(in srgb,var(--diff-del-fg) 28%,transparent)}

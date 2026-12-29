@@ -54,6 +54,7 @@ import {
   type PtyStatusLike,
   type TermPhase,
 } from "./termStatus.js";
+import { t as tr } from "@melon/i18n";
 
 interface FindResults {
   resultIndex: number;
@@ -367,7 +368,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       }
     });
     term.onTitleChange((t) => {
-      if (t) document.title = isConsolePathTitle(t) ? "Terminal" : t;
+      if (t) document.title = isConsolePathTitle(t) ? tr("Terminal") : t;
     }); // OSC 0/2 → tab title
 
     const offResized = client.on("pty.resized", (p) => {
@@ -677,10 +678,8 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           <span className="mln-empty__icon">
             <LineIcon name="folder" size={20} />
           </span>
-          <div className="mln-empty__title">No folder for this Space</div>
-          <div className="mln-empty__hint">
-            The terminal opens in the Space's folder. Add one to this Space to use it.
-          </div>
+          <div className="mln-empty__title">{tr("No folder for this Space")}</div>
+          <div className="mln-empty__hint">{tr("The terminal opens in the Space's folder. Add one to this Space to use it.")}</div>
         </div>
       </div>
     );
@@ -711,9 +710,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           <div className="term-connecting" aria-hidden={!hostName}>
             {hostName ? (
               <span className="term-connecting__label" role="status">
-                <LineIcon name="spinner" size={14} className="term-spin" />
-                Connecting to {hostName}
-              </span>
+                <LineIcon name="spinner" size={14} className="term-spin" />{tr("Connecting to {hostName}", { hostName })}</span>
             ) : (
               <>
                 <span className="mln-skeleton" style={{ width: 220 }} />
@@ -730,8 +727,8 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
               ref={findInputRef}
               autoFocus
               value={findText}
-              placeholder="Find"
-              aria-label="Find in scrollback"
+              placeholder={tr("Find")}
+              aria-label={tr("Find in scrollback")}
               spellCheck={false}
               onChange={(e) => {
                 setFindText(e.target.value);
@@ -753,16 +750,16 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
             </span>
             <button
               className="term-find__btn"
-              title="Previous (Shift Return)"
-              aria-label="Previous"
+              title={tr("Previous (Shift Return)")}
+              aria-label={tr("Previous")}
               onClick={() => step(true)}
             >
               <LineIcon name="up" size={14} />
             </button>
-            <button className="term-find__btn" title="Next (Return)" aria-label="Next" onClick={() => step(false)}>
+            <button className="term-find__btn" title={tr("Next (Return)")} aria-label={tr("Next")} onClick={() => step(false)}>
               <LineIcon name="down" size={14} />
             </button>
-            <button className="term-find__btn" title="Close (Escape)" aria-label="Close" onClick={closeFind}>
+            <button className="term-find__btn" title={tr("Close (Escape)")} aria-label={tr("Close")} onClick={closeFind}>
               <LineIcon name="close" size={14} />
             </button>
           </div>
@@ -779,9 +776,9 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           <TermCard
             icon="check"
             tone={exit.failed ? "bad" : "plain"}
-            title="Process exited"
+            title={tr("Process exited")}
             detail={exit.text}
-            action="Restart"
+            action={tr("Restart")}
             onAction={() => reconnectRef.current()}
           />
         )}
@@ -789,9 +786,9 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           <TermCard
             icon="unplug"
             tone="bad"
-            title={hostName ? `Disconnected from ${hostName}` : "Disconnected"}
-            detail={phase.message || "The connection to the server was lost."}
-            action="Reconnect"
+            title={hostName ? tr("Disconnected from {hostName}", { hostName }) : tr("Disconnected")}
+            detail={phase.message || tr("The connection to the server was lost.")}
+            action={tr("Reconnect")}
             onAction={() => reconnectRef.current()}
           />
         )}
@@ -799,9 +796,9 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           <TermCard
             icon="warning"
             tone="bad"
-            title="The terminal could not start"
+            title={tr("The terminal could not start")}
             detail={phase.message}
-            action="Try again"
+            action={tr("Try again")}
             onAction={() => reconnectRef.current()}
           />
         )}
@@ -811,7 +808,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
         {shownCwd && (
           <button
             className="term-foot__item term-foot__cwd"
-            title={`${shownCwd}\nOpen in Files`}
+            title={tr("{shownCwd}\nOpen in Files", { shownCwd })}
             onClick={() => window.open(toolURL("files", { spaceId, dir: filesDir }), "_blank")}
           >
             <LineIcon name="folder" size={12} />
@@ -821,7 +818,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
         {showBranch && (
           <button
             className="term-foot__item term-foot__branch"
-            title={`On ${branch}\nOpen Git`}
+            title={tr("On {branch}\nOpen Git", { branch })}
             onClick={() => window.open(toolURL("git", { spaceId }), "_blank")}
           >
             <LineIcon name="branch" size={12} />
@@ -880,7 +877,7 @@ function TermCard(props: {
           {dedupeHost(props.detail)}
         </span>
       </span>
-      <button className="mln-btn mln-btn--primary term-card__btn" title="Return" onClick={props.onAction}>
+      <button className="mln-btn mln-btn--primary term-card__btn" title={tr("Return")} onClick={props.onAction}>
         <LineIcon name="restart" size={14} />
         {props.action}
       </button>
@@ -892,18 +889,18 @@ const CSS = `
 .term{width:100%;container-type:size}
 /* The fit addon measures the host's computed height, which includes padding under border-box: the padding has to live
    on the surface around the host. The right side is 2px + xterm's 10px scrollbar gutter, so text sits 12px from the edge. */
-.term-surface{position:relative;flex:1;min-height:0;padding:12px 2px 4px 12px;background:var(--bg)}
+.term-surface{position:relative;flex:1;min-height:0;padding-block: 12px 4px; padding-inline: 12px 2px;background:var(--bg)}
 .term-host{width:100%;height:100%;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
 .term-host .xterm{height:100%}
 .term-host .xterm-scrollable-element>.scrollbar>.slider{border:3px solid transparent;border-radius:8px;background-clip:content-box!important}
-.term-connecting{position:absolute;top:14px;left:12px;display:flex;flex-direction:column;gap:9px;pointer-events:none;animation:term-fade .16s var(--ease) .18s both}
+.term-connecting{position:absolute;top:14px;inset-inline-start:12px;display:flex;flex-direction:column;gap:9px;pointer-events:none;animation:term-fade .16s var(--ease) .18s both}
 .term-connecting__label{display:inline-flex;align-items:center;gap:7px;color:var(--text-muted);font-size:12px}
 @keyframes term-fade{from{opacity:0}}
 .term-spin{animation:term-spin .8s linear infinite}
 @keyframes term-spin{to{transform:rotate(360deg)}}
 
-.term-find{position:absolute;top:8px;right:18px;z-index:5;display:flex;align-items:center;gap:2px;height:36px;padding:0 4px 0 10px;width:min(320px,calc(100% - 36px))}
-.term-find__icon{color:var(--text-faint);margin-right:6px}
+.term-find{position:absolute;top:8px;inset-inline-end:18px;z-index:5;display:flex;align-items:center;gap:2px;height:36px;padding-block: 0 0; padding-inline: 10px 4px;width:min(320px,calc(100% - 36px))}
+.term-find__icon{color:var(--text-faint);margin-inline-end:6px}
 .term-find input{flex:1;min-width:40px;height:26px;background:transparent;border:0;outline:0;color:var(--text);font:13px/1 var(--font-ui)}
 .term-find input::placeholder{color:var(--text-faint)}
 .term-find__count{margin:0 6px;color:var(--text-muted);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -912,10 +909,10 @@ const CSS = `
 .term-find__btn:active{transform:scale(.94)}
 .term-find__btn:focus-visible{outline:none;box-shadow:inset 0 0 0 1.5px var(--accent-line)}
 
-.term-badge{position:absolute;bottom:10px;right:18px;z-index:5;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;background:var(--bg-raised);box-shadow:0 0 0 .5px var(--border-strong),var(--shadow-sm);color:var(--warning);font-size:12px;pointer-events:none}
+.term-badge{position:absolute;bottom:10px;inset-inline-end:18px;z-index:5;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;background:var(--bg-raised);box-shadow:0 0 0 .5px var(--border-strong),var(--shadow-sm);color:var(--warning);font-size:12px;pointer-events:none}
 .term-badge.error{color:var(--danger)}
 
-.term-card{position:absolute;left:50%;bottom:14px;z-index:4;display:flex;align-items:center;gap:12px;width:min(560px,calc(100% - 24px));padding:10px 10px 10px 12px;border-radius:var(--radius-xl);background:var(--bg-raised);box-shadow:0 0 0 .5px var(--border-strong),var(--shadow-md);transform:translateX(-50%);animation:mln-rise var(--dur) var(--ease)}
+.term-card{position:absolute;left:50%;bottom:14px;z-index:4;display:flex;align-items:center;gap:12px;width:min(560px,calc(100% - 24px));padding-block: 10px 10px; padding-inline: 12px 10px;border-radius:var(--radius-xl);background:var(--bg-raised);box-shadow:0 0 0 .5px var(--border-strong),var(--shadow-md);transform:translateX(-50%);animation:mln-rise var(--dur) var(--ease)}
 .term-card__icon{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:10px;background:var(--bg-hover);color:var(--text-muted)}
 .term-card.bad .term-card__icon{background:color-mix(in srgb,var(--danger) 14%,transparent);color:var(--danger)}
 .term-card__copy{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
@@ -923,7 +920,7 @@ const CSS = `
 .term-card__detail{color:var(--text-muted);font-size:12px;line-height:1.35;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
 .term-card__btn{flex:none}
 
-.term-foot{flex:0 0 25px;display:flex;align-items:center;gap:2px;height:25px;padding:0 8px 0 6px;border-top:1px solid var(--border-subtle);color:var(--text-faint);font-size:11.5px;overflow:hidden}
+.term-foot{flex:0 0 25px;display:flex;align-items:center;gap:2px;height:25px;padding-block: 0 0; padding-inline: 6px 8px;border-top:1px solid var(--border-subtle);color:var(--text-faint);font-size:11.5px;overflow:hidden}
 .term-foot__item{display:inline-flex;align-items:center;gap:5px;height:21px;min-width:0;padding:0 6px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
 .term-foot__item:hover{background:var(--bg-hover);color:var(--text-muted)}
 .term-foot__item:active{background:var(--bg-active)}
@@ -933,7 +930,7 @@ const CSS = `
 .term-foot__text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .term-foot__spacer{flex:1;min-width:8px}
 .term-foot__state{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
-.term-foot__shell{margin-right:6px}
+.term-foot__shell{margin-inline-end:6px}
 .term-foot__dot{width:6px;height:6px;border-radius:50%;background:var(--text-faint)}
 .term-foot__dot.ok{background:var(--success)}
 .term-foot__dot.busy{background:var(--warning)}

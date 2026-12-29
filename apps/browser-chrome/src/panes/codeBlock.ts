@@ -4,6 +4,7 @@
  */
 import type { HLJSApi } from "highlight.js";
 import { SHELL_LANGS, highlightShell, looksLikeShell } from "./agents/shellHighlight.js";
+import { t as tr } from "@melon/i18n";
 
 /** Fence labels highlight.js doesn't know, mapped to one it does ("shell" = our own shell highlighter). */
 const ALIASES: Record<string, string> = {
@@ -152,11 +153,11 @@ export function copyCodeFrom(btn: HTMLElement): void {
     () => {
       btn.innerHTML = CHECK;
       btn.classList.add("is-copied");
-      btn.setAttribute("title", "Copied");
+      btn.setAttribute("title", tr("Copied"));
       setTimeout(() => {
         btn.innerHTML = COPY;
         btn.classList.remove("is-copied");
-        btn.setAttribute("title", "Copy");
+        btn.setAttribute("title", tr("Copy"));
       }, 1400);
     },
     () => {},

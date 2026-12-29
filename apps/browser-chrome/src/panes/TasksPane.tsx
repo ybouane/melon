@@ -18,12 +18,13 @@ import {
   RowSkeleton,
   SMALL_PANE_CSS,
 } from "./WebPanes.js";
+import { locale, t as tr } from "@melon/i18n";
 
 const DONE_OPEN_KEY = "melon.tasks.doneOpen";
 /** A checked task stays in place this long, so the check animation reads before it moves to Done. */
 const SETTLE_MS = 560;
 
-const GROUP_LABEL: Record<TaskStatus, string> = { doing: "In progress", todo: "To do", done: "Done" };
+const GROUP_LABEL: Record<TaskStatus, string> = { doing: tr("In progress"), todo: "To do", done: tr("Done") };
 
 function readDoneOpen(): boolean {
   try {
@@ -101,7 +102,7 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
       setActionError(null);
     } catch (e) {
       setTitle((cur) => cur || text);
-      setActionError(`Couldn't add the task. ${errorText(e)}`);
+      setActionError(tr("Couldn't add the task. {value}", { value: errorText(e) }));
     }
   };
 
@@ -109,7 +110,7 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
     if (!spaceId) return;
     setTasks((cur) => cur?.map((x) => (x.id === t.id ? { ...x, ...change, updatedAt: Date.now() } : x)) ?? cur);
     client.call("tasks.update", { spaceId, id: t.id, patch: change }).catch((e) => {
-      setActionError(`Couldn't update the task. ${errorText(e)}`);
+      setActionError(tr("Couldn't update the task. {value}", { value: errorText(e) }));
       refresh();
     });
   };
@@ -209,12 +210,12 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
     setCursor(t.id);
     const picked = await nativeMenu(
       [
-        { id: "todo", label: "Mark as to do", enabled: t.status !== "todo" },
-        { id: "doing", label: "Mark as in progress", enabled: t.status !== "doing" },
-        { id: "done", label: "Mark as done", enabled: t.status !== "done" },
+        { id: "todo", label: tr("Mark as to do"), enabled: t.status !== "todo" },
+        { id: "doing", label: tr("Mark as in progress"), enabled: t.status !== "doing" },
+        { id: "done", label: tr("Mark as done"), enabled: t.status !== "done" },
         { type: "separator" },
-        { id: "edit", label: "Edit" },
-        { id: "copy", label: "Copy text" },
+        { id: "edit", label: tr("Edit") },
+        { id: "copy", label: tr("Copy text") },
       ],
       e.clientX,
       e.clientY,
@@ -244,8 +245,8 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
           tabIndex={-1}
           role="checkbox"
           aria-checked={t.status === "done" ? true : t.status === "doing" ? "mixed" : false}
-          aria-label={`Mark "${t.title}" ${t.status === "done" ? "as to do" : "as done"}`}
-          title={t.status === "done" ? "Mark as to do" : "Mark as done"}
+          aria-label={t.status === "done" ? tr("Mark “{title}” as to do", { title: t.title }) : tr("Mark “{title}” as done", { title: t.title })}
+          title={t.status === "done" ? tr("Mark as to do") : tr("Mark as done")}
           onClick={(e) => {
             e.stopPropagation();
             toggleDone(t);
@@ -263,7 +264,7 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
             className="tk-edit"
             autoFocus
             value={editing.value}
-            aria-label="Edit task"
+            aria-label={tr("Edit task")}
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => setEditing({ id: t.id, value: e.target.value })}
             onBlur={() => commitEdit(false)}
@@ -281,12 +282,12 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
           </span>
         )}
         {t.commit && (
-          <span className="mln-chip tk-commit" title={`Commit ${t.commit}`}>
+          <span className="mln-chip tk-commit" title={tr("Commit {commit}", { commit: t.commit })}>
             {t.commit.slice(0, 7)}
           </span>
         )}
         {t.status === "done" && (
-          <span className="tk-time" title={new Date(t.updatedAt).toLocaleString()}>
+          <span className="tk-time" title={new Date(t.updatedAt).toLocaleString(locale())}>
             {relTime(t.updatedAt)}
           </span>
         )}
@@ -295,8 +296,8 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
             <button
               className="tk-action"
               tabIndex={-1}
-              title={t.status === "doing" ? "Move back to to do (S)" : "Start (S)"}
-              aria-label={t.status === "doing" ? "Move back to to do" : "Start"}
+              title={t.status === "doing" ? tr("Move back to to do (S)") : tr("Start (S)")}
+              aria-label={t.status === "doing" ? tr("Move back to to do") : tr("Start")}
               onClick={(e) => {
                 e.stopPropagation();
                 toggleDoing(t);
@@ -309,8 +310,8 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
           <button
             className="tk-action"
             tabIndex={-1}
-            title="Edit (Return)"
-            aria-label="Edit"
+            title={tr("Edit (Return)")}
+            aria-label={tr("Edit")}
             onClick={(e) => {
               e.stopPropagation();
               beginEdit(t);
@@ -339,7 +340,7 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
     return (
       <div className="pane">
         <style>{SMALL_PANE_CSS}</style>
-        <PaneEmpty icon="tasks" title="Open a Space to see its tasks" />
+        <PaneEmpty icon="tasks" title={tr("Open a Space to see its tasks")} />
       </div>
     );
   return (
@@ -354,8 +355,8 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
           className="tk-add"
           autoFocus
           value={title}
-          aria-label="New task"
-          placeholder="New task…"
+          aria-label={tr("New task")}
+          placeholder={tr("New task…")}
           onChange={(e) => setTitle(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") void add();
@@ -367,31 +368,27 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
           }}
         />
         {title.trim() ? (
-          <button className="mln-btn mln-btn--primary tk-addbtn" onClick={() => void add()}>
-            Add
-          </button>
+          <button className="mln-btn mln-btn--primary tk-addbtn" onClick={() => void add()}>{tr("Add")}</button>
         ) : (
           tasks !== null &&
-          all.length > 0 && <span className="tk-count">{openCount === 0 ? "All done" : `${openCount} open`}</span>
+          all.length > 0 && <span className="tk-count">{openCount === 0 ? tr("All done") : tr("{openCount} open", { openCount })}</span>
         )}
       </div>
       {actionError && <InlineError message={actionError} onDismiss={() => setActionError(null)} />}
       {tasks === null ? (
         loadError ? (
-          <PaneError title="Couldn't load tasks" message={loadError} onRetry={refresh} />
+          <PaneError title={tr("Couldn't load tasks")} message={loadError} onRetry={refresh} />
         ) : (
           <RowSkeleton rows={5} />
         )
       ) : all.length === 0 ? (
         <PaneEmpty
           icon="tasks"
-          title="No tasks yet"
-          hint="Keep track of what this Space still needs."
+          title={tr("No tasks yet")}
+          hint={tr("Keep track of what this Space still needs.")}
           action={
             <button className="mln-btn" onClick={() => addInput.current?.focus()}>
-              <LineIcon name="plus" size={14} />
-              Add a task
-            </button>
+              <LineIcon name="plus" size={14} />{tr("Add a task")}</button>
           }
         />
       ) : (
@@ -410,8 +407,7 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
                   });
                 }}
               >
-                <LineIcon name="chevron" size={14} className="tk-chev" />
-                Done <span className="sp-section__n">{groups.done.length}</span>
+                <LineIcon name="chevron" size={14} className="tk-chev" />{tr("Done")}{" "}<span className="sp-section__n">{groups.done.length}</span>
               </button>
               {doneOpen && groups.done.map((t) => renderRow(t, t.id === tabbableId))}
             </div>
@@ -429,7 +425,7 @@ const CSS = `
 .tk-add::placeholder{color:var(--text-faint)}
 .mln-bar:focus-within .tk-addicon{color:var(--accent-text)}
 .tk-addbtn{height:26px;padding:0 10px;border-radius:8px}
-.tk-count{padding-right:4px;color:var(--text-faint);font-size:12px}
+.tk-count{padding-inline-end:4px;color:var(--text-faint);font-size:12px}
 .tk-row{min-height:32px;gap:6px;padding:0 4px;animation:tk-in .16s var(--ease)}
 @keyframes tk-in{from{opacity:0;transform:translateY(-2px)}}
 .tk-title{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;transition:color .16s var(--ease)}

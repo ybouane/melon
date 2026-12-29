@@ -3,6 +3,7 @@
  * and any approvals), and describes each tool call the way a person would ("Edited harvest.ts +3 −1").
  */
 import type { AgentEvent, AgentFailure, AgentImage, AgentQuestion, AgentRun, NativeSessionInfo } from "@melon/types";
+import { t as tr } from "@melon/i18n";
 
 export type ToolItem = { kind: "tool"; id: string; tool: string; args: unknown; result?: unknown; isError?: boolean; done: boolean; images?: AgentImage[] };
 /** The model's reasoning: `at`…`endAt` is how long it thought; `streaming` while it is still arriving. */
@@ -389,7 +390,7 @@ export function describeTool(tool: string, args: unknown): StepDescription {
   const lower = name.toLowerCase();
   const path = field(args, "file_path", "filePath", "path", "notebook_path", "file");
   if (/^(read|read_file|view|cat|notebookread)$/.test(lower)) {
-    return { icon: "file", ask: "read", verb: "Read", target: path ? baseName(path) : "a file" };
+    return { icon: "file", ask: "read", verb: tr("Read"), target: path ? baseName(path) : "a file" };
   }
   if (/^(write|write_file|create_file|create)$/.test(lower)) {
     const content = field(args, "content", "text") ?? "";
@@ -397,7 +398,7 @@ export function describeTool(tool: string, args: unknown): StepDescription {
     return {
       icon: "edit",
       ask: "create",
-      verb: "Created",
+      verb: tr("Created"),
       target: baseName(p),
       edit: path ? { path, add: content ? content.split("\n").length : 0, del: 0, created: true } : undefined,
     };
@@ -416,7 +417,7 @@ export function describeTool(tool: string, args: unknown): StepDescription {
     return {
       icon: "edit",
       ask: "edit",
-      verb: "Edited",
+      verb: tr("Edited"),
       target: baseName(p),
       edit: path ? { path, add, del, created: false } : undefined,
     };
@@ -427,14 +428,14 @@ export function describeTool(tool: string, args: unknown): StepDescription {
       (Array.isArray((args as { command?: unknown })?.command)
         ? (args as { command: string[] }).command.join(" ")
         : undefined);
-    return { icon: "terminal", ask: "run", verb: "Ran", target: (cmd ?? "a command").split("\n")[0]! };
+    return { icon: "terminal", ask: "run", verb: tr("Ran"), target: (cmd ?? "a command").split("\n")[0]! };
   }
   if (/^(grep|glob|search|find|ls|list|codebase_search|file_search)$/.test(lower)) {
     const q = field(args, "pattern", "query", "glob", "path");
     return {
       icon: "search",
       ask: lower === "ls" || lower === "list" ? "list" : "search",
-      verb: lower === "ls" || lower === "list" ? "Listed" : "Searched",
+      verb: lower === "ls" || lower === "list" ? tr("Listed") : tr("Searched"),
       target: q ?? "the project",
     };
   }
@@ -442,21 +443,21 @@ export function describeTool(tool: string, args: unknown): StepDescription {
     const q = field(args, "url", "query");
     return {
       icon: "globe",
-      ask: lower.includes("search") ? "search the web for" : "fetch",
-      verb: lower.includes("search") ? "Searched the web" : "Fetched",
+      ask: lower.includes("search") ? tr("search the web for") : "fetch",
+      verb: lower.includes("search") ? tr("Searched the web") : tr("Fetched"),
       target: q ?? "",
     };
   }
   if (/^(task|agent|subagent|dispatch_agent)$/.test(lower)) {
     return {
       icon: "agent",
-      ask: "start a subagent for",
-      verb: "Delegated",
+      ask: tr("start a subagent for"),
+      verb: tr("Delegated"),
       target: field(args, "description", "prompt") ?? "a subtask",
     };
   }
   if (/^(todowrite|todo|update_plan|plan)$/.test(lower)) {
-    return { icon: "list", ask: "update the plan", verb: "Updated the plan", target: "" };
+    return { icon: "list", ask: tr("update the plan"), verb: tr("Updated the plan"), target: "" };
   }
   return { icon: "tool", ask: `use ${name} on`, verb: name, target: path ? baseName(path) : previewArgs(args) };
 }
@@ -482,10 +483,10 @@ export function duration(ms: number): string {
 
 export function relTime(ms: number, now = Date.now()): string {
   const d = Math.max(0, now - ms) / 1000;
-  if (d < 45) return "just now";
-  if (d < 3600) return `${Math.round(d / 60)}m ago`;
-  if (d < 86400) return `${Math.round(d / 3600)}h ago`;
-  return `${Math.round(d / 86400)}d ago`;
+  if (d < 45) return tr("just now");
+  if (d < 3600) return tr("{value}m ago", { value: Math.round(d / 60) });
+  if (d < 86400) return tr("{value}h ago", { value: Math.round(d / 3600) });
+  return tr("{value}d ago", { value: Math.round(d / 86400) });
 }
 
 /** An "@path" being typed just before the caret, if any. */
@@ -554,8 +555,8 @@ export function rowAction(n: NativeSessionInfo): RowAction {
     if (n.provider === "codex") return { kind: "moveToSpace", folder };
     return {
       kind: "blocked",
-      short: "Folder gone",
-      reason: `${folder} no longer exists, and Claude Code can only carry on a session in the folder it ran in.`,
+      short: tr("Folder gone"),
+      reason: tr("{folder} no longer exists, and Claude Code can only carry on a session in the folder it ran in.", { folder }),
     };
   }
   return { kind: "pick" };
@@ -571,11 +572,9 @@ export function heldBadge(n: Pick<NativeSessionInfo, "availability">): { text: s
   if (!a) return undefined;
   const running = a.state === "running_external";
   return {
-    text: `${running ? "Running in" : "Open in"} ${a.label}`,
+    text: `${running ? tr("Running in") : tr("Open in")} ${a.label}`,
     running,
-    title: running
-      ? `${a.label} is working in this session. Pick it up to follow it live; a message you send waits until it's free.`
-      : `${a.label} has this session open. Pick it up to follow it; a message you send waits until it's free.`,
+    title: running ? tr("{label} is working in this session. Pick it up to follow it live; a message you send waits until it's free.", { label: a.label }) : tr("{label} has this session open. Pick it up to follow it; a message you send waits until it's free.", { label: a.label }),
   };
 }
 
@@ -587,8 +586,8 @@ export function runFolderNote(run: Pick<AgentRun, "imported"> | null | undefined
 
 /** The agent tab's title: the session's, plus the folder it runs in when that's outside the Space. */
 export function agentTabTitle(run: Pick<AgentRun, "title" | "imported"> | null | undefined): string {
-  if (!run) return "Agent";
+  if (!run) return tr("Agent");
   const note = runFolderNote(run);
-  const title = run.title || "Agent";
+  const title = run.title || tr("Agent");
   return note ? `${title} · ${note}` : title;
 }

@@ -17,6 +17,7 @@ import { useClient } from "@melon/client";
 import type { FsEntry, SpaceId } from "@melon/types";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
 import { extension, fitCrumbs, fsStat, stemEnd, type Crumb } from "./filesModel.js";
+import { t as tr } from "@melon/i18n";
 
 // ── Popover ──────────────────────────────────────────────────────────────────────────────────────────
 /** A `.mln-pop` anchored to an element: stays inside the viewport, closes on Escape, outside click, resize or
@@ -251,7 +252,7 @@ export function PathBar({
     onPeek ? (
       <button
         className="fx-crumb-peek"
-        title={`Browse ${crumbs[parentIdx]!.label}`}
+        title={tr("Browse {label}", { label: crumbs[parentIdx]!.label })}
         onClick={(e) => onPeek(crumbs[parentIdx]!, e.currentTarget)}
       >
         <Ico name="chevron" size={12} />
@@ -266,8 +267,8 @@ export function PathBar({
     <nav
       ref={ref}
       className="fx-path"
-      aria-label="Path"
-      title={onEdit ? "Click to type a path (⇧⌘G)" : undefined}
+      aria-label={tr("Path")}
+      title={onEdit ? tr("Click to type a path (⇧⌘G)") : undefined}
       onClick={onEdit && ((e) => e.target === ref.current && onEdit())}
     >
       {fit.head.map(seg)}
@@ -278,7 +279,7 @@ export function PathBar({
           </span>
           <button
             className="fx-crumb fx-crumb-more"
-            title="Show hidden folders"
+            title={tr("Show hidden folders")}
             aria-haspopup="menu"
             onClick={(e) => setMore(more ? null : e.currentTarget)}
           >
@@ -288,7 +289,7 @@ export function PathBar({
       )}
       {fit.tail.map(seg)}
       {more && (
-        <Popover anchor={more} onClose={() => setMore(null)} label="Hidden folders">
+        <Popover anchor={more} onClose={() => setMore(null)} label={tr("Hidden folders")}>
           {fit.hidden.map((i) => (
             <PopItem
               key={crumbs[i]!.path}
@@ -311,7 +312,7 @@ export function ConfirmSheet({
   title,
   detail,
   confirmLabel,
-  cancelLabel = "Cancel",
+  cancelLabel = tr("Cancel"),
   other,
   danger,
   onConfirm,
@@ -409,9 +410,7 @@ export function PromptSheet({
         />
         {problem && val.trim() && <div className="fx-sheet-problem">{problem}</div>}
         <div className="fx-sheet-actions">
-          <button className="mln-btn mln-btn--ghost" onClick={onCancel}>
-            Cancel
-          </button>
+          <button className="mln-btn mln-btn--ghost" onClick={onCancel}>{tr("Cancel")}</button>
           <button className="mln-btn mln-btn--primary" disabled={!!problem} onClick={() => onConfirm(val)}>
             {confirmLabel}
           </button>
@@ -444,7 +443,7 @@ export function Banner({
       <span className="fx-banner-text">{children}</span>
       {actions}
       {onDismiss && (
-        <button className="fx-banner-x" title="Dismiss" onClick={onDismiss}>
+        <button className="fx-banner-x" title={tr("Dismiss")} onClick={onDismiss}>
           <Ico name="close" size={14} />
         </button>
       )}

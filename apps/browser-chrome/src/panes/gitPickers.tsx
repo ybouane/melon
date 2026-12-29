@@ -4,6 +4,7 @@ import { useClient } from "@melon/client";
 import type { GitBranch, GitPullRequest, GitWorktree, SpaceId } from "@melon/types";
 import { LineIcon } from "./gitIcons.js";
 import { errorText, filterBranches, newBranchName } from "./gitModel.js";
+import { t } from "@melon/i18n";
 
 /** Close a popover on Escape or a press outside its anchor. */
 function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, onClose: () => void): void {
@@ -68,7 +69,7 @@ export function BranchPicker(props: {
         disabled={props.disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
-        title={props.current ? `On ${props.current}. Switch or create a branch` : "Switch or create a branch"}
+        title={props.current ? t("On {current}. Switch or create a branch", { current: props.current }) : t("Switch or create a branch")}
         onClick={() => setOpen(!open)}
       >
         <LineIcon name="branch" size={14} />
@@ -83,8 +84,8 @@ export function BranchPicker(props: {
             autoFocus
             className="mln-input git-pop__search"
             value={query}
-            placeholder="Find or create a branch"
-            aria-label="Find or create a branch"
+            placeholder={t("Find or create a branch")}
+            aria-label={t("Find or create a branch")}
             spellCheck={false}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -124,12 +125,12 @@ export function BranchPicker(props: {
                 <span className="git-branchlist__check">
                   <LineIcon name="plus" size={14} />
                 </span>
-                <span className="git-branchlist__name">Create branch {create}</span>
+                <span className="git-branchlist__name">{t("Create branch {create}", { create })}</span>
               </button>
             )}
             {count === 0 && (
               <div className="git-pop__note">
-                {branches.length ? "No matching branches." : "Type a name to create a branch."}
+                {branches.length ? t("No matching branches.") : t("Type a name to create a branch.")}
               </div>
             )}
           </div>
@@ -247,15 +248,15 @@ export function MorePanel(props: {
         setOpen(false);
         if (pr.url) props.onOpenPr(pr.url);
       },
-      (m) => `gh: ${m} (is the GitHub CLI installed and signed in?)`,
+      (m) => t("gh: {m} (is the GitHub CLI installed and signed in?)", { m }),
     );
 
   return (
     <div className="git-more" ref={root}>
       <button
         className={`mln-icon-btn git-iconbtn${open ? " is-open" : ""}`}
-        title="More: refresh, pull requests, worktrees"
-        aria-label="More"
+        title={t("More: refresh, pull requests, worktrees")}
+        aria-label={t("More")}
         aria-haspopup="true"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
@@ -271,9 +272,7 @@ export function MorePanel(props: {
               props.onRefresh();
             }}
           >
-            <LineIcon name="sync" size={14} />
-            Refresh
-          </button>
+            <LineIcon name="sync" size={14} />{t("Refresh")}</button>
 
           {error && (
             <div className="git-pop__err" role="alert">
@@ -281,29 +280,27 @@ export function MorePanel(props: {
             </div>
           )}
 
-          <div className="mln-pop__label">Pull requests</div>
+          <div className="mln-pop__label">{t("Pull requests")}</div>
           {form === "pr" ? (
             <InlineField
-              placeholder="Pull request title"
-              action="Create"
+              placeholder={t("Pull request title")}
+              action={t("Create")}
               onSubmit={createPr}
               onCancel={() => setForm(null)}
             />
           ) : (
             <button className="mln-pop__item" disabled={working} onClick={() => setForm("pr")}>
-              <LineIcon name="pr" size={14} />
-              Create pull request
-            </button>
+              <LineIcon name="pr" size={14} />{t("Create pull request")}</button>
           )}
           {prs?.map((pr) => (
             <button key={pr.number} className="mln-pop__item" title={pr.title} onClick={() => props.onOpenPr(pr.url)}>
               <span className="git-pop__num">#{pr.number}</span>
               <span className="git-branchlist__name">{pr.title}</span>
-              {pr.isDraft && <span className="git-branchlist__up">Draft</span>}
+              {pr.isDraft && <span className="git-branchlist__up">{t("Draft")}</span>}
             </button>
           ))}
 
-          <div className="mln-pop__label">Worktrees</div>
+          <div className="mln-pop__label">{t("Worktrees")}</div>
           {worktrees === null && <span className="mln-skeleton git-pop__skeleton" />}
           {worktrees?.map((wt) => {
             const name = wt.path.split("/").pop() || wt.path;
@@ -314,18 +311,14 @@ export function MorePanel(props: {
                 {confirm ? (
                   <>
                     <span className="git-wt__ask">
-                      {confirm.force ? "Force remove and discard its changes?" : `Remove ${name}?`}
+                      {confirm.force ? t("Force remove and discard its changes?") : t("Remove {name}?", { name })}
                     </span>
                     <button
                       className="mln-btn git-btn-sm git-btn-danger"
                       disabled={working}
                       onClick={() => removeWorktree(wt.path, confirm.force)}
-                    >
-                      Remove
-                    </button>
-                    <button className="mln-btn mln-btn--ghost git-btn-sm" onClick={() => setRemoving(null)}>
-                      Cancel
-                    </button>
+                    >{t("Remove")}</button>
+                    <button className="mln-btn mln-btn--ghost git-btn-sm" onClick={() => setRemoving(null)}>{t("Cancel")}</button>
                   </>
                 ) : (
                   <>
@@ -334,14 +327,14 @@ export function MorePanel(props: {
                       <span className="git-path__name">{name}</span>
                       {note && <span className="git-path__dir">{note}</span>}
                     </span>
-                    {wt.main && <span className="mln-chip git-wt__chip">Main</span>}
-                    {wt.locked && <span className="mln-chip git-wt__chip">Locked</span>}
-                    {wt.prunable && <span className="mln-chip git-wt__chip">Stale</span>}
+                    {wt.main && <span className="mln-chip git-wt__chip">{t("Main")}</span>}
+                    {wt.locked && <span className="mln-chip git-wt__chip">{t("Locked")}</span>}
+                    {wt.prunable && <span className="mln-chip git-wt__chip">{t("Stale")}</span>}
                     {!wt.main && (
                       <button
                         className="git-act"
-                        title="Remove worktree"
-                        aria-label={`Remove worktree ${name}`}
+                        title={t("Remove worktree")}
+                        aria-label={t("Remove worktree {name}", { name })}
                         onClick={() => setRemoving({ path: wt.path, force: false })}
                       >
                         <LineIcon name="close" size={14} />
@@ -354,22 +347,18 @@ export function MorePanel(props: {
           })}
           {form === "worktree" ? (
             <InlineField
-              placeholder="New branch name"
-              action="Create"
+              placeholder={t("New branch name")}
+              action={t("Create")}
               onSubmit={addWorktree}
               onCancel={() => setForm(null)}
             />
           ) : (
             <button className="mln-pop__item" disabled={working} onClick={() => setForm("worktree")}>
-              <LineIcon name="plus" size={14} />
-              New worktree
-            </button>
+              <LineIcon name="plus" size={14} />{t("New worktree")}</button>
           )}
           {worktrees?.some((w) => w.prunable) && (
             <button className="mln-pop__item" disabled={working} onClick={prune}>
-              <LineIcon name="close" size={14} />
-              Prune stale worktrees
-            </button>
+              <LineIcon name="close" size={14} />{t("Prune stale worktrees")}</button>
           )}
         </div>
       )}

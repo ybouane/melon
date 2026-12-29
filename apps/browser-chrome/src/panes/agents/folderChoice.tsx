@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useClient } from "@melon/client";
 import type { SpaceId } from "@melon/types";
 import { LineIcon } from "../gitIcons.js";
+import { t as tr } from "@melon/i18n";
 
 const sep = (p: string) => (p.includes("\\") && !p.includes("/") ? "\\" : "/");
 const trimEnd = (p: string) => (p.length > 1 && /[\\/]$/.test(p) && !/^[A-Za-z]:[\\/]$/.test(p) ? p.slice(0, -1) : p);
@@ -80,7 +81,7 @@ export function FolderChoice(props: {
     <div className="ag-folder" ref={box}>
       <button
         className={`ag-folder__chip${custom ? " is-custom" : ""}`}
-        title={here ? `New sessions run in ${here}` : "Choose the folder the session runs in"}
+        title={here ? tr("New sessions run in {here}", { here }) : tr("Choose the folder the session runs in")}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {
@@ -89,11 +90,11 @@ export function FolderChoice(props: {
         }}
       >
         <LineIcon name="folder" size={12} />
-        <span>{here ? baseOf(here) : "Folder"}</span>
+        <span>{here ? baseOf(here) : tr("Folder")}</span>
         <span className="ag-folder__caret">▾</span>
       </button>
       {open && (
-        <div className="ag-folder__pop mln-pop" role="dialog" aria-label="Choose a folder">
+        <div className="ag-folder__pop mln-pop" role="dialog" aria-label={tr("Choose a folder")}>
           <div className="ag-folder__path" title={dir}>{dir || "…"}</div>
           <div className="ag-folder__list">
             {up !== null && (
@@ -106,7 +107,7 @@ export function FolderChoice(props: {
                 <LineIcon name="folder" size={12} /> {n}
               </button>
             ))}
-            {!dirs.length && !error && <div className="ag-folder__empty">No folders in here</div>}
+            {!dirs.length && !error && <div className="ag-folder__empty">{tr("No folders in here")}</div>}
             {error && <div className="ag-folder__empty">{error}</div>}
           </div>
           <div className="ag-folder__foot">
@@ -117,9 +118,7 @@ export function FolderChoice(props: {
                   props.onChange(".");
                   setOpen(false);
                 }}
-              >
-                Space's folder
-              </button>
+              >{tr("Space's folder")}</button>
             )}
             <button
               className="mln-btn mln-btn--primary"
@@ -128,9 +127,7 @@ export function FolderChoice(props: {
                 props.onChange(dir === root ? "." : dir);
                 setOpen(false);
               }}
-            >
-              Use this folder
-            </button>
+            >{tr("Use this folder")}</button>
           </div>
         </div>
       )}

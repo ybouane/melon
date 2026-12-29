@@ -6,6 +6,7 @@ import { ensureModel, fmtBytes, type ModelCaller } from "./modelHost.js";
 import { holdBusy } from "./busy.js";
 import { groupWords, retext, textOf, type CapWord, type Caption } from "./captions.js";
 import { CAPTION_ACCENTS, CAPTION_STYLES, drawCaption, type CaptionLook, type CaptionSize, type CaptionStyleId } from "./captionStyles.js";
+import { t as tr } from "@melon/i18n";
 
 export type CaptionSource = "mic" | "system";
 
@@ -39,7 +40,7 @@ function StyleTile(props: { style: CaptionStyleId; look: CaptionLook; on: boolea
     g.fillStyle = grad;
     g.fillRect(0, 0, w, h);
     const words: CapWord[] = [
-      { text: "Hello", t0: 0, t1: 1 },
+      { text: tr("Hello"), t0: 0, t1: 1 },
       { text: "there", t0: 1, t1: 2 },
       { text: "world", t0: 2, t1: 3 },
     ];
@@ -130,7 +131,7 @@ export function CaptionsSection(props: {
     abort.current = ac;
     setNote(null);
     setPct(null);
-    setBusy("Getting ready…");
+    setBusy(tr("Getting ready…"));
     setSince(0);
     const release = holdBusy();
     try {
@@ -139,19 +140,19 @@ export function CaptionsSection(props: {
         "whisper-base",
         (s) => {
           if (s.state === "downloading") {
-            setBusy(`Downloading the speech model (${fmtBytes(s.total)}, once)…`);
+            setBusy(tr("Downloading the speech model ({value}, once)…", { value: fmtBytes(s.total) }));
             setPct(s.total ? s.received / s.total : null);
           }
         },
         ac.signal,
       );
-      setBusy("Reading the sound…");
+      setBusy(tr("Reading the sound…"));
       setPct(null);
       const { audioOf, hasSpeechLevel, transcribe } = await import("./transcribe.js");
       const blob = await (await fetch(src.url)).blob();
       const audio = await audioOf(blob);
       if (!audio || !hasSpeechLevel(audio)) {
-        setNote("No speech found in that sound.");
+        setNote(tr("No speech found in that sound."));
         return;
       }
       setSince(Date.now());
@@ -163,17 +164,17 @@ export function CaptionsSection(props: {
         },
         onProgress: (d, t) => {
           // The last window is read: the words are still being timed, for a moment there's nothing to count.
-          if (d >= t) setBusy("Finishing…");
+          if (d >= t) setBusy(tr("Finishing…"));
           setPct(t && d < t ? d / t : null);
         },
       });
       if (!words.length) {
-        setNote("No speech found in that sound.");
+        setNote(tr("No speech found in that sound."));
         return;
       }
       props.setCaps(groupWords(words.map((w) => ({ ...w, t0: w.t0 + src.offset, t1: w.t1 + src.offset })), look.maxChars, lines));
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === "AbortError")) setNote(e instanceof Error ? e.message : "Couldn't make captions.");
+      if (!(e instanceof DOMException && e.name === "AbortError")) setNote(e instanceof Error ? e.message : tr("Couldn't make captions."));
     } finally {
       release();
       setBusy(null);
@@ -193,16 +194,16 @@ export function CaptionsSection(props: {
 
   const canMake = props.hasMic || props.hasSystem;
   return (
-    <Section title="Captions">
+    <Section title={tr("Captions")}>
       <div className="sx-stack">
         {!caps.length && (
           <>
             {props.hasMic && props.hasSystem && (
-              <Row label="Listen to">
+              <Row label={tr("Listen to")}>
                 <Segmented<CaptionSource>
                   options={[
-                    { value: "mic", label: "Microphone" },
-                    { value: "system", label: "Computer" },
+                    { value: "mic", label: tr("Microphone") },
+                    { value: "system", label: tr("Computer") },
                   ]}
                   value={source}
                   onChange={setSource}
@@ -214,21 +215,20 @@ export function CaptionsSection(props: {
                 <div className="vx-trimnote">
                   {busy}
                   {pct != null ? ` ${Math.round(pct * 100)}%` : ""}
-                  {pct != null && pct < 1 && left > 0 ? ` · about ${left < 60 ? `${left} s` : `${Math.ceil(left / 60)} min`} left` : ""}
+                  {pct != null && pct < 1 && left > 0 ? ` · ${tr("about {time} left", { time: left < 60 ? tr("{count} s", { count: left }) : tr("{count} min", { count: Math.ceil(left / 60) }) })}` : ""}
                 </div>
                 <div className={`vx-progress${pct == null ? " any" : ""}`} role="progressbar" aria-label={busy} aria-valuenow={pct == null ? undefined : Math.round(pct * 100)}>
                   <i style={pct == null ? undefined : { width: `${pct * 100}%` }} />
                 </div>
-                <TextButton onClick={() => abort.current?.abort()}>Cancel</TextButton>
+                <TextButton onClick={() => abort.current?.abort()}>{tr("Cancel")}</TextButton>
               </>
             ) : canMake ? (
-              <TextButton variant="primary" onClick={() => void generate()} title="Writes what is said, on this Mac">
-                <Icon name="captions" size={14} /> Generate captions
-              </TextButton>
+              <TextButton variant="primary" onClick={() => void generate()} title={tr("Writes what is said, on this Mac")}>
+                <Icon name="captions" size={14} />{" "}{tr("Generate captions")}</TextButton>
             ) : (
-              <div className="vx-trimnote">This recording has no sound to caption.</div>
+              <div className="vx-trimnote">{tr("This recording has no sound to caption.")}</div>
             )}
-            {!busy && canMake && <div className="vx-trimnote">Runs on this Mac. The speech model (about 80 MB) downloads the first time.</div>}
+            {!busy && canMake && <div className="vx-trimnote">{tr("Runs on this Mac. The speech model (about 80 MB) downloads the first time.")}</div>}
             {note && <div className="vx-trimnote">{note}</div>}
           </>
         )}
@@ -239,10 +239,10 @@ export function CaptionsSection(props: {
                 <StyleTile key={s.value} style={s.value} look={look} on={look.style === s.value} label={s.label} note={s.note} onPick={() => props.setLook({ ...look, style: s.value })} />
               ))}
             </div>
-            <Row label="Letters per line" value={String(look.maxChars)}>
+            <Row label={tr("Letters per line")} value={String(look.maxChars)}>
               <Slider value={look.maxChars} min={12} max={48} onChange={setChars} />
             </Row>
-            <Row label="Lines">
+            <Row label={tr("Lines")}>
               <Segmented<"1" | "2">
                 options={[
                   { value: "1", label: "1" },
@@ -252,7 +252,7 @@ export function CaptionsSection(props: {
                 onChange={(v) => setLines(Number(v))}
               />
             </Row>
-            <Row label="Size">
+            <Row label={tr("Size")}>
               <Segmented<CaptionSize>
                 options={[
                   { value: "s", label: "S" },
@@ -263,16 +263,14 @@ export function CaptionsSection(props: {
                 onChange={(size) => props.setLook({ ...look, size })}
               />
             </Row>
-            <Row label="Position">
+            <Row label={tr("Position")}>
               <div className="vx-cap-pos">
-                <span>Drag the captions on the video</span>
-                <button className="mln-btn" disabled={look.x === undefined} onClick={() => props.setLook({ ...look, x: undefined, y: undefined })}>
-                  Reset
-                </button>
+                <span>{tr("Drag the captions on the video")}</span>
+                <button className="mln-btn" disabled={look.x === undefined} onClick={() => props.setLook({ ...look, x: undefined, y: undefined })}>{tr("Reset")}</button>
               </div>
             </Row>
             {look.style !== "clean" && look.style !== "minimal" && (
-              <Row label="Colour">
+              <Row label={tr("Colour")}>
                 <div className="vx-cap-swatches">
                   {CAPTION_ACCENTS.map((c) => (
                     <button key={c} className={`vx-cap-sw${look.accent === c ? " on" : ""}`} style={{ background: c }} aria-label={c} onClick={() => props.setLook({ ...look, accent: c })} />
@@ -283,14 +281,14 @@ export function CaptionsSection(props: {
             <div className="vx-caps" role="list" ref={listRef}>
               {caps.map((c) => (
                 <div key={c.id} className={`vx-cap${c.id === current ? " on" : ""}`} role="listitem" aria-current={c.id === current || undefined}>
-                  <button className="vx-cap-t" onClick={() => props.onSeek(c.t0)} title="Go to this caption">
+                  <button className="vx-cap-t" onClick={() => props.onSeek(c.t0)} title={tr("Go to this caption")}>
                     {fmt(c.t0)}
                   </button>
                   <input
                     className="vx-cap-in"
                     defaultValue={textOf(c)}
                     key={`${c.id}:${textOf(c)}`}
-                    aria-label="Caption text"
+                    aria-label={tr("Caption text")}
                     onBlur={(e) => {
                       const v = e.target.value.trim();
                       if (v === textOf(c)) return;
@@ -298,15 +296,15 @@ export function CaptionsSection(props: {
                     }}
                     onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                   />
-                  <button className="vx-hide-x" aria-label="Remove caption" title="Remove" onClick={() => props.setCaps(caps.filter((x) => x.id !== c.id))}>
+                  <button className="vx-hide-x" aria-label={tr("Remove caption")} title={tr("Remove")} onClick={() => props.setCaps(caps.filter((x) => x.id !== c.id))}>
                     <Icon name="close" size={12} />
                   </button>
                 </div>
               ))}
             </div>
             <div className="vx-cap-actions">
-              <TextButton onClick={saveSrt}>Save .srt</TextButton>
-              <TextButton onClick={() => props.setCaps([])}>Remove captions</TextButton>
+              <TextButton onClick={saveSrt}>{tr("Save .srt")}</TextButton>
+              <TextButton onClick={() => props.setCaps([])}>{tr("Remove captions")}</TextButton>
             </div>
           </>
         )}

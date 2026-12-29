@@ -1,3 +1,4 @@
+import { t as tr } from "@melon/i18n";
 /**
  * Hiding part of a picture: blur, pixelate or a solid block. Used by the screenshot composition and by the video
  * recording layer, so a hidden area never reaches the output in the clear. The blur is made by shrinking the region to a
@@ -6,9 +7,9 @@
 export type HideMode = "blur" | "pixelate" | "solid";
 
 export const HIDE_MODES: { value: HideMode; label: string }[] = [
-  { value: "blur", label: "Blur" },
-  { value: "pixelate", label: "Pixelate" },
-  { value: "solid", label: "Solid" },
+  { value: "blur", label: tr("Blur") },
+  { value: "pixelate", label: tr("Pixelate") },
+  { value: "solid", label: tr("Solid") },
 ];
 
 export const parseHideMode = (v: unknown): HideMode => (v === "pixelate" || v === "solid" ? v : "blur");

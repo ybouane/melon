@@ -27,7 +27,7 @@
 
 .sidebar {
   background: var(--bg-panel);
-  border-right: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -45,7 +45,7 @@
 
 .rail {
   background: var(--bg-panel);
-  border-left: 1px solid var(--border);
+  border-inline-start: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -75,7 +75,7 @@
   color: var(--text);
 }
 .tab-row .close {
-  margin-left: auto;
+  margin-inline-start: auto;
   opacity: 0;
 }
 .tab-row:hover .close {
@@ -108,7 +108,7 @@
 .space-icon .badge {
   position: absolute;
   top: -3px;
-  right: -3px;
+  inset-inline-end: -3px;
 }
 
 .switcher {
@@ -158,8 +158,8 @@
 .omnibar-dropdown {
   position: absolute;
   top: 100%;
-  left: 0;
-  right: 0;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
   margin-top: 4px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -241,3 +241,18 @@
   color: var(--text-muted);
   flex: 0 0 auto;
 }
+
+/* Arabic mirrors the tools (docs/I18N.md). Code, terminals, diffs, paths, addresses and media timelines read left to
+   right whatever the language. */
+[dir="rtl"] :is(.monaco-editor, .monaco-diff-editor, .xterm, .cm-editor, pre, code, diffs-container, .vid-timeline, .eff-slider, .eff-track) {
+  direction: ltr;
+  text-align: left;
+}
+[dir="rtl"] input[type="url"] { direction: ltr; text-align: right; }
+[dir="rtl"] :is(.fx-path, .git-path, .ed-crumbbar) { direction: ltr; }
+/* What people and agents wrote runs the way it is written. */
+[dir="rtl"] :is(textarea, input[type="text"], .ag-md p, .ag-md li, .ProseMirror p, .ProseMirror li) { unicode-bidi: plaintext; }
+/* Arrows that point along the reading direction (`scale` is applied after an element's own `transform`). */
+[dir="rtl"] :is(.dir-icon, .ag-work__chev, .ag-lightbox__nav) { scale: -1 1; }
+[dir="rtl"] .nte-root .milkdown .milkdown-list-item-block.nte-toggle > li > .label-wrapper .label::before { scale: -1 1; }
+[dir="rtl"] :is(kbd, .mln-kbd) { unicode-bidi: plaintext; }

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Ico } from "./filesIcons.js";
 import { FONT_GROUPS, STUDIO_FONTS } from "./studioFonts.js";
+import { t } from "@melon/i18n";
 
 /** Every face the studios offer (bundled locally, see studioFonts). */
 export const EDITOR_FONTS = STUDIO_FONTS.map((f) => f.family);
@@ -55,7 +56,7 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (f: s
         </span>
       </button>
       {open && (
-        <div className={`edfont-menu mln-pop mln-scroll${up ? " is-up" : ""}`} role="listbox" aria-label="Font">
+        <div className={`edfont-menu mln-pop mln-scroll${up ? " is-up" : ""}`} role="listbox" aria-label={t("Font")}>
           {FONT_GROUPS.map((g) => (
             <div key={g.id} className="edfont-group">
               <div className="edfont-glabel">{g.label}</div>
@@ -86,16 +87,16 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (f: s
 /** CSS for FontPicker — inject once per editor pane (both reuse the same classes). */
 export const EDITOR_CONTROLS_CSS = `
 .edfont{position:relative}
-.edfont-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:28px;padding:0 8px 0 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-raised);color:var(--text);font-size:13.5px;cursor:pointer;transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease)}
+.edfont-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:28px;padding-block: 0 0; padding-inline: 10px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg-raised);color:var(--text);font-size:13.5px;cursor:pointer;transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease)}
 .edfont-btn:hover{background:var(--bg-hover);border-color:var(--border-strong)}
 .edfont-btn:focus-visible{outline:none;box-shadow:var(--ring)}
 .edfont-btn>span:first-child{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .edfont-chev{display:inline-flex;color:var(--text-muted)}
-.edfont-menu{position:absolute;z-index:41;top:calc(100% + 4px);left:0;right:0;max-height:300px;overflow:auto;padding:4px}
+.edfont-menu{position:absolute;z-index:41;top:calc(100% + 4px);inset-inline-start:0;inset-inline-end:0;max-height:300px;overflow:auto;padding:4px}
 .edfont-menu.is-up{top:auto;bottom:calc(100% + 4px)}
 .edfont-group+.edfont-group{margin-top:2px;padding-top:2px;border-top:1px solid var(--border-subtle)}
 .edfont-glabel{padding:6px 9px 3px;font:500 11px/1 var(--font-ui);color:var(--text-faint)}
-.edfont-opt{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:30px;text-align:left;padding:5px 9px;border:0;background:transparent;color:var(--text);font-size:15px;border-radius:7px;cursor:pointer;transition:background var(--dur) var(--ease)}
+.edfont-opt{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:30px;text-align: start;padding:5px 9px;border:0;background:transparent;color:var(--text);font-size:15px;border-radius:7px;cursor:pointer;transition:background var(--dur) var(--ease)}
 .edfont-opt svg{color:var(--accent-text);flex:none}
 .edfont-opt:hover{background:var(--bg-hover)}
 .edfont-opt:active{background:var(--bg-active)}

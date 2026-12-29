@@ -9,13 +9,14 @@ import { PANE } from "@melon/layout";
 import type { ActivitySnapshot } from "@melon/types";
 import { useApp } from "../store.js";
 import { getTheme, toggleTheme, type Theme } from "../theme.js";
+import { t } from "@melon/i18n";
 
 export function RightRail(): ReactNode {
   const client = useClient();
   const { openTab } = useApp();
   const [snap, setSnap] = useState<ActivitySnapshot | null>(null);
   const [theme, setTheme] = useState<Theme>(getTheme());
-  const openActivity = () => openTab({ id: `tool:${PANE.activity}`, component: PANE.activity, title: "Activity" });
+  const openActivity = () => openTab({ id: `tool:${PANE.activity}`, component: PANE.activity, title: t("Activity") });
 
   const refresh = () =>
     client
@@ -33,20 +34,14 @@ export function RightRail(): ReactNode {
 
   return (
     <div className="rail">
-      <div className="rail-widget" title="Agents — open Activity" onClick={openActivity}>
-        <div className="count">{running}</div>
-        Agents
-      </div>
-      <div className="rail-widget" title="Needs you — open Activity" onClick={openActivity}>
+      <div className="rail-widget" title={t("Agents — open Activity")} onClick={openActivity}>
+        <div className="count">{running}</div>{t("Agents")}</div>
+      <div className="rail-widget" title={t("Needs you — open Activity")} onClick={openActivity}>
         <div className="count" style={{ color: needs ? "var(--status-needs)" : undefined }}>
           {needs}
-        </div>
-        Needs
-      </div>
-      <div className="rail-widget" title="Terminals">
-        <div className="count">{terms}</div>
-        Term
-      </div>
+        </div>{t("Needs")}</div>
+      <div className="rail-widget" title={t("Terminals")}>
+        <div className="count">{terms}</div>{t("Term")}</div>
       <div
         className="rail-widget"
         title="Git"
@@ -57,14 +52,12 @@ export function RightRail(): ReactNode {
       </div>
       <div
         className="rail-widget"
-        title="Tasks"
-        onClick={() => openTab({ id: `tool:${PANE.tasks}`, component: PANE.tasks, title: "Tasks" })}
+        title={t("Tasks")}
+        onClick={() => openTab({ id: `tool:${PANE.tasks}`, component: PANE.tasks, title: t("Tasks") })}
       >
-        ☐<br />
-        Tasks
-      </div>
+        ☐<br />{t("Tasks")}</div>
       <div style={{ flex: 1 }} />
-      <div className="rail-widget" title="Toggle light/dark theme" onClick={() => setTheme(toggleTheme())}>
+      <div className="rail-widget" title={t("Toggle light/dark theme")} onClick={() => setTheme(toggleTheme())}>
         {theme === "dark" ? "☾" : "☀"}
       </div>
     </div>

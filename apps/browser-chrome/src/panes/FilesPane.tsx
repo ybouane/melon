@@ -89,6 +89,7 @@ import { copyImageBlob, PreviewModal, QuickLook } from "./filesQuickLook.js";
 import { CONTENT_CSS, ContentSearch, type ContentSearchHandle } from "./filesContent.js";
 import { classifyByExt } from "./filePreview.js";
 import { fileStore } from "./fileStore.js";
+import { locale, t as tr, tn } from "@melon/i18n";
 
 const DRAG_ONE = "application/x-melon-path";
 const DRAG_MANY = "application/x-melon-paths";
@@ -98,10 +99,10 @@ const TYPE_AHEAD_MS = 700;
 const SKELETON_WIDTHS = [38, 52, 30, 46, 60, 34, 42, 28];
 
 const SORT_LABELS: Record<SortKey, string> = {
-  name: "Name",
-  git: "Git status",
-  modified: "Date modified",
-  size: "Size",
+  name: tr("Name"),
+  git: tr("Git status"),
+  modified: tr("Date modified"),
+  size: tr("Size"),
 };
 
 const sh = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
@@ -230,11 +231,11 @@ const SEARCH_LIMIT = 200;
 type Found = RpcResult<"search.find"> & { query: string };
 
 function searchSummary(f: Found): string {
-  const matches = `${f.total.toLocaleString()} ${f.total === 1 ? "match" : "matches"}`;
-  const shown = f.total > f.hits.length ? `Best ${f.hits.length} of ${matches}` : matches;
-  if (!f.done) return `${shown} · still searching… ${f.scanned.toLocaleString()} items so far`;
+  const matches = `${f.total.toLocaleString(locale())} ${f.total === 1 ? "match" : "matches"}`;
+  const shown = f.total > f.hits.length ? tr("Best {count} of {matches}", { count: f.hits.length, matches }) : matches;
+  if (!f.done) return tr("{shown} · still searching… {value} items so far", { shown, value: f.scanned.toLocaleString(locale()) });
   if (f.error) return `${shown} · ${f.error}`;
-  return f.truncated ? `${shown} · too many files to search them all` : shown;
+  return f.truncated ? tr("{shown} · too many files to search them all", { shown }) : shown;
 }
 
 /** The path bar while a destination is being typed: starts as the folder shown, selected, so typing replaces it. */
@@ -257,7 +258,7 @@ function GoToField({
       onSubmit={(e) => {
         e.preventDefault();
         go(text)
-          .then((found) => (found ? onClose(true) : setError("Nothing at that path")))
+          .then((found) => (found ? onClose(true) : setError(tr("Nothing at that path"))))
           .catch((err) => setError(errorText(err)));
       }}
     >
@@ -265,9 +266,9 @@ function GoToField({
         ref={ref}
         autoFocus
         value={text}
-        aria-label="Go to folder"
+        aria-label={tr("Go to folder")}
         aria-invalid={!!error}
-        placeholder="Full path, ~, or relative to this folder"
+        placeholder={tr("Full path, ~, or relative to this folder")}
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
@@ -282,7 +283,7 @@ function GoToField({
         onBlur={() => onClose(false)}
       />
       <span className="fx-goto__hint" role="status">
-        {error ?? "↵ to go"}
+        {error ?? tr("↵ to go")}
       </span>
     </form>
   );
@@ -295,7 +296,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   // ── Where we are ──
   const [nav, setNav] = useState<NavHistory>(() => navInit(initialDir || "."));
   const dir = navCurrent(nav);
-  const [rootLabel, setRootLabel] = useState("Project");
+  const [rootLabel, setRootLabel] = useState(tr("Project"));
   // The Space's folder (absolute): a folder inside it is named relative to it, one outside by its full path.
   const [rootPath, setRootPath] = useState<string | null>(null);
   const rootPathRef = useRef<string | null>(null);
@@ -401,7 +402,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         setRemote(!!(s?.folder?.ssh || s?.folder?.environmentId));
         const base = s?.folder?.path ? baseName(s.folder.path) : "";
         // A folder-less Space browses the home directory, which is what its root is.
-        setRootLabel(base && base !== "~" && base !== "/" ? base : "Home");
+        setRootLabel(base && base !== "~" && base !== "/" ? base : tr("Home"));
         // Opened on an absolute folder inside the Space (the editor's breadcrumb for a file opened by its full path):
         // browse it relative to the Space, so the path bar starts at the Space's folder.
         const root = s?.folder?.path?.replace(/\/+$/, "") || null;
@@ -786,7 +787,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   /** Save a finished read. A long read outlives the click that asked for it, and the browser drops a download with no
    *  recent click behind it (silently, here): then the file is held ready and one more click saves it. */
   const deliver = useCallback((blob: Blob, name: string) => {
-    if (navigator.userActivation && !navigator.userActivation.isActive) setBanner({ text: `${name} is ready to save.`, save: () => saveBlob(blob, name) });
+    if (navigator.userActivation && !navigator.userActivation.isActive) setBanner({ text: tr("{name} is ready to save.", { name }), save: () => saveBlob(blob, name) });
     else saveBlob(blob, name);
   }, []);
   const download = useCallback(
@@ -816,12 +817,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             a.href = l.url;
             a.download = l.name;
             a.click();
-            setBanner({ text: `Downloading ${l.name}…`, info: true });
+            setBanner({ text: tr("Downloading {name}…", { name: l.name }), info: true });
           } catch (err) {
             if (!/unknown method|not implemented|no such method/i.test(errorText(err))) throw err;
             try {
               const r = await client.call("fs.saveToFolder", { spaceId, path: e.path, dest: "downloads" });
-              setBanner({ text: `Saved ${r.name} to Downloads.`, info: true });
+              setBanner({ text: tr("Saved {name} to Downloads.", { name: r.name }), info: true });
               return;
             } catch (err2) {
               if (!/unknown method|not implemented|no such method/i.test(errorText(err2))) throw err2;
@@ -857,7 +858,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     if (!spaceId || !entries.length) return;
     let dest: string | null;
     try {
-      dest = (await client.call("fs.pickFolder", { title: entries.length === 1 ? `Save ${entries[0]!.name} to…` : `Save ${entries.length} items to…` })).path;
+      dest = (await client.call("fs.pickFolder", { title: entries.length === 1 ? tr("Save {name} to…", { name: entries[0]!.name }) : tr("Save {count} items to…", { count: entries.length }) })).path;
     } catch {
       return downloadToFolderInPage(entries);
     }
@@ -870,10 +871,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         saved.push((await client.call("fs.saveToFolder", { spaceId, path: e.path, dest })).name);
       }
       const where = baseName(dest) || dest;
-      setBanner({ text: saved.length === 1 ? `Saved ${saved[0]} to ${where}.` : `Saved ${saved.length} items to ${where}.`, info: true });
+      setBanner({ text: saved.length === 1 ? tr("Saved {value} to {where}.", { value: saved[0] ?? "", where: where ?? "" }) : tr("Saved {count} items to {where}.", { count: saved.length ?? "", where: where ?? "" }), info: true });
     } catch (err) {
       setBanner({
-        text: `Couldn't save to ${baseName(dest) || dest}: ${errorText(err)}${saved.length ? ` (${saved.length} of ${entries.length} saved)` : ""}`,
+        text: `${tr("Couldn't save to {folder}: {error}", { folder: baseName(dest) || dest, error: errorText(err) })}${saved.length ? ` ${tr("({saved} of {total} saved)", { saved: saved.length, total: entries.length })}` : ""}`,
         retry: () => void downloadToFolder(entries.slice(saved.length)),
       });
     } finally {
@@ -932,7 +933,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     try {
       for (const e of entries) await write(dest, e);
     } catch (err) {
-      setBanner({ text: `Couldn't download to ${dest.name}: ${errorText(err)}`, retry: () => void downloadToFolderInPage(entries) });
+      setBanner({ text: tr("Couldn't download to {name}: {value}", { name: dest.name, value: errorText(err) }), retry: () => void downloadToFolderInPage(entries) });
     } finally {
       unmarkDownload(entries.map((e) => e.path));
     }
@@ -953,7 +954,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         void client.call("fs.archiveDone", { spaceId, id: a.id }).catch(() => {});
       }
     } catch (err) {
-      setBanner({ text: `Couldn't make the archive: ${errorText(err)}`, retry: () => void downloadArchive(entries) });
+      setBanner({ text: tr("Couldn't make the archive: {value}", { value: errorText(err) }), retry: () => void downloadArchive(entries) });
     } finally {
       unmarkDownload(paths);
     }
@@ -963,12 +964,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   // Right-click on a preview (the Quick Look panel or the preview window).
   const showPreviewMenu = async (e: FsEntry, x: number, y: number, image: Blob | null) => {
     const items: MenuItem[] = [
-      { id: "open", label: "Open in Editor" },
-      { id: "download", label: "Download…" },
-      ...(image ? [{ id: "copyImage", label: "Copy Image" } as MenuItem] : []),
+      { id: "open", label: tr("Open in Editor") },
+      { id: "download", label: tr("Download…") },
+      ...(image ? [{ id: "copyImage", label: tr("Copy Image") } as MenuItem] : []),
       { type: "separator" },
-      { id: "copyPath", label: "Copy Path" },
-      { id: "copyRel", label: "Copy Relative Path" },
+      { id: "copyPath", label: tr("Copy Path") },
+      { id: "copyRel", label: tr("Copy Relative Path") },
       ...(remote ? [] : [{ type: "separator" } as MenuItem, { id: "reveal", label: REVEAL_LABEL } as MenuItem]),
     ];
     switch (await nativeMenu(items, x, y)) {
@@ -980,7 +981,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         void download(e);
         break;
       case "copyImage":
-        if (image) void copyImageBlob(image).catch((err) => setBanner({ text: `Couldn't copy the image: ${errorText(err)}` }));
+        if (image) void copyImageBlob(image).catch((err) => setBanner({ text: tr("Couldn't copy the image: {value}", { value: errorText(err) }) }));
         break;
       case "copyPath":
         copyPaths([absolutePath(e.path, rootPath)]);
@@ -1015,7 +1016,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     const destDir = parentOf(to);
     const taken = await namesIn(destDir);
     if (taken?.has(baseName(to))) {
-      setBanner({ text: `“${baseName(to)}” already exists in ${destDir === "." ? rootLabel : baseName(destDir)}.` });
+      setBanner({ text: tr("“{name}” already exists in {folder}.", { name: baseName(to), folder: destDir === "." ? rootLabel : baseName(destDir) }) });
       return;
     }
     try {
@@ -1039,8 +1040,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         setBanner({
           text:
             clashes.length === 1
-              ? `“${baseName(clashes[0]!)}” already exists in ${dest === "." ? rootLabel : baseName(dest)}.`
-              : `${clashes.length} items already exist in ${dest === "." ? rootLabel : baseName(dest)}.`,
+              ? tr("“{name}” already exists in {folder}.", { name: baseName(clashes[0]!), folder: dest === "." ? rootLabel : baseName(dest) })
+              : tr("{count} items already exist in {folder}.", { count: clashes.length, folder: dest === "." ? rootLabel : baseName(dest) }),
         });
         return;
       }
@@ -1237,40 +1238,40 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     const isFile = e.kind === "file";
     const multi = sel.size > 1 && sel.has(e.path);
     const items: MenuItem[] = [
-      { id: "open", label: isFile ? "Open in Editor" : "Open" },
+      { id: "open", label: isFile ? tr("Open in Editor") : tr("Open") },
       ...(isFile
         ? ([
-            { id: "openTab", label: "Open in New Tab" },
-            { id: "openSplit", label: "Open in Split" },
+            { id: "openTab", label: tr("Open in New Tab") },
+            { id: "openSplit", label: tr("Open in Split") },
           ] as MenuItem[])
         : []),
-      ...(isFile && runCommandFor(e.path) ? [{ id: "run", label: "Run" } as MenuItem] : []),
+      ...(isFile && runCommandFor(e.path) ? [{ id: "run", label: tr("Run") } as MenuItem] : []),
       ...(!isFile
         ? ([
-            { id: "newFile", label: "New File Inside" },
-            { id: "newFolder", label: "New Folder Inside" },
+            { id: "newFile", label: tr("New File Inside") },
+            { id: "newFolder", label: tr("New Folder Inside") },
           ] as MenuItem[])
         : []),
       ...(spaceId && repoState.root && !multi && (gitMap.has(e.path) || !isFile)
-        ? [{ id: "git", label: isFile ? "Show Changes" : "Open in Source Control" } as MenuItem]
+        ? [{ id: "git", label: isFile ? tr("Show Changes") : tr("Open in Source Control") } as MenuItem]
         : []),
       { type: "separator" },
-      { id: "rename", label: "Rename", enabled: !multi },
-      { id: "duplicate", label: "Duplicate", enabled: !multi },
-      { id: "move", label: multi ? `Move ${sel.size} Items…` : "Move…" },
+      { id: "rename", label: tr("Rename"), enabled: !multi },
+      { id: "duplicate", label: tr("Duplicate"), enabled: !multi },
+      { id: "move", label: multi ? tr("Move {size} Items…", { size: sel.size }) : tr("Move…") },
       ...(remote ? [] : [{ id: "reveal", label: REVEAL_LABEL } as MenuItem]),
       ...(isFile && !multi
-        ? [{ id: "download", label: "Download…" } as MenuItem]
+        ? [{ id: "download", label: tr("Download…") } as MenuItem]
         : [
-            { id: "downloadTo", label: multi ? `Download ${sel.size} Items to Folder…` : "Download to Folder…" } as MenuItem,
-            { id: "downloadZip", label: multi ? `Download ${sel.size} Items as Archive` : "Download as Archive" } as MenuItem,
+            { id: "downloadTo", label: multi ? tr("Download {size} Items to Folder…", { size: sel.size }) : tr("Download to Folder…") } as MenuItem,
+            { id: "downloadZip", label: multi ? tr("Download {size} Items as Archive", { size: sel.size }) : tr("Download as Archive") } as MenuItem,
           ]),
-      ...(isFile && !multi ? [{ id: "preview", label: "Quick Look" } as MenuItem] : []),
+      ...(isFile && !multi ? [{ id: "preview", label: tr("Quick Look") } as MenuItem] : []),
       { type: "separator" },
-      { id: "copyPath", label: multi ? `Copy ${sel.size} Paths` : "Copy Path" },
-      { id: "copyRel", label: multi ? `Copy ${sel.size} Relative Paths` : "Copy Relative Path" },
+      { id: "copyPath", label: multi ? tr("Copy {size} Paths", { size: sel.size }) : tr("Copy Path") },
+      { id: "copyRel", label: multi ? tr("Copy {size} Relative Paths", { size: sel.size }) : tr("Copy Relative Path") },
       { type: "separator" },
-      { id: "delete", label: multi ? `Delete ${sel.size} Items` : "Delete" },
+      { id: "delete", label: multi ? tr("Delete {size} Items", { size: sel.size }) : tr("Delete") },
     ];
     switch (await nativeMenu(items, x, y)) {
       case "open":
@@ -1335,19 +1336,19 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const showBackgroundMenu = async (x: number, y: number) => {
     const here = { path: dir, name: baseName(dir), kind: "dir" as const };
     const items: MenuItem[] = [
-      { id: "newFile", label: "New File" },
-      { id: "newFolder", label: "New Folder" },
-      { id: "upload", label: "Upload Files…" },
+      { id: "newFile", label: tr("New File") },
+      { id: "newFolder", label: tr("New Folder") },
+      { id: "upload", label: tr("Upload Files…") },
       { type: "separator" },
-      { id: "goTo", label: "Go to Folder…" },
-      { id: "refresh", label: "Refresh" },
-      ...(repoState.root ? [{ id: "git", label: "Open in Source Control" } as MenuItem] : []),
+      { id: "goTo", label: tr("Go to Folder…") },
+      { id: "refresh", label: tr("Refresh") },
+      ...(repoState.root ? [{ id: "git", label: tr("Open in Source Control") } as MenuItem] : []),
       ...(remote ? [] : [{ id: "reveal", label: REVEAL_LABEL } as MenuItem]),
-      { id: "downloadTo", label: "Download to Folder…" },
-      { id: "download", label: "Download as Archive" },
+      { id: "downloadTo", label: tr("Download to Folder…") },
+      { id: "download", label: tr("Download as Archive") },
       { type: "separator" },
-      { id: "copyPath", label: "Copy Path" },
-      { id: "copyRel", label: "Copy Relative Path" },
+      { id: "copyPath", label: tr("Copy Path") },
+      { id: "copyRel", label: tr("Copy Relative Path") },
     ];
     switch (await nativeMenu(items, x, y)) {
       case "goTo":
@@ -1388,10 +1389,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   // A breadcrumb folder: its path, or show it in Finder.
   const showCrumbMenu = async (p: string, x: number, y: number) => {
     const items: MenuItem[] = [
-      { id: "copyPath", label: "Copy Path" },
-      { id: "copyRel", label: "Copy Relative Path" },
+      { id: "copyPath", label: tr("Copy Path") },
+      { id: "copyRel", label: tr("Copy Relative Path") },
       { type: "separator" },
-      { id: "goTo", label: "Go to Folder…" },
+      { id: "goTo", label: tr("Go to Folder…") },
       ...(remote ? [] : [{ type: "separator" } as MenuItem, { id: "reveal", label: REVEAL_LABEL } as MenuItem]),
     ];
     const picked = await nativeMenu(items, x, y);
@@ -1642,7 +1643,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         }
         void collectDropped(ev.dataTransfer)
           .then((items) => uploadFiles(items, dest))
-          .catch((e) => setBanner({ text: `Couldn't read what was dropped: ${errorText(e)}` }));
+          .catch((e) => setBanner({ text: tr("Couldn't read what was dropped: {value}", { value: errorText(e) }) }));
       },
     }),
     [searching, isGrid, validInternal, expand, moveMany, uploadFiles],
@@ -1695,10 +1696,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             <div className="mln-empty__icon">
               <Ico name="folder" size={22} />
             </div>
-            <div className="mln-empty__title">No folder here</div>
-            <div className="mln-empty__hint">
-              This Space isn't linked to a project folder. Link one in the Space settings to browse its files.
-            </div>
+            <div className="mln-empty__title">{tr("No folder here")}</div>
+            <div className="mln-empty__hint">{tr("This Space isn't linked to a project folder. Link one in the Space settings to browse its files.")}</div>
           </div>
         )}
       </div>
@@ -1708,7 +1707,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   // ── Row rendering ──
   const gitCell = (e: FsEntry) => {
     if (ignored.has(e.path)) return null;
-    if (e.kind === "dir") return gitDirs.has(e.path) ? <span className="fx-gitdot" title="Contains changes" /> : null;
+    if (e.kind === "dir") return gitDirs.has(e.path) ? <span className="fx-gitdot" title={tr("Contains changes")} /> : null;
     const st = gitMap.get(e.path);
     const letter = gitLetter(st);
     return letter ? (
@@ -1732,7 +1731,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           <FileTypeIcon entry={{ name: "", kind: creating.kind }} />
           <RenameInput
             name=""
-            placeholder={creating.kind === "dir" ? "Folder name" : "File name"}
+            placeholder={creating.kind === "dir" ? tr("Folder name") : tr("File name")}
             onCommit={(v) => void commitCreate(v)}
             onCancel={() => {
               setCreating(null);
@@ -1743,7 +1742,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       </div>
     );
 
-  const busyTitle = (p: string) => (downloading.get(p) != null ? `Downloading ${downloading.get(p)}%` : "Downloading");
+  const busyTitle = (p: string) => (downloading.get(p) != null ? tr("Downloading {value}%", { value: downloading.get(p) ?? "" }) : tr("Downloading"));
   const renderRow = (row: TreeRow): ReactNode => {
     if (row.t === "loading") {
       return (
@@ -1793,7 +1792,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               <button
                 className={`fx-disc ${isOpen(e.path) ? "is-open" : ""}`}
                 tabIndex={-1}
-                aria-label={isOpen(e.path) ? "Collapse" : "Expand"}
+                aria-label={isOpen(e.path) ? tr("Collapse") : tr("Expand")}
                 {...stop}
                 onClick={(ev) => {
                   ev.stopPropagation();
@@ -1806,7 +1805,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               <span className="fx-disc-gap" />
             ))}
           {isGoing(e.path) ? (
-            <span className="fx-spin" title="Deleting" />
+            <span className="fx-spin" title={tr("Deleting")} />
           ) : downloading.has(e.path) ? (
             <span className="fx-spin" title={busyTitle(e.path)} />
           ) : (
@@ -1839,7 +1838,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           )}
         </div>
         <div className="fx-c fx-c-git">{gitCell(e)}</div>
-        <div className="fx-c fx-c-mod" title={e.mtime ? new Date(e.mtime).toLocaleString() : undefined}>
+        <div className="fx-c fx-c-mod" title={e.mtime ? new Date(e.mtime).toLocaleString(locale()) : undefined}>
           {formatModified(e.mtime)}
         </div>
         <div className="fx-c fx-c-size">
@@ -1849,7 +1848,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           <button
             className="fx-act fx-act-wide"
             tabIndex={-1}
-            title={isDir ? "Open folder" : "Open in Editor"}
+            title={isDir ? tr("Open folder") : tr("Open in Editor")}
             {...stop}
             onClick={(ev) => {
               ev.stopPropagation();
@@ -1861,7 +1860,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           <button
             className="fx-act fx-act-wide"
             tabIndex={-1}
-            title={remote ? (isDir ? "Download as archive" : "Download") : REVEAL_LABEL}
+            title={remote ? (isDir ? tr("Download as archive") : tr("Download")) : REVEAL_LABEL}
             {...stop}
             onClick={(ev) => {
               ev.stopPropagation();
@@ -1874,7 +1873,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           <button
             className="fx-act"
             tabIndex={-1}
-            title="More"
+            title={tr("More")}
             {...stop}
             onClick={(ev) => {
               ev.stopPropagation();
@@ -1919,7 +1918,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         <span className="fx-tile-pic">
           {isGoing(e.path) || downloading.has(e.path) ? (
             <span className="fx-thumb">
-              <span className="fx-spin" title={isGoing(e.path) ? "Deleting" : busyTitle(e.path)} />
+              <span className="fx-spin" title={isGoing(e.path) ? tr("Deleting") : busyTitle(e.path)} />
             </span>
           ) : (
             <Thumb spaceId={spaceId} entry={e} />
@@ -1952,7 +1951,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       <button
         className={`fx-hbtn ${on ? "is-on" : ""} ${cls}`}
         aria-sort={on ? (prefs.sort.dir === "asc" ? "ascending" : "descending") : "none"}
-        title={`Sort by ${SORT_LABELS[key].toLowerCase()}`}
+        title={tr("Sort by {value}", { value: SORT_LABELS[key].toLowerCase() })}
         onClick={() => updatePrefs({ sort: nextSort(prefs.sort, key) })}
       >
         {label}
@@ -1966,12 +1965,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       <div className="mln-empty__icon">
         <Ico name="folder" size={22} />
       </div>
-      <div className="mln-empty__title">This folder is empty</div>
-      <div className="mln-empty__hint">Create a file here, or drag files in from {FILE_MANAGER} to upload them.</div>
+      <div className="mln-empty__title">{tr("This folder is empty")}</div>
+      <div className="mln-empty__hint">{tr("Create a file here, or drag files in from {FILE_MANAGER} to upload them.", { FILE_MANAGER })}</div>
       <button className="mln-btn" onClick={() => beginCreate("file")}>
-        <Ico name="newFile" />
-        New File
-      </button>
+        <Ico name="newFile" />{tr("New File")}</button>
     </div>
   );
 
@@ -1994,13 +1991,13 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
 
       <div className="mln-bar fx-bar">
         <span className="fx-nav">
-          <button className="mln-icon-btn" title="Back" disabled={!canGoBack(nav)} onClick={goBack}>
+          <button className="mln-icon-btn" title={tr("Back")} disabled={!canGoBack(nav)} onClick={goBack}>
             <Ico name="back" />
           </button>
-          <button className="mln-icon-btn" title="Forward" disabled={!canGoForward(nav)} onClick={goForward}>
+          <button className="mln-icon-btn" title={tr("Forward")} disabled={!canGoForward(nav)} onClick={goForward}>
             <Ico name="forward" />
           </button>
-          <button className="mln-icon-btn" title="Up one level" disabled={dir === "." ? !aboveRoot(rootPath) : parentOf(dir) === dir} onClick={goUp}>
+          <button className="mln-icon-btn" title={tr("Up one level")} disabled={dir === "." ? !aboveRoot(rootPath) : parentOf(dir) === dir} onClick={goUp}>
             <Ico name="up" />
           </button>
         </span>
@@ -2028,7 +2025,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           <input
             ref={searchRef}
             value={query}
-            placeholder={inFiles ? "Search inside files" : `Search ${crumbs[crumbs.length - 1]?.label ?? "files"}`}
+            placeholder={inFiles ? tr("Search inside files") : tr("Search {value}", { value: crumbs[crumbs.length - 1]?.label ?? tr("files") })}
             spellCheck={false}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -2056,7 +2053,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           {query && (
             <button
               className="fx-search-x"
-              title="Clear search"
+              title={tr("Clear search")}
               onClick={(e) => {
                 e.preventDefault();
                 setQuery("");
@@ -2068,21 +2065,19 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           )}
           <button
             className={`fx-infiles ${inFiles ? "is-on" : ""}`}
-            title="Search inside files (⇧⌘F)"
+            title={tr("Search inside files (⇧⌘F)")}
             aria-pressed={inFiles}
             onClick={(e) => {
               e.preventDefault();
               setInFiles((v) => !v);
               searchRef.current?.focus();
             }}
-          >
-            In files
-          </button>
+          >{tr("In files")}</button>
         </label>
-        <div className="mln-segmented" role="group" aria-label="View">
+        <div className="mln-segmented" role="group" aria-label={tr("View")}>
           <button
             className={prefs.view === "list" ? "is-on" : ""}
-            title="List view"
+            title={tr("List view")}
             aria-pressed={prefs.view === "list"}
             onClick={() => updatePrefs({ view: "list" })}
           >
@@ -2090,7 +2085,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           </button>
           <button
             className={prefs.view === "grid" ? "is-on" : ""}
-            title="Grid view"
+            title={tr("Grid view")}
             aria-pressed={prefs.view === "grid"}
             onClick={() => updatePrefs({ view: "grid" })}
           >
@@ -2099,7 +2094,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         </div>
         <button
           className={`mln-icon-btn ${sortAnchor ? "is-open" : ""}`}
-          title={`Sort: ${SORT_LABELS[prefs.sort.key]}`}
+          title={tr("Sort: {value}", { value: SORT_LABELS[prefs.sort.key] })}
           aria-haspopup="menu"
           onClick={(e) => setSortAnchor(sortAnchor ? null : e.currentTarget)}
         >
@@ -2107,20 +2102,20 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         </button>
         <button
           className={`mln-icon-btn ${prefs.quickLook ? "is-open" : ""}`}
-          title="Quick Look (Space)"
+          title={tr("Quick Look (Space)")}
           aria-pressed={prefs.quickLook}
           onClick={() => updatePrefs({ quickLook: !prefs.quickLook })}
         >
           <Ico name="panel" />
         </button>
         {remote && (
-          <button className="mln-icon-btn" title="Refresh" onClick={reloadVisible}>
+          <button className="mln-icon-btn" title={tr("Refresh")} onClick={reloadVisible}>
             <Ico name="refresh" />
           </button>
         )}
         <button
           className={`mln-icon-btn ${plusAnchor ? "is-open" : ""}`}
-          title="New"
+          title={tr("New")}
           aria-haspopup="menu"
           onClick={(e) => setPlusAnchor(plusAnchor ? null : e.currentTarget)}
         >
@@ -2143,8 +2138,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       </div>
 
       {sortAnchor && (
-        <Popover anchor={sortAnchor} align="end" label="Sort" onClose={() => setSortAnchor(null)}>
-          <div className="mln-pop__label">Sort by</div>
+        <Popover anchor={sortAnchor} align="end" label={tr("Sort")} onClose={() => setSortAnchor(null)}>
+          <div className="mln-pop__label">{tr("Sort by")}</div>
           {(["name", "modified", "size", "git"] as SortKey[])
             .filter((k) => (k === "modified" || k === "size" ? hasMeta : k === "git" ? !!git : true))
             .map((k) => (
@@ -2160,7 +2155,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             ))}
           <div className="fx-pop-sep" />
           <PopItem
-            label="Ascending"
+            label={tr("Ascending")}
             checked={prefs.sort.dir === "asc"}
             onSelect={() => {
               updatePrefs({ sort: { ...prefs.sort, dir: "asc" } });
@@ -2168,7 +2163,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             }}
           />
           <PopItem
-            label="Descending"
+            label={tr("Descending")}
             checked={prefs.sort.dir === "desc"}
             onSelect={() => {
               updatePrefs({ sort: { ...prefs.sort, dir: "desc" } });
@@ -2178,10 +2173,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         </Popover>
       )}
       {plusAnchor && (
-        <Popover anchor={plusAnchor} align="end" label="New" onClose={() => setPlusAnchor(null)}>
+        <Popover anchor={plusAnchor} align="end" label={tr("New")} onClose={() => setPlusAnchor(null)}>
           <PopItem
             icon={<Ico name="newFile" />}
-            label="New File"
+            label={tr("New File")}
             onSelect={() => {
               setPlusAnchor(null);
               beginCreate("file");
@@ -2189,7 +2184,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           />
           <PopItem
             icon={<Ico name="newFolder" />}
-            label="New Folder"
+            label={tr("New Folder")}
             onSelect={() => {
               setPlusAnchor(null);
               beginCreate("dir");
@@ -2198,7 +2193,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           <div className="fx-pop-sep" />
           <PopItem
             icon={<Ico name="upload" />}
-            label="Upload Files…"
+            label={tr("Upload Files…")}
             onSelect={() => {
               setPlusAnchor(null);
               pickUpload(dir);
@@ -2220,9 +2215,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                   setBanner(null);
                   save?.();
                 }}
-              >
-                Save
-              </button>
+              >{tr("Save")}</button>
             ) : (
               banner.retry && (
               <button
@@ -2232,9 +2225,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                   setBanner(null);
                   retry?.();
                 }}
-              >
-                Retry
-              </button>
+              >{tr("Retry")}</button>
               )
             )
           }
@@ -2263,7 +2254,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             tabIndex={0}
             role="tree"
             aria-multiselectable="true"
-            aria-label="Files"
+            aria-label={tr("Files")}
             onKeyDown={onBodyKeyDown}
             onMouseDown={() => setKbd(false)}
             onClick={(ev) => {
@@ -2279,7 +2270,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               <div className={listClass}>
                 {!found || (found.hits.length === 0 && !found.done) ? (
                   <>
-                    {found && <div className="fx-count">Searching… {found.scanned.toLocaleString()} items so far</div>}
+                    {found && <div className="fx-count">{tr("Searching… {value} items so far", { value: found.scanned.toLocaleString(locale()) })}</div>}
                     <SkeletonRows />
                   </>
                 ) : found.hits.length === 0 ? (
@@ -2287,14 +2278,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                     <div className="mln-empty__icon">
                       <Ico name={found.error ? "error" : "search"} size={22} />
                     </div>
-                    <div className="mln-empty__title">{found.error ? "Couldn't search" : `Nothing matches “${found.query}”`}</div>
-                    <div className="mln-empty__hint">{found.error ?? "Check the spelling, or search for part of the name."}</div>
-                    <button className="mln-btn mln-btn--primary" onClick={() => setInFiles(true)}>
-                      Search inside files
-                    </button>
-                    <button className="mln-btn" onClick={() => setQuery("")}>
-                      Clear search
-                    </button>
+                    <div className="mln-empty__title">{found.error ? tr("Couldn't search") : tr("Nothing matches “{query}”", { query: found.query })}</div>
+                    <div className="mln-empty__hint">{found.error ?? tr("Check the spelling, or search for part of the name.")}</div>
+                    <button className="mln-btn mln-btn--primary" onClick={() => setInFiles(true)}>{tr("Search inside files")}</button>
+                    <button className="mln-btn" onClick={() => setQuery("")}>{tr("Clear search")}</button>
                   </div>
                 ) : (
                   <>
@@ -2308,11 +2295,11 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                 <div className="mln-empty__icon">
                   <Ico name="error" size={22} />
                 </div>
-                <div className="mln-empty__title">Couldn't open this folder</div>
+                <div className="mln-empty__title">{tr("Couldn't open this folder")}</div>
                 <div className="mln-empty__hint">{rootError}</div>
                 {folderSuggest && folderSuggest.length > 0 && (
                   <div className="fx-suggest">
-                    <div className="fx-suggest__title">Did you mean</div>
+                    <div className="fx-suggest__title">{tr("Did you mean")}</div>
                     {folderSuggest.map((p) => (
                       <button key={p} className="fx-suggest__row" title={p} onClick={() => goTo(p)}>
                         <Ico name="folder" size={15} />
@@ -2322,9 +2309,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                     ))}
                   </div>
                 )}
-                <button className="mln-btn" onClick={() => void fetchDir(dir)}>
-                  Try again
-                </button>
+                <button className="mln-btn" onClick={() => void fetchDir(dir)}>{tr("Try again")}</button>
               </div>
             ) : !loadedHere ? (
               <SkeletonRows />
@@ -2341,7 +2326,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                     </span>
                     <RenameInput
                       name=""
-                      placeholder={creating.kind === "dir" ? "Folder name" : "File name"}
+                      placeholder={creating.kind === "dir" ? tr("Folder name") : tr("File name")}
                       onCommit={(v) => void commitCreate(v)}
                       onCancel={() => {
                         setCreating(null);
@@ -2355,10 +2340,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             ) : (
               <div className={listClass}>
                 <div className="fx-head" role="row">
-                  {sortHeader("name", "Name")}
+                  {sortHeader("name", tr("Name"))}
                   {sortHeader("git", "Git", "is-center")}
-                  {sortHeader("modified", "Modified")}
-                  {sortHeader("size", "Size", "is-right")}
+                  {sortHeader("modified", tr("Modified"))}
+                  {sortHeader("size", tr("Size"), "is-right")}
                   <span />
                 </div>
                 <div className="fx-rows">
@@ -2381,20 +2366,18 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             <div className="fx-dropzone">
               <span className="fx-dropzone-label">
                 <Ico name={drop.external ? "upload" : "reveal"} />
-                {drop.external ? "Drop to upload to" : "Move to"} {dropLabel(drop.dir)}
+                {drop.external ? tr("Drop to upload to") : tr("Move to")} {dropLabel(drop.dir)}
               </span>
             </div>
           )}
           {deleting.size > 0 && !uploading && (
             <div className="mln-toast" role="status">
-              <span className="fx-spin" />
-              Deleting {deleting.size === 1 ? `“${baseName([...deleting][0]!)}”` : `${deleting.size} items`}…
+              <span className="fx-spin" />{tr("Deleting {what}…", { what: deleting.size === 1 ? `“${baseName([...deleting][0]!)}”` : tn(deleting.size, "{count} item", "{count} items") })}
             </div>
           )}
           {uploading && (
             <div className="mln-toast">
-              <span className="fx-spin" />
-              Uploading {Math.min(uploading.done + 1, uploading.total)} of {uploading.total}
+              <span className="fx-spin" />{tr("Uploading {index} of {total}", { index: Math.min(uploading.done + 1, uploading.total), total: uploading.total })}
               {uploading.size && uploading.sent !== undefined ? ` · ${Math.round((uploading.sent / uploading.size) * 100)}%` : ""}
             </div>
           )}
@@ -2452,10 +2435,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       {sheet?.t === "delete" && (
         <ConfirmSheet
           title={
-            sheet.paths.length === 1 ? `Delete “${baseName(sheet.paths[0]!)}”?` : `Delete ${sheet.paths.length} items?`
+            sheet.paths.length === 1 ? tr("Delete “{value}”?", { value: baseName(sheet.paths[0]!) }) : tr("Delete {count} items?", { count: sheet.paths.length })
           }
-          detail="This permanently removes them from disk, and can't be undone."
-          confirmLabel="Delete"
+          detail={tr("This permanently removes them from disk, and can't be undone.")}
+          confirmLabel={tr("Delete")}
           danger
           onConfirm={() => void confirmDelete(sheet.paths)}
           onCancel={() => {
@@ -2467,22 +2450,20 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       {sheet?.t === "replace" && (
         <ConfirmSheet
           title={
-            sheet.items.length === 1
-              ? `“${baseName(sheet.items[0]!.rel)}” already exists.`
-              : `${sheet.items.length} files already exist.`
+            sheet.items.length === 1 ? tr("“{value}” already exists.", { value: baseName(sheet.items[0]!.rel) }) : tr("{count} files already exist.", { count: sheet.items.length })
           }
-          detail="Replacing can't be undone."
-          confirmLabel="Replace"
+          detail={tr("Replacing can't be undone.")}
+          confirmLabel={tr("Replace")}
           danger
           other={{
-            label: "Keep Both",
+            label: tr("Keep Both"),
             run: () => {
               setSheet(null);
               focusBody();
               void uploadBeside(sheet.items, sheet.dest);
             },
           }}
-          cancelLabel="Skip"
+          cancelLabel={tr("Skip")}
           onConfirm={() => {
             setSheet(null);
             focusBody();
@@ -2496,11 +2477,11 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       )}
       {sheet?.t === "move" && (
         <PromptSheet
-          title={`Move “${baseName(sheet.path)}”`}
-          detail="New path, relative to the project root."
+          title={tr("Move “{value}”", { value: baseName(sheet.path) })}
+          detail={tr("New path, relative to the project root.")}
           initial={sheet.path}
-          confirmLabel="Move"
-          validate={(v) => (cleanRelPath(v) === "." ? "A path is required." : nameProblem(cleanRelPath(v), true))}
+          confirmLabel={tr("Move")}
+          validate={(v) => (cleanRelPath(v) === "." ? tr("A path is required.") : nameProblem(cleanRelPath(v), true))}
           onConfirm={(v) => {
             setSheet(null);
             focusBody();
@@ -2515,10 +2496,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       )}
       {sheet?.t === "moveMany" && (
         <PromptSheet
-          title={`Move ${sheet.paths.length} items`}
-          detail="Destination folder, relative to the project root."
+          title={tr("Move {count} items", { count: sheet.paths.length })}
+          detail={tr("Destination folder, relative to the project root.")}
           initial={dir === "." ? "" : dir}
-          confirmLabel="Move"
+          confirmLabel={tr("Move")}
           onConfirm={(v) => {
             setSheet(null);
             focusBody();

@@ -12,6 +12,7 @@ import { LineIcon } from "../../gitIcons.js";
 import { findInRows, type TimelineRow } from "../presentation.js";
 import { FindBar, paintMatches } from "./FindBar.js";
 import { TimelineCtx, TimelineRowView, type TimelineContext } from "./rows.js";
+import { t as tr } from "@melon/i18n";
 
 const virtualizeSetting = (): boolean => {
   try {
@@ -314,7 +315,7 @@ export function Timeline(props: {
   const header = (
     <div className="ag-log__pad">
       {history?.loading && (
-        <div className="ag-column ag-earlier" aria-label="Loading earlier messages" role="status">
+        <div className="ag-column ag-earlier" aria-label={tr("Loading earlier messages")} role="status">
           <span className="mln-skeleton ag-earlier__line" />
           <span className="mln-skeleton ag-earlier__line ag-earlier__line--short" />
         </div>
@@ -344,7 +345,7 @@ export function Timeline(props: {
             <div className="ag-column">{noRowsButMore ? (
               <div className="ag-loading" role="status" aria-live="polite">
                 <Spinner size={14} />
-                <span>Loading conversation…</span>
+                <span>{tr("Loading conversation…")}</span>
               </div>
             ) : (
               props.empty
@@ -392,8 +393,8 @@ export function Timeline(props: {
             className="ag-jump"
             onClick={jump}
             onPointerDown={(e) => e.preventDefault()}
-            aria-label={unseen ? "Scroll to the latest message (new messages below)" : "Scroll to the latest message"}
-            title="Scroll to the latest message"
+            aria-label={unseen ? tr("Scroll to the latest message (new messages below)") : tr("Scroll to the latest message")}
+            title={tr("Scroll to the latest message")}
           >
             <LineIcon name="arrowDown" size={16} />
             {unseen && <span className="ag-jump__dot" aria-hidden="true" />}

@@ -15,6 +15,7 @@ import { noteBlocks } from "./blocks.js";
 import { NoteSession, type NoteHost, type SaveStatus } from "./session.js";
 import { openSlashAt, openTurnInto, slashKey, slashMenu } from "./slash.js";
 import "./editor.css";
+import { t } from "@melon/i18n";
 
 // Task-list checkboxes (editor.css `.nte-check`): a rounded square, filled with the accent when done.
 const UNCHECKED =
@@ -108,15 +109,15 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
           root: mount,
           features: { [Crepe.Feature.Latex]: false },
           featureConfigs: {
-            [Crepe.Feature.Placeholder]: { text: propsRef.current.placeholder ?? "Type / for blocks", mode: "block" },
+            [Crepe.Feature.Placeholder]: { text: propsRef.current.placeholder ?? t("Type / for blocks"), mode: "block" },
             [Crepe.Feature.ImageBlock]: {
-              blockUploadPlaceholderText: "Paste an image link",
-              inlineUploadPlaceholderText: "Paste an image link",
-              blockCaptionPlaceholderText: "Caption",
+              blockUploadPlaceholderText: t("Paste an image link"),
+              inlineUploadPlaceholderText: t("Paste an image link"),
+              blockCaptionPlaceholderText: t("Caption"),
               // Links only: nothing is uploaded (a blob: URL would be lost with the page).
               onUpload: () => Promise.reject(new Error("Images are added by link")),
             },
-            [Crepe.Feature.LinkTooltip]: { inputPlaceholder: "Paste a link" },
+            [Crepe.Feature.LinkTooltip]: { inputPlaceholder: t("Paste a link") },
             [Crepe.Feature.ListItem]: { checkBoxCheckedIcon: CHECKED, checkBoxUncheckedIcon: UNCHECKED },
           },
         });

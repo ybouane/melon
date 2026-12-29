@@ -55,6 +55,7 @@ import {
   useToast,
   type ToolDef,
 } from "./studioUi.js";
+import { t as tr } from "@melon/i18n";
 
 type Tool = "crop" | "pen" | "highlight" | "arrow" | "rect" | "hide";
 type Crop = { x: number; y: number; w: number; h: number };
@@ -64,12 +65,12 @@ interface EditorState {
 }
 
 const TOOLS: ToolDef<Tool>[] = [
-  { id: "crop", icon: "crop", label: "Crop", key: "C" },
-  { id: "pen", icon: "pen", label: "Pen", key: "P" },
-  { id: "highlight", icon: "highlight", label: "Highlighter", key: "H" },
-  { id: "arrow", icon: "arrow", label: "Arrow", key: "A" },
-  { id: "rect", icon: "rect", label: "Rectangle", key: "R" },
-  { id: "hide", icon: "hide", label: "Hide", key: "B" },
+  { id: "crop", icon: "crop", label: tr("Crop"), key: "C" },
+  { id: "pen", icon: "pen", label: tr("Pen"), key: "P" },
+  { id: "highlight", icon: "highlight", label: tr("Highlighter"), key: "H" },
+  { id: "arrow", icon: "arrow", label: tr("Arrow"), key: "A" },
+  { id: "rect", icon: "rect", label: tr("Rectangle"), key: "R" },
+  { id: "hide", icon: "hide", label: tr("Hide"), key: "B" },
 ];
 
 /** Typing in an inspector field must not trigger editor shortcuts. */
@@ -382,19 +383,19 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
       await navigator.clipboard.write([
         new ClipboardItem({ "image/png": toBlob().then((b) => b ?? Promise.reject(new Error("render"))) }),
       ]);
-      flash("Copied to clipboard");
+      flash(tr("Copied to clipboard"));
     } catch {
-      flash("Couldn't copy the image", "error");
+      flash(tr("Couldn't copy the image"), "error");
     }
   };
   const download = async () => {
     const blob = await toBlob();
     if (!blob) {
-      flash("Couldn't render the image", "error");
+      flash(tr("Couldn't render the image"), "error");
       return;
     }
     downloadBlob(blob, `Melon ${fileStamp()}.png`);
-    flash("Downloaded");
+    flash(tr("Downloaded"));
   };
 
   // Keyboard: ⌘Z / ⇧⌘Z, ⌘C copy, ⌘S save, tool letters.
@@ -482,12 +483,10 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
         }
         ink={tool !== "hide"}
       >
-        <button className="mln-btn sx-act" onClick={copy} disabled={!img} title="Copy image (⌘C)">
-          <Icon name="copy" size={15} /> Copy
-        </button>
-        <button className="mln-btn mln-btn--primary sx-act" onClick={download} disabled={!img} title="Save PNG (⌘S)">
-          <Icon name="download" size={15} /> Save
-        </button>
+        <button className="mln-btn sx-act" onClick={copy} disabled={!img} title={tr("Copy image (⌘C)")}>
+          <Icon name="copy" size={15} />{" "}{tr("Copy")}</button>
+        <button className="mln-btn mln-btn--primary sx-act" onClick={download} disabled={!img} title={tr("Save PNG (⌘S)")}>
+          <Icon name="download" size={15} />{" "}{tr("Save")}</button>
       </StudioBar>
 
       <div className="sx-body">
@@ -515,7 +514,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
             <div ref={cropEl} className="sx-croprect" style={{ display: "none" }} />
           </div>
           {!img && !loadError && (
-            <div className="sx-skel" aria-label="Loading capture">
+            <div className="sx-skel" aria-label={tr("Loading capture")}>
               <span className="mln-skeleton" />
             </div>
           )}
@@ -524,16 +523,14 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
               <div className="mln-empty__icon">
                 <Icon name="viewport" />
               </div>
-              <div className="mln-empty__title">This capture couldn't be loaded</div>
-              <div className="mln-empty__hint">It may have expired. Try again, or take a new screenshot.</div>
-              <button className="mln-btn" onClick={() => setLoadTick((t) => t + 1)}>
-                Try again
-              </button>
+              <div className="mln-empty__title">{tr("This capture couldn't be loaded")}</div>
+              <div className="mln-empty__hint">{tr("It may have expired. Try again, or take a new screenshot.")}</div>
+              <button className="mln-btn" onClick={() => setLoadTick((t) => t + 1)}>{tr("Try again")}</button>
             </div>
           )}
         </div>
 
-        <aside className="sx-insp mln-scroll" aria-label="Style">
+        <aside className="sx-insp mln-scroll" aria-label={tr("Style")}>
           <PresetSection style={style} onChange={(s) => update(s)} />
           <FrameSection
             style={style}
@@ -550,10 +547,9 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
             update={update}
           />
           {state.crop && (
-            <Section title="Crop">
+            <Section title={tr("Crop")}>
               <button className="mln-btn sx-act" onClick={() => commit({ ...state, crop: null })}>
-                <Icon name="crop" size={15} /> Reset crop
-              </button>
+                <Icon name="crop" size={15} />{" "}{tr("Reset crop")}</button>
             </Section>
           )}
         </aside>

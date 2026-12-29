@@ -7,6 +7,7 @@
 import { Component, lazy, Suspense, type ComponentType, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { PANE, type PaneComponents } from "@melon/layout";
+import { t } from "@melon/i18n";
 
 type Pane = ComponentType<IDockviewPanelProps>;
 
@@ -14,10 +15,8 @@ type Pane = ComponentType<IDockviewPanelProps>;
 function LoadFailed(): ReactNode {
   return (
     <div className="mln-empty" role="alert">
-      <div className="mln-empty__title">This tool couldn't be loaded</div>
-      <button type="button" className="mln-btn" onClick={() => location.reload()}>
-        Reload
-      </button>
+      <div className="mln-empty__title">{t("This tool couldn't be loaded")}</div>
+      <button type="button" className="mln-btn" onClick={() => location.reload()}>{t("Reload")}</button>
     </div>
   );
 }
@@ -35,10 +34,8 @@ class Guard extends Component<{ children: ReactNode }, { failed: boolean }> {
     if (!this.state.failed) return this.props.children;
     return (
       <div className="mln-empty" role="alert">
-        <div className="mln-empty__title">This tool stopped working</div>
-        <button type="button" className="mln-btn" onClick={() => location.reload()}>
-          Reload
-        </button>
+        <div className="mln-empty__title">{t("This tool stopped working")}</div>
+        <button type="button" className="mln-btn" onClick={() => location.reload()}>{t("Reload")}</button>
       </div>
     );
   }

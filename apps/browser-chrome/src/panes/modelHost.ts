@@ -1,3 +1,4 @@
+import { t } from "@melon/i18n";
 /**
  * Getting the on-demand model files (speech and text recognition) from the Core: asks it to download them if they aren't
  * there yet and waits, reporting progress. The files are then read from the Core's own `/models/<id>/…` route.
@@ -28,7 +29,7 @@ export async function ensureModel(
   for (;;) {
     onProgress?.(st);
     if (st.state === "ready") return;
-    if (st.state === "error") throw new Error(st.error || "The download failed.");
+    if (st.state === "error") throw new Error(st.error || t("The download failed."));
     if (signal?.aborted) throw new DOMException("canceled", "AbortError");
     await new Promise((r) => setTimeout(r, 400));
     st = await host.call("models.status", { id });

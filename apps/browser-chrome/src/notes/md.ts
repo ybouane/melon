@@ -1,3 +1,4 @@
+import { t as tr } from "@melon/i18n";
 /** Markdown in and out of notes: a note's title is not part of its document, so files carry it as a leading `# `. */
 
 /** Split an imported file: a leading `# heading` becomes the title, the rest the note. */
@@ -24,11 +25,11 @@ export function fileNameFor(title: string): string {
       .replace(/\s+/g, " ")
       .replace(/^[.\s]+/, "")
       .trim()
-      .slice(0, 80) || "Untitled";
+      .slice(0, 80) || tr("Untitled");
   return `${base}.md`;
 }
 
 /** A file's name without its Markdown extension. */
 export function baseName(name: string): string {
-  return (name.split("/").pop() ?? name).replace(/\.(md|markdown|mdown|txt)$/i, "") || "Untitled";
+  return (name.split("/").pop() ?? name).replace(/\.(md|markdown|mdown|txt)$/i, "") || tr("Untitled");
 }

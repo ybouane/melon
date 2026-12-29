@@ -1,3 +1,4 @@
+import { t } from "@melon/i18n";
 /**
  * Finding private things in recognised text: emails, API keys and tokens, card numbers, phone numbers, addresses of
  * machines, and values typed after "password:" and the like. Pure: lines of words with boxes in, boxes out.
@@ -18,13 +19,13 @@ export interface OcrLine {
 
 export type SensitiveKind = "email" | "key" | "token" | "card" | "phone" | "ip" | "secret";
 export const KIND_LABEL: Record<SensitiveKind, string> = {
-  email: "Email address",
+  email: t("Email address"),
   key: "API key",
-  token: "Token",
-  card: "Card number",
-  phone: "Phone number",
+  token: t("Token"),
+  card: t("Card number"),
+  phone: t("Phone number"),
   ip: "IP address",
-  secret: "Password or secret",
+  secret: t("Password or secret"),
 };
 
 export interface Finding {

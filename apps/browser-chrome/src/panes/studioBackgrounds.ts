@@ -9,6 +9,7 @@
  * spec + quantised aspect, so the video editor draws one cached bitmap per frame instead of re-rendering.
  */
 import { paintPixelScene } from "./studioPixelArt.js";
+import { t as tr } from "@melon/i18n";
 
 // ── Model ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -52,34 +53,34 @@ const p = (kind: BgKind, id: string, name: string, colors: string[], seed: numbe
 });
 
 export const BG_PRESETS: BgPreset[] = [
-  p("transparent", "standard-none", "Transparent", [], 1),
+  p("transparent", "standard-none", tr("Transparent"), [], 1),
   // Energy: flowing ribbons (colours: base, base2, then ribbon colours).
-  p("waves", "energy-sonoma", "Sonoma", ["#0a1640", "#1b2f8a", "#3d7bff", "#7c4dff", "#ff5fa8", "#ffb36b"], 530981),
-  p("waves", "energy-aurora", "Aurora", ["#03131c", "#073b4c", "#12b5a5", "#43e8b0", "#3a7bd5", "#9ff7d3"], 2008663734),
+  p("waves", "energy-sonoma", tr("Sonoma"), ["#0a1640", "#1b2f8a", "#3d7bff", "#7c4dff", "#ff5fa8", "#ffb36b"], 530981),
+  p("waves", "energy-aurora", tr("Aurora"), ["#03131c", "#073b4c", "#12b5a5", "#43e8b0", "#3a7bd5", "#9ff7d3"], 2008663734),
   p(
     "waves",
     "energy-glacier",
-    "Glacier",
+    tr("Glacier"),
     ["#dfe9ff", "#c4d6ff", "#7aa6ff", "#a78bfa", "#f2b6ff", "#ffffff"],
     1915486307,
   ),
   // Radiant: soft mesh gradients (colours: base, then blobs).
-  p("mesh", "radiant-peach", "Peach", ["#ffd9c2", "#ff9a8b", "#ffcf71", "#ff6a88", "#fff1e6"], 868714335),
-  p("mesh", "radiant-nebula", "Nebula", ["#08051a", "#4b1d8f", "#e0399a", "#2f5bd8", "#14b8c4"], 2122420524),
+  p("mesh", "radiant-peach", tr("Peach"), ["#ffd9c2", "#ff9a8b", "#ffcf71", "#ff6a88", "#fff1e6"], 868714335),
+  p("mesh", "radiant-nebula", tr("Nebula"), ["#08051a", "#4b1d8f", "#e0399a", "#2f5bd8", "#14b8c4"], 2122420524),
   // Sunset: sky top → mid → low → horizon, sun, sea.
   p(
     "sunset",
     "sunset-golden",
-    "Golden hour",
+    tr("Golden hour"),
     ["#2b3a8c", "#9b4f96", "#ff8c6b", "#ffd18c", "#fff1c4", "#3a2a5c"],
     1968978684,
   ),
-  p("sunset", "sunset-dusk", "Dusk", ["#0c1033", "#3b2667", "#bc4e9c", "#f8a07a", "#ffd9a0", "#1a1638"], 1238806438),
+  p("sunset", "sunset-dusk", tr("Dusk"), ["#0c1033", "#3b2667", "#bc4e9c", "#f8a07a", "#ffd9a0", "#1a1638"], 1238806438),
   // Dither: a 5-stop ramp lit along one sine contour; variant = "tilt,baseY,freq,spread".
   p(
     "dither",
     "dither-ember",
-    "Ember",
+    tr("Ember"),
     ["#0a0506", "#3a0c08", "#d11d10", "#ff6a2a", "#ffe6c8"],
     631793604,
     "0.22,0.46,1.05,0.55",
@@ -88,7 +89,7 @@ export const BG_PRESETS: BgPreset[] = [
   p(
     "pixel",
     "pixel-lake",
-    "Moonlit lake",
+    tr("Moonlit lake"),
     [
       "#0a0e24",
       "#121a3f",
@@ -119,7 +120,7 @@ export const BG_PRESETS: BgPreset[] = [
   p(
     "pixel",
     "pixel-city",
-    "Neon city",
+    tr("Neon city"),
     [
       "#0f0828",
       "#24104e",
@@ -147,7 +148,7 @@ export const BG_PRESETS: BgPreset[] = [
   p(
     "pixel",
     "pixel-alpine",
-    "Alpine dawn",
+    tr("Alpine dawn"),
     [
       "#3c62ab",
       "#6189c9",
@@ -175,8 +176,8 @@ export const BG_PRESETS: BgPreset[] = [
     "alpine",
   ),
   // Plain: a solid in the user's colour, and a dark gradient.
-  p("custom", "standard-custom", "Solid", [], 2),
-  p("linear", "standard-carbon", "Carbon", ["#16171b", "#3a3b42"], 3),
+  p("custom", "standard-custom", tr("Solid"), [], 2),
+  p("linear", "standard-carbon", tr("Carbon"), ["#16171b", "#3a3b42"], 3),
 ];
 const BY_ID = new Map(BG_PRESETS.map((x) => [x.id, x]));
 

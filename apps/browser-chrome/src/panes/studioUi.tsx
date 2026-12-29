@@ -28,6 +28,7 @@ import {
   type TextInk,
   type TextPos,
 } from "./studioStyle.js";
+import { t as tr } from "@melon/i18n";
 
 // ── Hooks ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -236,7 +237,7 @@ export function StudioBar<T extends string>(props: {
 }): ReactNode {
   return (
     <div className="sx-bar" aria-disabled={props.disabled || undefined}>
-      <div className="sx-tools" role="toolbar" aria-label="Annotation tools">
+      <div className="sx-tools" role="toolbar" aria-label={tr("Annotation tools")}>
         {props.tools.map((t) => (
           <button
             key={t.id}
@@ -264,8 +265,8 @@ export function StudioBar<T extends string>(props: {
       <div className="sx-bar__sep" />
       <button
         className="sx-iconbtn"
-        title={keys("Undo (⌘Z)")}
-        aria-label="Undo"
+        title={keys(tr("Undo (⌘Z)"))}
+        aria-label={tr("Undo")}
         disabled={props.disabled || !props.canUndo}
         onClick={props.onUndo}
       >
@@ -273,8 +274,8 @@ export function StudioBar<T extends string>(props: {
       </button>
       <button
         className="sx-iconbtn"
-        title={keys("Redo (⇧⌘Z)")}
-        aria-label="Redo"
+        title={keys(tr("Redo (⇧⌘Z)"))}
+        aria-label={tr("Redo")}
         disabled={props.disabled || !props.canRedo}
         onClick={props.onRedo}
       >
@@ -302,7 +303,7 @@ function InkPicker(props: {
     <div className="sx-ink" ref={ref}>
       <button
         className={`sx-ink__btn${open ? " is-open" : ""}`}
-        title="Colour and size"
+        title={tr("Colour and size")}
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={props.disabled}
@@ -312,7 +313,7 @@ function InkPicker(props: {
         <Ico name="chevronDown" size={12} />
       </button>
       {open && (
-        <div className="mln-pop sx-ink__pop" role="dialog" aria-label="Colour and size">
+        <div className="mln-pop sx-ink__pop" role="dialog" aria-label={tr("Colour and size")}>
           <div className="sx-ink__swatches">
             {ANN_COLORS.map((c) => (
               <button
@@ -355,7 +356,7 @@ export function Section(props: { title: string; children: ReactNode; more?: Reac
             onClick={() => setOpen((o) => !o)}
           >
             <Ico name="chevronDown" size={12} />
-            {open ? "Fewer options" : "More options"}
+            {open ? tr("Fewer options") : tr("More options")}
           </button>
           {open && <div className="sx-sec__more">{props.more}</div>}
         </>
@@ -470,7 +471,7 @@ function LookTile(props: { look: LookPreset; spec: BgSpec; on: boolean; onClick:
       className={`sx-look${props.on ? " is-on" : ""}`}
       role="radio"
       aria-checked={props.on}
-      title={look.id === "none" ? "None: the capture as is, no frame" : look.name}
+      title={look.id === "none" ? tr("None: the capture as is, no frame") : look.name}
       onClick={props.onClick}
     >
       <span className={`sx-look__thumb${look.id === "none" ? " is-none" : ""}`}>
@@ -489,20 +490,18 @@ export function PresetSection(props: { style: StudioStyle; onChange: (s: StudioS
   const tweak = bgTweak(style.bg.id);
   return (
     <Section
-      title="Preset"
+      title={tr("Preset")}
       aside={
         edited ? (
           <button
             className="sx-reset"
-            title={`Back to ${cur.name} as designed`}
+            title={tr("Back to {name} as designed", { name: cur.name })}
             onClick={() => onChange(applyLook(style, cur))}
-          >
-            Reset
-          </button>
+          >{tr("Reset")}</button>
         ) : undefined
       }
     >
-      <div className="sx-looks" role="radiogroup" aria-label="Preset">
+      <div className="sx-looks" role="radiogroup" aria-label={tr("Preset")}>
         {LOOKS.map((l) => {
           const on = l.id === style.preset;
           return (
@@ -520,7 +519,7 @@ export function PresetSection(props: { style: StudioStyle; onChange: (s: StudioS
       {tweak === "hue" && (
         <div className="sx-stack">
           <SliderRow
-            label="Hue"
+            label={tr("Hue")}
             value={style.bg.hue}
             min={-180}
             max={180}
@@ -532,7 +531,7 @@ export function PresetSection(props: { style: StudioStyle; onChange: (s: StudioS
       )}
       {tweak === "colour" && (
         <div className="sx-stack">
-          <Row label="Colour">
+          <Row label={tr("Colour")}>
             <label className="sx-color">
               <input
                 type="color"
@@ -552,10 +551,10 @@ export function PresetSection(props: { style: StudioStyle; onChange: (s: StudioS
 // ── Frame ───────────────────────────────────────────────────────────────────────────────────────────
 
 const SHADOW_OPTS: { value: ShadowLevel; label: string }[] = [
-  { value: "none", label: "None" },
-  { value: "soft", label: "Soft" },
-  { value: "medium", label: "Medium" },
-  { value: "strong", label: "Strong" },
+  { value: "none", label: tr("None") },
+  { value: "soft", label: tr("Soft") },
+  { value: "medium", label: tr("Medium") },
+  { value: "strong", label: tr("Strong") },
 ];
 
 function RatioGlyph({ ratio }: { ratio: number | null }): ReactNode {
@@ -587,14 +586,14 @@ export function FrameSection(props: {
   const [group, setGroup] = useState<"ratio" | "social">(active.group);
   return (
     <Section
-      title="Frame"
+      title={tr("Frame")}
       aside={props.outputLabel ? <span className="sx-sec__aside">{props.outputLabel}</span> : undefined}
     >
       <div className="sx-stack">
         <Segmented
           options={[
-            { value: "ratio", label: "Aspect ratio" },
-            { value: "social", label: "Social" },
+            { value: "ratio", label: tr("Aspect ratio") },
+            { value: "social", label: tr("Social") },
           ]}
           value={group}
           onChange={setGroup}
@@ -631,15 +630,15 @@ export function FrameSection(props: {
             ))}
           </div>
         )}
-        <SliderRow label="Padding" value={style.padding} min={0} max={240} onChange={(v) => update({ padding: v })} />
+        <SliderRow label={tr("Padding")} value={style.padding} min={0} max={240} onChange={(v) => update({ padding: v })} />
         {props.ownCorners ? (
-          <Row label="Corners">
-            <span className="sx-note">Window corners kept</span>
+          <Row label={tr("Corners")}>
+            <span className="sx-note">{tr("Window corners kept")}</span>
           </Row>
         ) : (
-          <SliderRow label="Corners" value={style.radius} min={0} max={60} onChange={(v) => update({ radius: v })} />
+          <SliderRow label={tr("Corners")} value={style.radius} min={0} max={60} onChange={(v) => update({ radius: v })} />
         )}
-        <Row label="Shadow" stacked>
+        <Row label={tr("Shadow")} stacked>
           <Segmented options={SHADOW_OPTS} value={style.shadow} onChange={(v) => update({ shadow: v })} />
         </Row>
       </div>
@@ -660,52 +659,52 @@ export function TextSection(props: {
   const { style, update } = props;
   return (
     <Section
-      title="Text"
+      title={tr("Text")}
       more={
         <div className="sx-stack">
           <SliderRow
-            label="Title size"
+            label={tr("Title size")}
             value={style.titleSize}
             min={16}
             max={140}
             onChange={(v) => update({ titleSize: v })}
           />
-          <Row label="Subtitle font">
+          <Row label={tr("Subtitle font")}>
             <FontPicker value={style.captionFont} onChange={(f) => update({ captionFont: f })} />
           </Row>
           <SliderRow
-            label="Subtitle size"
+            label={tr("Subtitle size")}
             value={style.captionSize}
             min={10}
             max={80}
             onChange={(v) => update({ captionSize: v })}
           />
-          <Row label="Position">
+          <Row label={tr("Position")}>
             <Segmented<TextPos>
               options={[
-                { value: "top", label: "Above" },
-                { value: "bottom", label: "Below" },
+                { value: "top", label: tr("Above") },
+                { value: "bottom", label: tr("Below") },
               ]}
               value={style.textPos}
               onChange={(v) => update({ textPos: v })}
             />
           </Row>
-          <Row label="Align">
+          <Row label={tr("Align")}>
             <Segmented<TextAlign>
               options={[
-                { value: "center", label: "Centre" },
-                { value: "left", label: "Left" },
+                { value: "center", label: tr("Centre") },
+                { value: "left", label: tr("Left") },
               ]}
               value={style.textAlign}
               onChange={(v) => update({ textAlign: v })}
             />
           </Row>
-          <Row label="Colour">
+          <Row label={tr("Colour")}>
             <Segmented<TextInk>
               options={[
-                { value: "auto", label: "Auto" },
-                { value: "light", label: "Light" },
-                { value: "dark", label: "Dark" },
+                { value: "auto", label: tr("Auto") },
+                { value: "light", label: tr("Light") },
+                { value: "dark", label: tr("Dark") },
               ]}
               value={style.textInk}
               onChange={(v) => update({ textInk: v })}
@@ -718,17 +717,17 @@ export function TextSection(props: {
         <input
           className="mln-input sx-input-title"
           value={props.title}
-          placeholder="Title"
+          placeholder={tr("Title")}
           onChange={(e) => props.setTitle(e.target.value)}
         />
         <textarea
           className="mln-input sx-input-sub"
           rows={1}
           value={props.caption}
-          placeholder="Subtitle"
+          placeholder={tr("Subtitle")}
           onChange={(e) => props.setCaption(e.target.value)}
         />
-        <Row label="Font">
+        <Row label={tr("Font")}>
           <FontPicker
             value={style.titleFont}
             onChange={(f) => update({ titleFont: f, captionFont: studioFont(f).pair })}
@@ -738,15 +737,15 @@ export function TextSection(props: {
           <input
             className="mln-input"
             value={style.watermark}
-            placeholder="Watermark, e.g. @handle"
+            placeholder={tr("Watermark, e.g. @handle")}
             onChange={(e) => update({ watermark: e.target.value })}
           />
           {style.watermark.trim() !== "" && (
             <Segmented<MarkPos>
               options={[
-                { value: "bl", label: "Left" },
-                { value: "bc", label: "Centre" },
-                { value: "br", label: "Right" },
+                { value: "bl", label: tr("Left") },
+                { value: "bc", label: tr("Centre") },
+                { value: "br", label: tr("Right") },
               ]}
               value={style.markPos}
               onChange={(v) => update({ markPos: v })}
@@ -767,7 +766,7 @@ export const STUDIO_CSS = `
 .sx-root button{font-family:inherit}
 
 /* Top bar */
-.sx-bar{display:flex;align-items:center;gap:6px;height:48px;flex:0 0 48px;padding:0 10px 0 12px;background:var(--bg-panel);border-bottom:1px solid var(--border-subtle);min-width:0}
+.sx-bar{display:flex;align-items:center;gap:6px;height:48px;flex:0 0 48px;padding-block: 0 0; padding-inline: 12px 10px;background:var(--bg-panel);border-bottom:1px solid var(--border-subtle);min-width:0}
 .sx-bar[aria-disabled]{opacity:.55;pointer-events:none}
 .sx-bar__sep{width:1px;height:20px;background:var(--border-subtle);margin:0 4px}
 .sx-bar__spacer{flex:1;min-width:8px}
@@ -782,11 +781,11 @@ export const STUDIO_CSS = `
 .sx-tool:focus-visible,.sx-iconbtn:focus-visible,.sx-ink__btn:focus-visible{outline:none;box-shadow:var(--ring)}
 .sx-tool.is-on{background:var(--bg-raised);color:var(--accent-text);box-shadow:var(--shadow-sm),inset 0 0 0 1px var(--border-subtle)}
 .sx-iconbtn:disabled,.sx-tool:disabled{opacity:.38;pointer-events:none}
-.sx-ink{position:relative;margin-left:2px}
-.sx-ink__btn{display:flex;align-items:center;gap:4px;height:30px;padding:0 6px 0 7px;border:1px solid var(--border-subtle);border-radius:9px;background:var(--bg-raised);color:var(--text-muted);cursor:pointer;transition:border-color var(--dur) var(--ease),background var(--dur) var(--ease)}
+.sx-ink{position:relative;margin-inline-start:2px}
+.sx-ink__btn{display:flex;align-items:center;gap:4px;height:30px;padding-block: 0 0; padding-inline: 7px 6px;border:1px solid var(--border-subtle);border-radius:9px;background:var(--bg-raised);color:var(--text-muted);cursor:pointer;transition:border-color var(--dur) var(--ease),background var(--dur) var(--ease)}
 .sx-ink__btn:hover,.sx-ink__btn.is-open{border-color:var(--border-strong);color:var(--text)}
 .sx-ink__dot{width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 22%,transparent)}
-.sx-ink__pop{position:absolute;top:calc(100% + 6px);left:0;z-index:30;width:212px;padding:10px}
+.sx-ink__pop{position:absolute;top:calc(100% + 6px);inset-inline-start:0;z-index:30;width:212px;padding:10px}
 .sx-ink__swatches{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .sx-ink__sw{height:30px;border-radius:8px;border:0;cursor:pointer;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 18%,transparent);transition:transform var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
 .sx-ink__sw:hover{transform:scale(1.06)}
@@ -815,7 +814,7 @@ export const STUDIO_CSS = `
 .sx-stage .mln-empty{position:absolute;inset:0}
 
 /* Inspector */
-.sx-insp{width:clamp(272px,26vw,312px);flex:none;background:var(--bg-panel);border-left:1px solid var(--border-subtle);overflow-y:auto;overscroll-behavior:contain}
+.sx-insp{width:clamp(272px,26vw,312px);flex:none;background:var(--bg-panel);border-inline-start:1px solid var(--border-subtle);overflow-y:auto;overscroll-behavior:contain}
 .sx-insp[aria-disabled]{opacity:.5;pointer-events:none}
 .sx-sec{padding:14px 16px 16px;border-bottom:1px solid var(--border-subtle)}
 .sx-sec:last-child{border-bottom:0}
@@ -823,7 +822,7 @@ export const STUDIO_CSS = `
 .sx-sec__head h3{margin:0;font:600 13px/1.2 var(--font-ui);color:var(--text);letter-spacing:-.005em}
 .sx-sec__aside{font:500 11.5px/1 var(--font-ui);color:var(--text-faint);font-variant-numeric:tabular-nums}
 .sx-sec__more{margin-top:10px;display:flex;flex-direction:column;gap:10px}
-.sx-more{display:inline-flex;align-items:center;gap:4px;margin-top:10px;padding:4px 6px 4px 4px;border:0;border-radius:6px;background:transparent;color:var(--text-muted);font:500 12px/1 var(--font-ui);cursor:pointer;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
+.sx-more{display:inline-flex;align-items:center;gap:4px;margin-top:10px;padding-block: 4px 4px; padding-inline: 4px 6px;border:0;border-radius:6px;background:transparent;color:var(--text-muted);font:500 12px/1 var(--font-ui);cursor:pointer;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
 .sx-more:hover{background:var(--bg-hover);color:var(--text)}
 .sx-more:focus-visible{outline:none;box-shadow:var(--ring)}
 .sx-more svg{transition:transform var(--dur) var(--ease);transform:rotate(-90deg)}
@@ -837,7 +836,7 @@ export const STUDIO_CSS = `
 .sx-row__ctl>*{flex:1;min-width:0}
 .sx-insp .mln-segmented{display:flex;width:100%}
 .sx-insp .mln-segmented button{flex:1 1 0;min-width:0;padding:0 6px}
-.sx-row__val{min-width:30px;text-align:right;font:500 11.5px/1 var(--font-ui);color:var(--text-faint);font-variant-numeric:tabular-nums}
+.sx-row__val{min-width:30px;text-align: end;font:500 11.5px/1 var(--font-ui);color:var(--text-faint);font-variant-numeric:tabular-nums}
 .sx-note{font-size:12px;color:var(--text-faint)}
 .sx-caption{margin-top:8px;font-size:12px;color:var(--text-muted)}
 .sx-stack:not(:first-child){margin-top:10px}
@@ -845,7 +844,7 @@ export const STUDIO_CSS = `
 
 /* Preset grid */
 .sx-looks{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 8px}
-.sx-look{display:flex;flex-direction:column;gap:5px;min-width:0;padding:0;border:0;background:transparent;color:var(--text-muted);cursor:pointer;text-align:left;font:500 11.5px/1.2 var(--font-ui);transition:color var(--dur) var(--ease)}
+.sx-look{display:flex;flex-direction:column;gap:5px;min-width:0;padding:0;border:0;background:transparent;color:var(--text-muted);cursor:pointer;text-align: start;font:500 11.5px/1.2 var(--font-ui);transition:color var(--dur) var(--ease)}
 .sx-look:hover,.sx-look.is-on{color:var(--text)}
 .sx-look__thumb{position:relative;display:block;aspect-ratio:3/2;border-radius:9px;overflow:hidden;background:var(--bg-sunken);
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 10%,transparent);transition:transform var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
@@ -863,7 +862,7 @@ export const STUDIO_CSS = `
 .sx-reset:active{transform:scale(.96)}
 .sx-reset:focus-visible{outline:none;box-shadow:var(--ring)}
 .sx-sec__head{min-height:22px;align-items:center}
-.sx-color{position:relative;display:flex;align-items:center;gap:8px;height:28px;padding:0 8px 0 4px;border:1px solid var(--border);border-radius:8px;background:var(--bg-raised);cursor:pointer}
+.sx-color{position:relative;display:flex;align-items:center;gap:8px;height:28px;padding-block: 0 0; padding-inline: 4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg-raised);cursor:pointer}
 .sx-color:hover{border-color:var(--border-strong)}
 .sx-color input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .sx-color__chip{width:20px;height:20px;border-radius:6px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 18%,transparent)}
@@ -879,7 +878,7 @@ export const STUDIO_CSS = `
 .sx-ratio__glyph span{display:block;border:1.5px solid currentColor;border-radius:3px}
 .sx-ratio__glyph--auto span{width:16px;height:12px;border-style:dashed}
 .sx-socials{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.sx-social{flex-direction:row;justify-content:flex-start;gap:8px;height:44px;padding:0 8px;text-align:left}
+.sx-social{flex-direction:row;justify-content:flex-start;gap:8px;height:44px;padding:0 8px;text-align: start}
 .sx-social__txt{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0;white-space:nowrap}
 .sx-social .sx-ratio__glyph{flex:none}
 .sx-social__txt span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
@@ -898,7 +897,7 @@ export const STUDIO_CSS = `
 .sx-check small{display:block;margin-top:3px;font-size:11.5px;color:var(--text-faint)}
 
 /* Toast */
-.sx-toast{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:8px;padding:9px 14px 9px 10px;border-radius:12px;
+.sx-toast{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:8px;padding-block: 9px 9px; padding-inline: 10px 14px;border-radius:12px;
   background:var(--bg-raised);color:var(--text);font:600 12.5px/1 var(--font-ui);box-shadow:0 0 0 .5px var(--border-strong),var(--shadow-lg);animation:sx-rise .18s var(--ease);white-space:nowrap;max-width:80%;overflow:hidden;text-overflow:ellipsis}
 .sx-toast__icon{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--success);color:var(--on-accent);flex:none}
 .sx-toast--error .sx-toast__icon{background:var(--danger)}

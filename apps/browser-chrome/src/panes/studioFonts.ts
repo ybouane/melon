@@ -1,3 +1,4 @@
+import { t } from "@melon/i18n";
 /**
  * The typefaces the Screenshot + Video studios offer for titles and subtitles. Every face is bundled as a local woff2
  * (public/fonts, declared in public/fonts/fonts.css) so it works offline in the melon:// tool origin and in canvas
@@ -33,10 +34,10 @@ export const STUDIO_FONTS: StudioFont[] = [
 ];
 
 export const FONT_GROUPS: { id: FontGroup; label: string }[] = [
-  { id: "sans", label: "Sans" },
-  { id: "serif", label: "Serif" },
-  { id: "mono", label: "Mono" },
-  { id: "display", label: "Display" },
+  { id: "sans", label: t("Sans") },
+  { id: "serif", label: t("Serif") },
+  { id: "mono", label: t("Mono") },
+  { id: "display", label: t("Display") },
 ];
 
 const FALLBACK: StudioFont = STUDIO_FONTS[0]!;

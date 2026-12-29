@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, type ReactNode } from "react";
 import { LineIcon } from "../../gitIcons.js";
+import { t } from "@melon/i18n";
 
 const ALL = "ag-find";
 const CURRENT = "ag-find-current";
@@ -77,15 +78,15 @@ export function FindBar(props: {
     input.current?.focus();
     input.current?.select();
   }, [props.focusSignal]);
-  const label = !props.query.trim() ? "" : props.count ? `${props.index + 1} of ${props.count}` : "No results";
+  const label = !props.query.trim() ? "" : props.count ? `${props.index + 1} of ${props.count}` : t("No results");
   return (
-    <div className="ag-find" role="search" aria-label="Find in conversation">
+    <div className="ag-find" role="search" aria-label={t("Find in conversation")}>
       <LineIcon name="search" size={13} />
       <input
         ref={input}
         className="ag-find__input"
-        placeholder="Find in conversation"
-        aria-label="Find in conversation"
+        placeholder={t("Find in conversation")}
+        aria-label={t("Find in conversation")}
         value={props.query}
         spellCheck={false}
         onChange={(e) => props.onQuery(e.target.value)}
@@ -101,13 +102,13 @@ export function FindBar(props: {
       </span>
       {props.more && props.query.trim() && (
         <button className="ag-link ag-find__more" disabled={props.loadingMore} onClick={props.onMore}>
-          {props.loadingMore ? "Loading older…" : "Search older messages"}
+          {props.loadingMore ? t("Loading older…") : t("Search older messages")}
         </button>
       )}
       <button
         className="mln-icon-btn ag-iconbtn"
-        aria-label="Previous match"
-        title="Previous match (⇧↩)"
+        aria-label={t("Previous match")}
+        title={t("Previous match (⇧↩)")}
         disabled={!props.count}
         onClick={() => props.onStep(-1)}
       >
@@ -115,14 +116,14 @@ export function FindBar(props: {
       </button>
       <button
         className="mln-icon-btn ag-iconbtn"
-        aria-label="Next match"
-        title="Next match (↩)"
+        aria-label={t("Next match")}
+        title={t("Next match (↩)")}
         disabled={!props.count}
         onClick={() => props.onStep(1)}
       >
         <LineIcon name="down" size={13} />
       </button>
-      <button className="mln-icon-btn ag-iconbtn" aria-label="Close find" title="Close (esc)" onClick={props.onClose}>
+      <button className="mln-icon-btn ag-iconbtn" aria-label={t("Close find")} title={t("Close (esc)")} onClick={props.onClose}>
         <LineIcon name="close" size={13} />
       </button>
     </div>

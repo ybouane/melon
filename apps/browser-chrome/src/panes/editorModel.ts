@@ -1,5 +1,6 @@
 /** Pure logic behind the Editor tool: colour conversion for the Monaco theme, breadcrumbs, labels, error sorting. */
 import { crumbsFor, toSpacePath, type Crumb } from "./filesModel.js";
+import { t } from "@melon/i18n";
 
 // ── Colours ──────────────────────────────────────────────────────────────────────────────────────────
 export interface Rgba {
@@ -77,7 +78,7 @@ export function indentLabel(insertSpaces: boolean, size: number): string {
 }
 
 const LANGUAGE_LABELS: Record<string, string> = {
-  plaintext: "Plain text",
+  plaintext: t("Plain text"),
   typescript: "TypeScript",
   javascript: "JavaScript",
   json: "JSON",
@@ -118,7 +119,7 @@ const LANGUAGE_LABELS: Record<string, string> = {
   diff: "Diff",
 };
 export const languageLabel = (id: string): string =>
-  LANGUAGE_LABELS[id] ?? (id ? id[0]!.toUpperCase() + id.slice(1) : "Plain text");
+  LANGUAGE_LABELS[id] ?? (id ? id[0]!.toUpperCase() + id.slice(1) : t("Plain text"));
 
 /** Picker contents: matches on id or label, the current language always listed even if Monaco's list lacks it. */
 export function filterLanguages(all: string[], current: string, query: string): string[] {

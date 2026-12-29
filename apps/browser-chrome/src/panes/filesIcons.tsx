@@ -154,7 +154,7 @@ const PATHS: Record<string, ReactNode> = {
 export function Ico({ name, size = 16 }: { name: string; size?: number }): ReactNode {
   return (
     <svg
-      className="fx-svg"
+      className={name === "chevron" || name === "back" ? "fx-svg dir-icon" : "fx-svg"}
       width={size}
       height={size}
       viewBox="0 0 24 24"

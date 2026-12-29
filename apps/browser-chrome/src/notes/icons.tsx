@@ -20,7 +20,7 @@ export function NIcon(props: { name: NoteIconName; size?: number; className?: st
   const dots = props.name === "more";
   return (
     <svg
-      className={props.className}
+      className={props.name === "chevron" || props.name === "back" ? `dir-icon ${props.className ?? ""}` : props.className}
       width={size}
       height={size}
       viewBox="0 0 16 16"

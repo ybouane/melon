@@ -23,6 +23,7 @@ import { clampQuickLook, errorText, formatBytes, formatModified, fsStat, kindLab
 import { fileStore } from "./fileStore.js";
 import { languageForPath } from "./util.js";
 import { applyMelonTheme, watchMelonTheme } from "./editorTheme.js";
+import { locale, t } from "@melon/i18n";
 
 const TEXT_MAX_BYTES = 1_000_000; // above this a preview isn't worth reading
 /** Media read for a preview up to this size (read in pieces, so it's memory, not the connection, that limits it). */
@@ -67,7 +68,7 @@ function CodeView({ text, path }: { text: string; path: string }): ReactNode {
       ) : (
         <div className="fx-ql-code">{shown}</div>
       )}
-      {shown.length < text.length && <div className="fx-ql-note">Showing the start of this file.</div>}
+      {shown.length < text.length && <div className="fx-ql-note">{t("Showing the start of this file.")}</div>}
     </>
   );
 }
@@ -114,11 +115,11 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
             setStat({ size, mtime: knownMtime ?? st?.mtime });
           }
           const kind = classifyByExt(path);
-          if (kind === "binary") return setPreview({ t: "none", reason: "No preview for this file type." });
+          if (kind === "binary") return setPreview({ t: "none", reason: t("No preview for this file type.") });
           const isMedia = kind === "image" || kind === "pdf" || kind === "video" || kind === "audio";
           if (isMedia) {
             if ((size ?? 0) > MEDIA_MAX_BYTES)
-              return setPreview({ t: "none", reason: "This file is too large to preview." });
+              return setPreview({ t: "none", reason: t("This file is too large to preview.") });
             const startedAt = Date.now();
             const r = await fileStore(client).get(spaceId, path, {
               signal: stop.signal,
@@ -132,10 +133,10 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
             return;
           }
           if ((size ?? 0) > TEXT_MAX_BYTES)
-            return setPreview({ t: "none", reason: "This file is too large to preview." });
+            return setPreview({ t: "none", reason: t("This file is too large to preview.") });
           const r = await client.call("fs.read", { spaceId, path });
           if (!alive) return;
-          if (looksBinary(r.content)) return setPreview({ t: "none", reason: "No preview for this file type." });
+          if (looksBinary(r.content)) return setPreview({ t: "none", reason: t("No preview for this file type.") });
           setPreview({ t: "text", kind, text: r.content, lines: r.content.split("\n").length });
         } catch (e) {
           if (alive) setPreview({ t: "error", message: errorText(e) });
@@ -154,7 +155,7 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
 
 
 const downloadLabel = (pct: number | null | undefined): string =>
-  pct === undefined ? "Download" : pct === null ? "Downloading…" : `Downloading ${pct}%`;
+  pct === undefined ? t("Download") : pct === null ? t("Downloading…") : t("Downloading {pct}%", { pct });
 
 /** The preview itself (image, media, Markdown, code…), shared by the Quick Look panel and the preview window. */
 function PreviewStage({
@@ -271,12 +272,12 @@ export function QuickLook(p: QuickLookProps): ReactNode {
   };
 
   return (
-    <aside className="fx-ql" style={{ width: p.width }} aria-label="Quick Look">
+    <aside className="fx-ql" style={{ width: p.width }} aria-label={t("Quick Look")}>
       <div
         className="fx-ql-handle"
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize Quick Look"
+        aria-label={t("Resize Quick Look")}
         tabIndex={0}
         onPointerDown={startResize}
         onKeyDown={(e) => {
@@ -292,9 +293,9 @@ export function QuickLook(p: QuickLookProps): ReactNode {
             <div className="mln-empty__icon">
               <Ico name="file" size={22} />
             </div>
-            <div className="mln-empty__title">{p.selectionCount} items selected</div>
+            <div className="mln-empty__title">{t("{selectionCount} items selected", { selectionCount: p.selectionCount })}</div>
             {p.selectionSize != null && p.selectionSize > 0 && (
-              <div className="mln-empty__hint">{formatBytes(p.selectionSize)} in total</div>
+              <div className="mln-empty__hint">{t("{value} in total", { value: formatBytes(p.selectionSize) })}</div>
             )}
           </div>
         </div>
@@ -304,7 +305,7 @@ export function QuickLook(p: QuickLookProps): ReactNode {
             <div className="mln-empty__icon">
               <Ico name="eye" size={22} />
             </div>
-            <div className="mln-empty__hint">Select a file to preview it here.</div>
+            <div className="mln-empty__hint">{t("Select a file to preview it here.")}</div>
           </div>
         </div>
       ) : (
@@ -316,56 +317,52 @@ export function QuickLook(p: QuickLookProps): ReactNode {
               <span>{entry.name}</span>
             </div>
             <dl className="fx-ql-meta">
-              <dt>Kind</dt>
+              <dt>{t("Kind")}</dt>
               <dd>{kindLabel(entry)}</dd>
               {entry.kind === "dir" && stat.items !== undefined && (
                 <>
-                  <dt>Contains</dt>
+                  <dt>{t("Contains")}</dt>
                   <dd>
-                    {stat.items} {stat.items === 1 ? "item" : "items"}
+                    {stat.items} {stat.items === 1 ? t("item") : t("items")}
                   </dd>
                 </>
               )}
               {entry.kind === "file" && stat.size !== undefined && (
                 <>
-                  <dt>Size</dt>
+                  <dt>{t("Size")}</dt>
                   <dd>{formatBytes(stat.size)}</dd>
                 </>
               )}
               {preview.t === "text" && (
                 <>
-                  <dt>Lines</dt>
-                  <dd>{preview.lines.toLocaleString()}</dd>
+                  <dt>{t("Lines")}</dt>
+                  <dd>{preview.lines.toLocaleString(locale())}</dd>
                 </>
               )}
               {stat.mtime !== undefined && (
                 <>
-                  <dt>Modified</dt>
+                  <dt>{t("Modified")}</dt>
                   <dd>{formatModified(stat.mtime)}</dd>
                 </>
               )}
               {(p.gitLabel || p.ignored) && (
                 <>
                   <dt>Git</dt>
-                  <dd>{p.ignored ? "Ignored" : p.gitLabel}</dd>
+                  <dd>{p.ignored ? t("Ignored") : p.gitLabel}</dd>
                 </>
               )}
-              <dt>Path</dt>
+              <dt>{t("Path")}</dt>
               <dd>{entry.path}</dd>
             </dl>
           </div>
           <div className="fx-ql-actions">
-            <button className="mln-btn mln-btn--primary" onClick={(ev) => p.onOpen(entry, ev)}>
-              Open
-            </button>
+            <button className="mln-btn mln-btn--primary" onClick={(ev) => p.onOpen(entry, ev)}>{t("Open")}</button>
             {p.remote ? (
               <button className="mln-btn" disabled={p.downloadPercent !== undefined} onClick={() => p.onDownload(entry)}>
                 {downloadLabel(p.downloadPercent)}
               </button>
             ) : (
-              <button className="mln-btn" onClick={() => p.onReveal(entry)}>
-                Reveal in Finder
-              </button>
+              <button className="mln-btn" onClick={() => p.onReveal(entry)}>{t("Reveal in Finder")}</button>
             )}
           </div>
         </>
@@ -409,28 +406,28 @@ export function PreviewModal(p: {
   };
   if (!entry) return null;
   return (
-    <div className="fx-pv" role="dialog" aria-modal="true" aria-label={`Preview of ${entry.name}`} onMouseDown={(e) => e.target === e.currentTarget && p.onClose()}>
+    <div className="fx-pv" role="dialog" aria-modal="true" aria-label={t("Preview of {name}", { name: entry.name })} onMouseDown={(e) => e.target === e.currentTarget && p.onClose()}>
       <div className="fx-pv-box" ref={box} tabIndex={-1} onKeyDown={onKey}>
         <header className="fx-pv-bar">
           <FileTypeIcon entry={entry} />
           <span className="fx-pv-name" title={entry.path}>{entry.name}</span>
-          {n > 1 && <span className="fx-pv-count">{p.index + 1} of {n}</span>}
+          {n > 1 && <span className="fx-pv-count">{t("{value} of {n}", { value: p.index + 1, n })}</span>}
           <span className="fx-pv-spacer" />
-          <button className="mln-btn" disabled={p.downloadPercent !== undefined} onClick={() => p.onDownload(entry)} title="Download">
+          <button className="mln-btn" disabled={p.downloadPercent !== undefined} onClick={() => p.onDownload(entry)} title={t("Download")}>
             {downloadLabel(p.downloadPercent)}
           </button>
-          <button className="mln-btn mln-btn--primary" onClick={() => p.onOpen(entry)} title="Open in Editor (⌘↩)">Open</button>
-          <button className="mln-icon-btn" onClick={p.onClose} title="Close (Esc)" aria-label="Close"><Ico name="close" /></button>
+          <button className="mln-btn mln-btn--primary" onClick={() => p.onOpen(entry)} title={t("Open in Editor (⌘↩)")}>{t("Open")}</button>
+          <button className="mln-icon-btn" onClick={p.onClose} title={t("Close (Esc)")} aria-label={t("Close")}><Ico name="close" /></button>
         </header>
         <div className="fx-pv-body">
           {n > 1 && (
-            <button className="fx-pv-nav fx-pv-prev" onClick={() => go(-1)} aria-label="Previous file" title="Previous (←)">
+            <button className="fx-pv-nav fx-pv-prev" onClick={() => go(-1)} aria-label={t("Previous file")} title={t("Previous (←)")}>
               <Ico name="chevron" size={16} />
             </button>
           )}
           <PreviewStage entry={entry} preview={preview} loadProgress={loadProgress} spaceId={p.spaceId} onContextMenu={p.onContextMenu} />
           {n > 1 && (
-            <button className="fx-pv-nav fx-pv-next" onClick={() => go(1)} aria-label="Next file" title="Next (→)">
+            <button className="fx-pv-nav fx-pv-next" onClick={() => go(1)} aria-label={t("Next file")} title={t("Next (→)")}>
               <Ico name="chevron" size={16} />
             </button>
           )}

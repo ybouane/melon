@@ -12,22 +12,23 @@ import { PANE_COMPONENTS } from "./panes/index.js";
 import { useApp } from "./store.js";
 import { currentTool, pageSpaceId } from "./toolUrl.js";
 import { toolAccent } from "./accent.js";
+import { t } from "@melon/i18n";
 
 const PARAM_KEYS = ["path", "dir", "url", "ticket", "resourceId", "image", "line", "sid", "note", "repo"] as const;
 
 /** Friendly tab titles per tool (the native tab reads document.title). */
 const TOOL_TITLE: Record<string, string> = {
-  terminal: "Terminal",
-  agents: "Agent",
-  editor: "Editor",
-  files: "Files",
+  terminal: t("Terminal"),
+  agents: t("Agent"),
+  editor: t("Editor"),
+  files: t("Files"),
   git: "Git",
-  notes: "Notes",
-  tasks: "Tasks",
-  search: "Search",
-  activity: "Activity",
-  screenshot: "Screenshot",
-  videostudio: "Recording",
+  notes: t("Notes"),
+  tasks: t("Tasks"),
+  search: t("Search"),
+  activity: t("Activity"),
+  screenshot: t("Screenshot"),
+  videostudio: t("Recording"),
 };
 
 export function SinglePane(): ReactNode {
@@ -57,7 +58,7 @@ export function SinglePane(): ReactNode {
   }, [accent]);
 
   if (!Comp) {
-    return <div style={fill}>Unknown tool: {String(tool)}</div>;
+    return <div style={fill}>{t("Unknown tool: {value}", { value: String(tool) })}</div>;
   }
 
   // Pane params from the query string; the Space from the shell (above).

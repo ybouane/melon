@@ -1,3 +1,4 @@
+import { t } from "@melon/i18n";
 /** Words that differ between computers: key hints (written the Mac way here) and the file manager's name. */
 export const APPLE = typeof navigator !== "undefined" && /Mac|iP(hone|ad|od)/.test(navigator.platform);
 
@@ -13,5 +14,5 @@ export function keys(hint: string, apple: boolean = APPLE): string {
 const system = typeof navigator === "undefined" ? "" : navigator.platform;
 
 /** The menu item that shows a file in the system's file manager. */
-export const REVEAL_LABEL = APPLE ? "Reveal in Finder" : system.startsWith("Win") ? "Show in File Explorer" : "Show in File Manager";
-export const FILE_MANAGER = APPLE ? "Finder" : system.startsWith("Win") ? "File Explorer" : "your file manager";
+export const REVEAL_LABEL = APPLE ? t("Reveal in Finder") : system.startsWith("Win") ? t("Show in File Explorer") : t("Show in File Manager");
+export const FILE_MANAGER = APPLE ? t("Finder") : system.startsWith("Win") ? t("File Explorer") : t("your file manager");

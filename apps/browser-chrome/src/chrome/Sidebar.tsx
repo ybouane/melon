@@ -8,16 +8,17 @@ import { useState, type ReactNode } from "react";
 import { StatusDot, type AmbientKind } from "@melon/ui";
 import { PANE } from "@melon/layout";
 import { useApp, type AppTab } from "../store.js";
+import { t as tr } from "@melon/i18n";
 
 type Switcher = "tabs" | "files" | "git" | "agents" | "search";
 
 const TOOL_TABS: { kind: keyof typeof PANE; label: string }[] = [
-  { kind: "files", label: "Files" },
+  { kind: "files", label: tr("Files") },
   { kind: "git", label: "Git" },
-  { kind: "agents", label: "Agents" },
-  { kind: "terminal", label: "Terminal" },
-  { kind: "notes", label: "Notes" },
-  { kind: "tasks", label: "Tasks" },
+  { kind: "agents", label: tr("Agents") },
+  { kind: "terminal", label: tr("Terminal") },
+  { kind: "notes", label: tr("Notes") },
+  { kind: "tasks", label: tr("Tasks") },
 ];
 
 export function Sidebar(): ReactNode {
@@ -36,9 +37,9 @@ export function Sidebar(): ReactNode {
   const [switcher, setSwitcher] = useState<Switcher>("tabs");
 
   const newSpace = async () => {
-    const name = window.prompt("Space name?");
+    const name = window.prompt(tr("Space name?"));
     if (!name) return;
-    const folder = window.prompt("Project folder path (blank for a browse Space):") || undefined;
+    const folder = window.prompt(tr("Project folder path (blank for a browse Space):")) || undefined;
     await createSpace(name, folder);
   };
 
@@ -46,7 +47,7 @@ export function Sidebar(): ReactNode {
     openTab({ id: `tool:${kind}`, component: PANE[kind], title: label } satisfies AppTab);
 
   return (
-    <div className="sidebar is-native-note" title="Native SwiftUI in production (§4)">
+    <div className="sidebar is-native-note" title={tr("Native SwiftUI in production (§4)")}>
       <div className="switcher">
         {(["tabs", "files", "git", "agents", "search"] as Switcher[]).map((s) => (
           <button key={s} className={switcher === s ? "active" : ""} onClick={() => setSwitcher(s)}>
@@ -58,13 +59,9 @@ export function Sidebar(): ReactNode {
       <div className="tablist">
         {switcher === "tabs" && (
           <>
-            <div className="muted" style={{ fontSize: 10, padding: "4px 8px" }}>
-              OPEN TABS
-            </div>
+            <div className="muted" style={{ fontSize: 10, padding: "4px 8px" }}>{tr("OPEN TABS")}</div>
             {tabs.length === 0 && (
-              <div className="muted" style={{ padding: 8, fontSize: 11 }}>
-                No tabs open
-              </div>
+              <div className="muted" style={{ padding: 8, fontSize: 11 }}>{tr("No tabs open")}</div>
             )}
             {tabs.map((t) => (
               <div
@@ -84,9 +81,7 @@ export function Sidebar(): ReactNode {
                 </span>
               </div>
             ))}
-            <div className="muted" style={{ fontSize: 10, padding: "10px 8px 4px" }}>
-              WORKSPACE
-            </div>
+            <div className="muted" style={{ fontSize: 10, padding: "10px 8px 4px" }}>{tr("WORKSPACE")}</div>
             {activeSpace?.folder ? (
               TOOL_TABS.map((t) => (
                 <div key={t.kind} className="tab-row" onClick={() => openTool(t.kind, t.label)}>
@@ -94,18 +89,12 @@ export function Sidebar(): ReactNode {
                 </div>
               ))
             ) : (
-              <div className="muted" style={{ padding: 8, fontSize: 11 }}>
-                Browse Space (no folder) — web tabs only
-              </div>
+              <div className="muted" style={{ padding: 8, fontSize: 11 }}>{tr("Browse Space (no folder) — web tabs only")}</div>
             )}
           </>
         )}
         {switcher !== "tabs" && (
-          <div className="muted" style={{ padding: 8, fontSize: 11 }}>
-            Open the {switcher} pane:
-            <div className="tab-row" onClick={() => openTool(switcher as keyof typeof PANE, switcher)}>
-              ＋ {switcher[0]!.toUpperCase() + switcher.slice(1)} pane
-            </div>
+          <div className="muted" style={{ padding: 8, fontSize: 11 }}>{tr("Open the {switcher} pane:", { switcher })}<div className="tab-row" onClick={() => openTool(switcher as keyof typeof PANE, switcher)}>{tr("＋ {value} pane", { value: switcher[0]!.toUpperCase() + switcher.slice(1) })}</div>
           </div>
         )}
       </div>
@@ -115,7 +104,7 @@ export function Sidebar(): ReactNode {
           <div
             key={s.id}
             className={`space-icon ${activeSpaceId === s.id ? "active" : ""}`}
-            title={s.name + (s.folder ? ` — ${s.folder.path}` : " (browse)")}
+            title={s.name + (s.folder ? ` — ${s.folder.path}` : ` ${tr("(browse)")}`)}
             onClick={() => setActiveSpace(s.id)}
           >
             {s.icon ?? s.name.slice(0, 1).toUpperCase()}
@@ -124,7 +113,7 @@ export function Sidebar(): ReactNode {
             </span>
           </div>
         ))}
-        <div className="space-icon" title="New Space" onClick={newSpace}>
+        <div className="space-icon" title={tr("New Space")} onClick={newSpace}>
           ＋
         </div>
       </div>

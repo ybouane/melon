@@ -10,6 +10,7 @@ import { DockLayout, openPane, type PaneComponents } from "@melon/layout";
 import { useClient } from "@melon/client";
 import { useApp } from "../store.js";
 import { PANE_COMPONENTS } from "../panes/index.js";
+import { t as tr } from "@melon/i18n";
 
 export function ContentArea(): ReactNode {
   const { tabs, activeTabId, activeSpaceId, closeTab, activeSpace } = useApp();
@@ -74,7 +75,7 @@ export function ContentArea(): ReactNode {
         >
           <div style={{ textAlign: "center" }}>
             <div style={{ fontSize: 14 }}>{activeSpace?.name}</div>
-            <div style={{ fontSize: 12 }}>Open a tab from the sidebar, or type in the omnibar. Drag tabs to split.</div>
+            <div style={{ fontSize: 12 }}>{tr("Open a tab from the sidebar, or type in the omnibar. Drag tabs to split.")}</div>
           </div>
         </div>
       )}

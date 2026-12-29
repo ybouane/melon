@@ -15,6 +15,7 @@ import { ProseCtx } from "./context.js";
 import { getHljs, loadHljs } from "./hljs.js";
 import { linkHref, sanitizeDiagram, sanitizeHtml } from "../safeHtml.js";
 import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "../codeBlock.js";
+import { t as tr } from "@melon/i18n";
 
 export { ProseCtx, getHljs, loadHljs };
 
@@ -154,7 +155,7 @@ async function drawMermaid(root: HTMLElement): Promise<void> {
     el.classList.add("is-broken");
     const note = document.createElement("div");
     note.className = "ag-mermaid__err";
-    note.textContent = `Diagram not drawn: ${String((e as Error)?.message ?? e).split("\n")[0]}`;
+    note.textContent = tr("Diagram not drawn: {value}", { value: String((e as Error)?.message ?? e).split("\n")[0] ?? "" });
     el.appendChild(note);
   };
   let mermaid: Mermaid;

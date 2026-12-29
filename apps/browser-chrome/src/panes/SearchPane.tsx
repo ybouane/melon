@@ -14,6 +14,8 @@ import { useApp } from "../store.js";
 import { paneParams } from "./util.js";
 import { keepInUrl, urlParam } from "../toolUrl.js";
 import { errorText, LineIcon, PaneEmpty, PaneError, RowSkeleton, SMALL_PANE_CSS } from "./WebPanes.js";
+import { t as tr } from "@melon/i18n";
+import { rich } from "../rich.js";
 
 type Scope = "all" | SearchHit["kind"];
 
@@ -23,7 +25,7 @@ const TYPING_DEBOUNCE_MS = 280;
 /** A snippet whose first match sits further in than this is clipped, so the match stays visible. */
 const SNIPPET_LEAD = 48;
 
-const SCOPE_LABEL: Record<SearchHit["kind"], string> = { code: "Code", note: "Notes", transcript: "Transcripts" };
+const SCOPE_LABEL: Record<SearchHit["kind"], string> = { code: tr("Code"), note: tr("Notes"), transcript: tr("Transcripts") };
 
 interface Request {
   query: string;
@@ -160,10 +162,10 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
   const open = (h: SearchHit) => {
     if (h.kind === "note") {
       // Note hits are relative to their vault, which the editor can't resolve: the Notes tool can.
-      openTab({ id: `note:${h.path}`, component: PANE.notes, title: "Notes", params: { spaceId, path: h.path } });
+      openTab({ id: `note:${h.path}`, component: PANE.notes, title: tr("Notes"), params: { spaceId, path: h.path } });
     } else if (h.kind === "transcript") {
       // Transcripts live in the Space store, outside its folder; the Agents tool is their home.
-      openTab({ id: `tool:${PANE.agents}`, component: PANE.agents, title: "Agents", params: { spaceId } });
+      openTab({ id: `tool:${PANE.agents}`, component: PANE.agents, title: tr("Agents"), params: { spaceId } });
     } else {
       openTab({
         id: `file:${h.path}`,
@@ -232,10 +234,10 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
     setSelected(h);
     const picked = await nativeMenu(
       [
-        { id: "open", label: h.kind === "code" ? `Open at line ${h.line}` : "Open" },
+        { id: "open", label: h.kind === "code" ? tr("Open at line {line}", { line: h.line }) : tr("Open") },
         { type: "separator" },
-        { id: "path", label: "Copy path" },
-        { id: "line", label: "Copy line" },
+        { id: "path", label: tr("Copy path") },
+        { id: "line", label: tr("Copy line") },
       ],
       e.clientX,
       e.clientY,
@@ -249,18 +251,18 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
     return (
       <div className="pane">
         <style>{SMALL_PANE_CSS}</style>
-        <PaneEmpty icon="search" title="Open a Space to search" />
+        <PaneEmpty icon="search" title={tr("Open a Space to search")} />
       </div>
     );
 
   const space = spaces.find((s) => s.id === spaceId);
   // ripgrep runs next to the Core, so it can only reach a local folder.
   const noLocalFiles = !!space && (!space.folder || !!space.folder.ssh) && space.noteFolders.length === 0;
-  const scopeHint = noLocalFiles ? "This Space has no local folder, so only agent transcripts can be searched." : null;
+  const scopeHint = noLocalFiles ? tr("This Space has no local folder, so only agent transcripts can be searched.") : null;
 
   const fileCount = groups.length;
   const count = result
-    ? `${hits.length >= HIT_LIMIT ? `First ${HIT_LIMIT}` : hits.length} ${hits.length === 1 ? "result" : "results"} in ${fileCount} ${fileCount === 1 ? "file" : "files"}`
+    ? `${hits.length >= HIT_LIMIT ? tr("First {HIT_LIMIT}", { HIT_LIMIT }) : hits.length} ${hits.length === 1 ? "result" : "results"} in ${fileCount} ${fileCount === 1 ? "file" : "files"}`
     : null;
 
   return (
@@ -275,16 +277,16 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
             autoFocus
             value={query}
             spellCheck={false}
-            aria-label="Search in project"
-            placeholder="Search in project"
+            aria-label={tr("Search in project")}
+            placeholder={tr("Search in project")}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onInputKey}
           />
           {query && (
             <button
               className="sr-tog"
-              title="Clear (Esc)"
-              aria-label="Clear"
+              title={tr("Clear (Esc)")}
+              aria-label={tr("Clear")}
               onClick={() => {
                 setQuery("");
                 input.current?.focus();
@@ -295,15 +297,13 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
           )}
           <button
             className={`sr-tog${caseSensitive ? " is-on" : ""}`}
-            title="Match case"
+            title={tr("Match case")}
             aria-pressed={caseSensitive}
             onClick={() => setCaseSensitive((v) => !v)}
-          >
-            Aa
-          </button>
+          >{tr("Aa")}</button>
           <button
             className={`sr-tog${regex ? " is-on" : ""}`}
-            title="Regex"
+            title={tr("Regex")}
             aria-pressed={regex}
             onClick={() => setRegex((v) => !v)}
           >
@@ -313,9 +313,7 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
             className="mln-btn mln-btn--primary sr-go"
             disabled={busy || !query.trim()}
             onClick={() => void run(request)}
-          >
-            Search
-          </button>
+          >{tr("Search")}</button>
         </div>
       </div>
       <div className="mln-bar" onMouseDown={keepFieldFocus}>
@@ -323,7 +321,7 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
           value={scope}
           onChange={setScope}
           options={[
-            { value: "all", label: "All" },
+            { value: "all", label: tr("All") },
             { value: "code", label: SCOPE_LABEL.code },
             { value: "note", label: SCOPE_LABEL.note },
             { value: "transcript", label: SCOPE_LABEL.transcript },
@@ -333,20 +331,17 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
         {count && hits.length > 0 && <span className="sr-count">{count}</span>}
       </div>
       {error ? (
-        <PaneError title="Search failed" message={error} onRetry={() => void run(request)} />
+        <PaneError title={tr("Search failed")} message={error} onRetry={() => void run(request)} />
       ) : !result ? (
         busy ? (
           <RowSkeleton rows={7} />
         ) : (
           <PaneEmpty
             icon="search"
-            title="Search this Space"
+            title={tr("Search this Space")}
             hint={
               scopeHint ?? (
-                <>
-                  Results appear as you type. Arrow keys move through them and <span className="mln-kbd">Return</span>{" "}
-                  opens one at its line.
-                </>
+                <>{rich("Results appear as you type. Arrow keys move through them and {key} opens one at its line.", { key: <span className="mln-kbd">{tr("Return")}</span> })}</>
               )
             }
           />
@@ -354,17 +349,13 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
       ) : hits.length === 0 ? (
         <PaneEmpty
           icon="search"
-          title={`No results for "${result.query}"`}
+          title={tr("No results for \"{query}\"", { query: result.query })}
           hint={
-            result.regex && !matcher
-              ? "This pattern may not be valid. Check the regular expression, or turn regex off."
-              : (scopeHint ?? "Files ignored by .gitignore aren't searched. Try different words or a wider scope.")
+            result.regex && !matcher ? tr("This pattern may not be valid. Check the regular expression, or turn regex off.") : (scopeHint ?? tr("Files ignored by .gitignore aren't searched. Try different words or a wider scope."))
           }
           action={
             result.scope !== "all" ? (
-              <button className="mln-btn" onClick={() => setScope("all")}>
-                Search everything
-              </button>
+              <button className="mln-btn" onClick={() => setScope("all")}>{tr("Search everything")}</button>
             ) : result.regex || result.caseSensitive ? (
               <button
                 className="mln-btn"
@@ -372,9 +363,7 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
                   setRegex(false);
                   setCaseSensitive(false);
                 }}
-              >
-                Turn off regex and match case
-              </button>
+              >{tr("Turn off regex and match case")}</button>
             ) : undefined
           }
         />
@@ -408,7 +397,7 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
                       key={`${h.line}:${h.snippet}`}
                       tabIndex={-1}
                       className={`mln-listrow sr-hit${selected === h ? " is-on" : ""}`}
-                      title={h.kind === "transcript" ? "Open the Agents tool" : `${g.path}:${h.line}`}
+                      title={h.kind === "transcript" ? tr("Open the Agents tool") : `${g.path}:${h.line}`}
                       onClick={() => {
                         setSelected(h);
                         open(h);
@@ -423,7 +412,7 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
             );
           })}
           {hits.length >= HIT_LIMIT && (
-            <div className="sr-limit">Showing the first {HIT_LIMIT} results. Refine the search to see the rest.</div>
+            <div className="sr-limit">{tr("Showing the first {HIT_LIMIT} results. Refine the search to see the rest.", { HIT_LIMIT })}</div>
           )}
         </div>
       )}
@@ -433,9 +422,9 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
 
 const CSS = `
 .sr-hero{flex:none;padding:10px 10px 0}
-.sr-box{display:flex;align-items:center;gap:2px;height:44px;padding:0 6px 0 12px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-sunken);transition:border-color .14s var(--ease),box-shadow .14s var(--ease)}
+.sr-box{display:flex;align-items:center;gap:2px;height:44px;padding-block: 0 0; padding-inline: 12px 6px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-sunken);transition:border-color .14s var(--ease),box-shadow .14s var(--ease)}
 .sr-box:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
-.sr-boxicon{display:grid;flex:none;place-items:center;width:18px;margin-right:8px;color:var(--text-muted)}
+.sr-boxicon{display:grid;flex:none;place-items:center;width:18px;margin-inline-end:8px;color:var(--text-muted)}
 .sr-box:focus-within .sr-boxicon{color:var(--accent-text)}
 .sr-input{flex:1;min-width:0;height:100%;padding:0;border:0;background:transparent;color:var(--text);font:15px/1 var(--font-ui)}
 .sr-input:focus{outline:none}
@@ -445,7 +434,7 @@ const CSS = `
 .sr-tog:active{background:var(--bg-active)}
 .sr-tog:focus-visible{outline:none;box-shadow:var(--ring)}
 .sr-tog.is-on{background:var(--accent-soft);color:var(--accent-text)}
-.sr-go{height:30px;margin-left:4px;padding:0 11px;border-radius:8px}
+.sr-go{height:30px;margin-inline-start:4px;padding:0 11px;border-radius:8px}
 .sr-count{color:var(--text-muted);font-size:12px;white-space:nowrap}
 .sr-list{padding:0 6px 8px;transition:opacity .14s var(--ease)}
 .sr-list.is-stale{opacity:.55}
@@ -457,9 +446,9 @@ const CSS = `
 .sr-name{flex:none;max-width:60%;overflow:hidden;font-weight:600;white-space:nowrap;text-overflow:ellipsis}
 .sr-dir{min-width:0;overflow:hidden;color:var(--text-faint);white-space:nowrap;text-overflow:ellipsis}
 .sr-chip{flex:none;height:18px;font-size:11px}
-.sr-n{flex:none;min-width:18px;color:var(--text-faint);font-variant-numeric:tabular-nums;text-align:right}
+.sr-n{flex:none;min-width:18px;color:var(--text-faint);font-variant-numeric:tabular-nums;text-align: end}
 .sr-hit{gap:10px;min-height:26px;scroll-margin-top:32px;cursor:pointer}
-.sr-line{flex:none;width:40px;color:var(--text-faint);font:12px/1 var(--font-mono);text-align:right}
+.sr-line{flex:none;width:40px;color:var(--text-faint);font:12px/1 var(--font-mono);text-align: end}
 .sr-snippet{flex:1;min-width:0;overflow:hidden;font:12px/1.5 var(--font-mono);white-space:nowrap;text-overflow:ellipsis}
 .sr-snippet mark{padding:1px 0;border-radius:3px;background:color-mix(in srgb,var(--accent) 32%,transparent);color:var(--text)}
 .sr-limit{padding:12px 8px 4px;color:var(--text-faint);font-size:12px;text-align:center}

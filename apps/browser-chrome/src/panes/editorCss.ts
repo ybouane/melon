@@ -6,7 +6,7 @@ export const EDITOR_CSS = `
 .ed-crumbbar .fx-crumb{font-size:12px;font-weight:400;padding:0 5px}
 .ed-crumbbar .fx-crumb.is-current{font-weight:500}
 .ed-crumbbar .fx-crumb .fx-svg{width:14px;height:14px}
-.ed-dirty{flex:none;width:7px;height:7px;margin-left:2px;border-radius:50%;background:var(--accent);animation:ed-dirty-in .14s var(--ease)}
+.ed-dirty{flex:none;width:7px;height:7px;margin-inline-start:2px;border-radius:50%;background:var(--accent);animation:ed-dirty-in .14s var(--ease)}
 @keyframes ed-dirty-in{from{transform:scale(0);opacity:0}}
 .ed-crumbbar .mln-segmented{flex:none;padding:2px}
 .ed-crumbbar .mln-segmented button{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:6px;font-weight:500}
@@ -20,7 +20,7 @@ export const EDITOR_CSS = `
 .ed-pane-code{position:relative;min-width:0;min-height:0;overflow:hidden}
 .ed-grid.preview .ed-pane-code{display:none}
 .ed-pane-prev{position:relative;min-width:0;overflow:auto;background:var(--bg)}
-.ed-grid.split .ed-pane-prev{border-left:1px solid var(--border-subtle)}
+.ed-grid.split .ed-pane-prev{border-inline-start:1px solid var(--border-subtle)}
 /* Split Markdown: the source's cursor block, a selection found in the preview, and one made in the preview, in the source. */
 .ed-grid.split .ed-md [data-source-line]{border-radius:4px;transition:background-color .16s var(--ease),box-shadow .16s var(--ease)}
 .ed-grid.split .ed-md .md-sync-cursor{background-color:color-mix(in srgb,var(--accent) 6%,transparent);box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 6%,transparent)}
@@ -29,7 +29,7 @@ export const EDITOR_CSS = `
 ::highlight(md-sync-sel){background-color:color-mix(in srgb,var(--accent) 26%,transparent);color:inherit}
 .ed-sync-src{background-color:color-mix(in srgb,var(--accent) 20%,transparent);border-radius:2px}
 
-.ed-skel{position:absolute;inset:0;display:flex;flex-direction:column;gap:8px;padding:16px 16px 16px 58px;overflow:hidden}
+.ed-skel{position:absolute;inset:0;display:flex;flex-direction:column;gap:8px;padding-block: 16px 16px; padding-inline: 58px 16px;overflow:hidden}
 .ed-skel .mln-skeleton{height:11px}
 
 /* Status footer */
@@ -68,9 +68,9 @@ button.ed-stat:focus-visible{outline:none;box-shadow:inset 0 0 0 1.5px var(--acc
 .ed-root .monaco-editor .scrollbar .slider{border-radius:6px}
 .ed-root .context-view .monaco-scrollable-element{--vscode-cornerRadius-large:9px;--vscode-shadow-lg:var(--shadow-md)}
 
-.ed-suggest{display:flex;flex-direction:column;gap:2px;width:min(440px,90%);margin:4px 0 6px;text-align:left}
+.ed-suggest{display:flex;flex-direction:column;gap:2px;width:min(440px,90%);margin:4px 0 6px;text-align: start}
 .ed-suggest__title{font-size:11.5px;font-weight:600;color:var(--text-muted);padding:0 8px 4px}
-.ed-suggest__row{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;border:0;border-radius:7px;background:none;color:var(--text);font:inherit;font-size:13px;text-align:left;cursor:default}
+.ed-suggest__row{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;border:0;border-radius:7px;background:none;color:var(--text);font:inherit;font-size:13px;text-align: start;cursor:default}
 .ed-suggest__row:hover{background:var(--bg-hover,rgba(127,127,127,.12))}
 .ed-suggest__name{font-weight:500;flex:none}
 .ed-suggest__dir{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--text-faint);font-size:12px}

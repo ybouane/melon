@@ -79,6 +79,7 @@ import { coreSpeaksV2, useThreadSubscription, v2command } from "./agents/useThre
 import { BannerStack, ImportBar, QueueStrip, SubagentBar, ThreadNow, ownershipBanner, retryBanner, usageLimitBanner, type Banner } from "./agents/banners.js";
 import { TIMELINE_CSS } from "./agents/styles.js";
 import type { DispatchMode, ThreadInfo } from "./agents/threadTypes.js";
+import { locale, t as tr, tn } from "@melon/i18n";
 
 /** A v2 thread's usage in the shape the meters read. */
 /** The conversation's first page is on its way (shown after a beat, so a quick load doesn't flash), or it failed and
@@ -92,18 +93,16 @@ function ThreadLoading({ error, onRetry }: { error: string | null; onRetry: () =
   if (error)
     return (
       <div className="ag-loading is-error" role="alert">
-        <span>Couldn't load this conversation. Trying again…</span>
+        <span>{tr("Couldn't load this conversation. Trying again…")}</span>
         <span className="ag-loading__why">{error}</span>
-        <button className="mln-btn ag-loading__retry" onClick={onRetry}>
-          Try Now
-        </button>
+        <button className="mln-btn ag-loading__retry" onClick={onRetry}>{tr("Try Now")}</button>
       </div>
     );
   if (!shown) return null;
   return (
     <div className="ag-loading" role="status" aria-live="polite">
       <Spinner size={14} />
-      <span>Loading conversation…</span>
+      <span>{tr("Loading conversation…")}</span>
     </div>
   );
 }
@@ -119,7 +118,7 @@ function threadAsRun(t: ThreadInfo, state: AgentState): AgentRun {
     ...(t.effort ? { effort: t.effort } : {}),
     cwd: t.cwd ?? "",
     state,
-    title: t.title ?? "Agent",
+    title: t.title ?? tr("Agent"),
     startedAt: t.createdAt ?? Date.now(),
     ...(t.turnStartedAt ? { turnStartedAt: t.turnStartedAt } : {}),
     transcriptPath: t.transcriptPath ?? "",
@@ -220,7 +219,7 @@ async function prepareAttachment(f: File): Promise<{ name: string; dataUrl: stri
       /* not decodable here: send the original if it fits */
     }
   }
-  if (f.size > ATTACH_MAX_BYTES) return { error: `${name} is over 10 MB.` };
+  if (f.size > ATTACH_MAX_BYTES) return { error: tr("{name} is over 10 MB.", { name }) };
   return { name, dataUrl: await readAsDataUrl(f) };
 }
 
@@ -320,26 +319,26 @@ const platformName = (id: string): string => PLATFORM_NAMES[id] ?? id;
 
 // ── State → visual language ──────────────────────────────────────────────────────────────────
 const STATE_META: Record<AgentState, { label: string; color: string }> = {
-  thinking: { label: "Thinking", color: "#f5b342" },
-  running: { label: "Working", color: "#57c7ff" },
-  waiting: { label: "Needs you", color: "#ff9f43" },
-  done: { label: "Ready", color: "#5af78e" },
-  error: { label: "Error", color: "#ff5c57" },
+  thinking: { label: tr("Thinking"), color: "#f5b342" },
+  running: { label: tr("Working"), color: "#57c7ff" },
+  waiting: { label: tr("Needs you"), color: "#ff9f43" },
+  done: { label: tr("Ready"), color: "#5af78e" },
+  error: { label: tr("Error"), color: "#ff5c57" },
 };
 // Compact glyphs used only for the tab/window title prefix.
 
 const SLASH_COMMANDS = [
-  { cmd: "/compact", desc: "Summarise to free up context" },
-  { cmd: "/clear", desc: "Start fresh (clears history)" },
-  { cmd: "/model", desc: "Switch the model" },
-  { cmd: "/init", desc: "Generate an AGENTS/CLAUDE.md" },
-  { cmd: "/review", desc: "Review the recent changes" },
-  { cmd: "/diff", desc: "Show the working-tree diff" },
-  { cmd: "/test", desc: "Run the project's tests" },
-  { cmd: "/memory", desc: "Edit project memory" },
-  { cmd: "/agents", desc: "Manage subagents" },
+  { cmd: "/compact", desc: tr("Summarise to free up context") },
+  { cmd: "/clear", desc: tr("Start fresh (clears history)") },
+  { cmd: "/model", desc: tr("Switch the model") },
+  { cmd: "/init", desc: tr("Generate an AGENTS/CLAUDE.md") },
+  { cmd: "/review", desc: tr("Review the recent changes") },
+  { cmd: "/diff", desc: tr("Show the working-tree diff") },
+  { cmd: "/test", desc: tr("Run the project's tests") },
+  { cmd: "/memory", desc: tr("Edit project memory") },
+  { cmd: "/agents", desc: tr("Manage subagents") },
   { cmd: "/mcp", desc: "MCP servers & tools" },
-  { cmd: "/help", desc: "List every command" },
+  { cmd: "/help", desc: tr("List every command") },
 ];
 // Project-local custom slash commands (e.g. /goal) live in .claude/commands and aren't enumerable here,
 // but typing any "/name" still sends it through — the inline menu just autocompletes the known ones.
@@ -368,16 +367,16 @@ type PermMode = { id: string; label: string; desc: string; icon: string };
  */
 const PERM_MODES_BY: Record<string, PermMode[]> = {
   claude: [
-    { id: "auto", label: "Auto", desc: "Claude's safety check approves routine steps and asks about risky ones", icon: "shieldCheck" },
-    { id: "default", label: "Manual", desc: "Asks before every edit and command", icon: "hand" },
-    { id: "acceptEdits", label: "Accept edits", desc: "Edits files without asking, asks before commands", icon: "pen" },
-    { id: "plan", label: "Plan", desc: "Reads and plans; changes nothing until you approve the plan", icon: "plan" },
+    { id: "auto", label: tr("Auto"), desc: tr("Claude's safety check approves routine steps and asks about risky ones"), icon: "shieldCheck" },
+    { id: "default", label: tr("Manual"), desc: tr("Asks before every edit and command"), icon: "hand" },
+    { id: "acceptEdits", label: tr("Accept edits"), desc: tr("Edits files without asking, asks before commands"), icon: "pen" },
+    { id: "plan", label: tr("Plan"), desc: tr("Reads and plans; changes nothing until you approve the plan"), icon: "plan" },
   ],
   codex: [
-    { id: "default", label: "Supervised", desc: "Reads freely, asks before commands and file changes", icon: "lock" },
-    { id: "acceptEdits", label: "Auto-accept edits", desc: "Edits in the project without asking, asks before other actions", icon: "pen" },
-    { id: "auto", label: "Auto", desc: "Works in the project; Codex's reviewer approves routine requests, risky ones ask", icon: "shieldCheck" },
-    { id: "bypassPermissions", label: "Full access", desc: "Commands and edits anywhere, never asks. Use with care", icon: "shieldOff" },
+    { id: "default", label: tr("Supervised"), desc: tr("Reads freely, asks before commands and file changes"), icon: "lock" },
+    { id: "acceptEdits", label: tr("Auto-accept edits"), desc: tr("Edits in the project without asking, asks before other actions"), icon: "pen" },
+    { id: "auto", label: tr("Auto"), desc: tr("Works in the project; Codex's reviewer approves routine requests, risky ones ask"), icon: "shieldCheck" },
+    { id: "bypassPermissions", label: tr("Full access"), desc: tr("Commands and edits anywhere, never asks. Use with care"), icon: "shieldOff" },
   ],
 };
 const PERM_DEFAULT_MODES = PERM_MODES_BY.claude!;
@@ -386,7 +385,7 @@ const permModesFor = (platform?: string | null): PermMode[] => PERM_MODES_BY[pla
 const permInfo = (platform: string | null | undefined, id: string): PermMode =>
   permModesFor(platform).find((m) => m.id === id) ??
   Object.values(PERM_MODES_BY).flat().find((m) => m.id === id) ??
-  (id === "bypassPermissions" ? { id, label: "Full access", desc: "", icon: "shieldOff" } : { id, label: id, desc: "", icon: "shieldCheck" });
+  (id === "bypassPermissions" ? { id, label: tr("Full access"), desc: "", icon: "shieldOff" } : { id, label: id, desc: "", icon: "shieldCheck" });
 
 /**
  * Per-harness reasoning capabilities, so the effort/thinking controls match the selected model:
@@ -557,17 +556,15 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
   if (legacy && !rows.length && !query) return null;
 
   return (
-    <section className="ag-recent ag-native" aria-label="Earlier sessions">
+    <section className="ag-recent ag-native" aria-label={tr("Earlier sessions")}>
       <div className="ag-native__head">
-        <div className="ag-recent__label" title="Claude Code and Codex sessions started outside Melon. Pick one to carry on here.">
-          Earlier sessions
-        </div>
+        <div className="ag-recent__label" title={tr("Claude Code and Codex sessions started outside Melon. Pick one to carry on here.")}>{tr("Earlier sessions")}</div>
         {!legacy && (
-          <div className="mln-segmented ag-native__scope" role="tablist" aria-label="Which folders">
+          <div className="mln-segmented ag-native__scope" role="tablist" aria-label={tr("Which folders")}>
             {(
               [
-                ["space", "This folder"],
-                ["all", "All folders"],
+                ["space", tr("This folder")],
+                ["all", tr("All folders")],
               ] as const
             ).map(([v, label]) => (
               <button
@@ -595,8 +592,8 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
         <input
           ref={searchRef}
           value={query}
-          placeholder={scope === "all" ? "Search all sessions: title, folder, date, Claude or Codex" : "Search this folder's sessions"}
-          aria-label="Search earlier sessions"
+          placeholder={scope === "all" ? tr("Search all sessions: title, folder, date, Claude or Codex") : tr("Search this folder's sessions")}
+          aria-label={tr("Search earlier sessions")}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape" && query) {
@@ -613,7 +610,7 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
           }}
         />
         {query && (
-          <button className="ag-native__clear" aria-label="Clear search" onClick={() => setQuery("")}>
+          <button className="ag-native__clear" aria-label={tr("Clear search")} onClick={() => setQuery("")}>
             <LineIcon name="close" size={10} />
           </button>
         )}
@@ -624,7 +621,7 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
           const act = rowAction(n);
           const folder = rowFolder(n);
           const meta =
-            act.kind === "blocked" ? act.short : act.kind === "moveToSpace" ? "Folder gone" : act.kind === "openElsewhere" ? `Open in ${act.space}` : null;
+            act.kind === "blocked" ? act.short : act.kind === "moveToSpace" ? tr("Folder gone") : act.kind === "openElsewhere" ? tr("Open in {space}", { space: act.space }) : null;
           const held = heldBadge(n);
           return (
             <div key={key} className="ag-native__item">
@@ -633,7 +630,7 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
                 className={`mln-listrow ag-recent__row${act.kind === "blocked" ? " is-blocked" : ""}`}
                 aria-disabled={act.kind === "blocked" || undefined}
                 disabled={picking !== null}
-                title={act.kind === "blocked" ? act.reason : `${n.sourceLabel ?? platformName(n.provider)} session in ${n.cwd}${n.firstPrompt && n.firstPrompt !== n.title ? `\n${n.firstPrompt}` : ""}`}
+                title={act.kind === "blocked" ? act.reason : `${tr("{app} session in {folder}", { app: n.sourceLabel ?? platformName(n.provider), folder: n.cwd })}${n.firstPrompt && n.firstPrompt !== n.title ? `\n${n.firstPrompt}` : ""}`}
                 onClick={() => {
                   if (act.kind === "blocked") setRowError({ key, text: act.reason });
                   else if (act.kind === "moveToSpace" || act.kind === "openElsewhere") setConfirm(confirm === key ? null : key);
@@ -666,35 +663,26 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
                       <span className="ag-recent__sep" aria-hidden>
                         ·
                       </span>
-                      {n.messageCount}
-                      {n.partial ? "+" : ""} message{n.messageCount === 1 && !n.partial ? "" : "s"}
+                      {n.partial ? tr("{count}+ messages", { count: n.messageCount }) : tn(n.messageCount, "{count} message", "{count} messages")}
                     </>
                   )}
                 </span>
-                <span className="ag-recent__time" title={new Date(n.updatedAt).toLocaleString()}>
+                <span className="ag-recent__time" title={new Date(n.updatedAt).toLocaleString(locale())}>
                   {relTime(n.updatedAt)}
                 </span>
               </button>
               {confirm === key && act.kind === "openElsewhere" && (
-                <div className="ag-native__confirm" role="group" aria-label="Move this session to this Space">
-                  <span>Open in {act.space}. Carry it on there, or move it to this Space (it leaves {act.space}).</span>
-                  <button className="mln-btn mln-btn--primary ag-native__go" disabled={picking !== null} onClick={() => pick(n, false, true)}>
-                    Move here
-                  </button>
-                  <button className="mln-btn ag-native__go" onClick={() => setConfirm(null)}>
-                    Cancel
-                  </button>
+                <div className="ag-native__confirm" role="group" aria-label={tr("Move this session to this Space")}>
+                  <span>{tr("Open in {space}. Carry it on there, or move it to this Space (it leaves {space2}).", { space: act.space, space2: act.space })}</span>
+                  <button className="mln-btn mln-btn--primary ag-native__go" disabled={picking !== null} onClick={() => pick(n, false, true)}>{tr("Move here")}</button>
+                  <button className="mln-btn ag-native__go" onClick={() => setConfirm(null)}>{tr("Cancel")}</button>
                 </div>
               )}
               {confirm === key && act.kind === "moveToSpace" && (
-                <div className="ag-native__confirm" role="group" aria-label="Carry on in this Space's folder">
-                  <span>{act.folder} no longer exists. Codex can carry this session on in this Space's folder instead.</span>
-                  <button className="mln-btn mln-btn--primary ag-native__go" disabled={picking !== null} onClick={() => pick(n, true)}>
-                    Carry on here
-                  </button>
-                  <button className="mln-btn ag-native__go" onClick={() => setConfirm(null)}>
-                    Cancel
-                  </button>
+                <div className="ag-native__confirm" role="group" aria-label={tr("Carry on in this Space's folder")}>
+                  <span>{tr("{folder} no longer exists. Codex can carry this session on in this Space's folder instead.", { folder: act.folder })}</span>
+                  <button className="mln-btn mln-btn--primary ag-native__go" disabled={picking !== null} onClick={() => pick(n, true)}>{tr("Carry on here")}</button>
+                  <button className="mln-btn ag-native__go" onClick={() => setConfirm(null)}>{tr("Cancel")}</button>
                 </div>
               )}
               {rowError?.key === key && (
@@ -717,29 +705,19 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
         )}
         {!loading && !error && !rows.length && (
           <div className="ag-native__empty">
-            {q
-              ? `No session matches "${q}"${scope === "space" ? " in this folder" : ""}.`
-              : scope === "space"
-                ? "No earlier sessions in this folder."
-                : "No Claude Code or Codex sessions on this machine yet."}
+            {q ? scope === "space" ? tr("No session matches “{query}” in this folder.", { query: q }) : tr("No session matches “{query}”.", { query: q }) : scope === "space" ? tr("No earlier sessions in this folder.") : tr("No Claude Code or Codex sessions on this machine yet.")}
             {scope === "space" && !legacy && (
-              <button className="ag-link" onClick={() => { setRows([]); setScope("all"); }}>
-                Look in all folders
-              </button>
+              <button className="ag-link" onClick={() => { setRows([]); setScope("all"); }}>{tr("Look in all folders")}</button>
             )}
           </div>
         )}
         {error && (
-          <div className="ag-native__empty" role="alert">
-            Couldn't list earlier sessions: {error}
-            <button className="ag-link" onClick={() => void load("reset")}>
-              Try again
-            </button>
+          <div className="ag-native__empty" role="alert">{tr("Couldn't list earlier sessions: {error}", { error })}<button className="ag-link" onClick={() => void load("reset")}>{tr("Try again")}</button>
           </div>
         )}
         {hasMore && (
           <button className="mln-listrow ag-recent__row ag-native__more" disabled={loading} onClick={() => void load("more")}>
-            {loading ? <Spinner size={10} /> : "Show more"}
+            {loading ? <Spinner size={10} /> : tr("Show more")}
           </button>
         )}
       </div>
@@ -1222,7 +1200,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   // The tab title is the session's; Melon draws the working / needs-you / has-updates badge on the tab icon itself.
   useEffect(() => {
     if (creating || !current) {
-      document.title = "Agent";
+      document.title = tr("Agent");
       return;
     }
     document.title = agentTabTitle(current);
@@ -1299,7 +1277,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     if (!spaceId || !draftPlatform || !draftModel || (!firstPrompt.trim() && !attachments.length)) return;
     let run: AgentRun;
     try {
-      const prompt = await withAttachments(firstPrompt || "(see attached image)");
+      const prompt = await withAttachments(firstPrompt || tr("(see attached image)"));
       run = await client.call("agents.start", {
         spaceId,
         model: draftModel,
@@ -1307,7 +1285,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       });
     } catch (e) {
       // Keep the draft so nothing typed is lost; say why the session didn't start.
-      setAttachError(`Couldn't start the session: ${e instanceof Error ? e.message : String(e)}`);
+      setAttachError(tr("Couldn't start the session: {value}", { value: e instanceof Error ? e.message : String(e) }));
       return;
     }
     setDraftCwd(".");
@@ -1332,7 +1310,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     const text = (composerRef.current?.getMarkdown() ?? composer).trim();
     if (!text && !attachments.length) return;
     if (promptTooLong(text)) {
-      setAttachError(`That's ${text.length.toLocaleString()} characters; the limit is ${PROMPT_MAX_CHARS.toLocaleString()}. Attach it as a file instead.`);
+      setAttachError(tr("That's {value} characters; the limit is {value2}. Attach it as a file instead.", { value: text.length.toLocaleString(locale()), value2: PROMPT_MAX_CHARS.toLocaleString(locale()) }));
       return;
     }
     if (creating || !activeRun) {
@@ -1407,7 +1385,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   );
   /** A paste too big for the composer becomes a text attachment (T3 textPaste, 32 KiB). */
   const attachText = (text: string) => {
-    if (attachments.length >= ATTACH_MAX_COUNT) return setAttachError(`Up to ${ATTACH_MAX_COUNT} attachments per message.`);
+    if (attachments.length >= ATTACH_MAX_COUNT) return setAttachError(tr("Up to {ATTACH_MAX_COUNT} attachments per message.", { ATTACH_MAX_COUNT }));
     const bytes = new TextEncoder().encode(text);
     let bin = "";
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -1419,7 +1397,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     const errors: string[] = [];
     for (const f of Array.from(files)) {
       if (attachments.length + add.length >= ATTACH_MAX_COUNT) {
-        errors.push(`Up to ${ATTACH_MAX_COUNT} images per message.`);
+        errors.push(tr("Up to {ATTACH_MAX_COUNT} images per message.", { ATTACH_MAX_COUNT }));
         break;
       }
       const r = await prepareAttachment(f);
@@ -1654,7 +1632,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setEditingQueued(null);
     composerRef.current?.setMarkdown(merged);
     onComposerChange(merged);
-    if (typed !== e.original.trim()) setAttachError("That message already went out, so the edit wasn't saved. It's in the composer to send as a new message.");
+    if (typed !== e.original.trim()) setAttachError(tr("That message already went out, so the edit wasn't saved. It's in the composer to send as a new message."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queuedTurns]);
   useEffect(() => {
@@ -1936,10 +1914,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         ),
         retryBanner(thread.live),
         usageLimitBanner(plan),
-        hadLink && !connected ? { key: "link", tone: "info" as const, busy: true, title: "Reconnecting to Melon…", detail: "The agent keeps working; this view catches up when the link is back." } : null,
+        hadLink && !connected ? { key: "link", tone: "info" as const, busy: true, title: tr("Reconnecting to Melon…"), detail: tr("The agent keeps working; this view catches up when the link is back.") } : null,
         // The copy kept from last time is showing and the Core can't be reached to bring it up to date.
         v2 && sub.cached && sub.status === "error" && connected
-          ? { key: "cached", tone: "info" as const, busy: true, title: "Showing this conversation as you last saw it", detail: `It isn't up to date yet: ${sub.error ?? "the session couldn't be reached"}. Melon keeps trying.` }
+          ? { key: "cached", tone: "info" as const, busy: true, title: tr("Showing this conversation as you last saw it"), detail: tr("It isn't up to date yet: {value}. Melon keeps trying.", { value: sub.error ?? tr("the session couldn't be reached") }) }
           : null,
       ].filter((b): b is Banner => b != null);
   // Pick up what other sessions reported: when a turn here ends and when this tab comes to the front (at most every 30s).
@@ -1993,10 +1971,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           <div className="mln-empty__icon">
             <StepGlyph icon="agent" size={20} />
           </div>
-          <div className="mln-empty__title">Agents need a project</div>
-          <div className="mln-empty__hint">
-            Open this from a Space that has a folder, so the agent knows where to work.
-          </div>
+          <div className="mln-empty__title">{tr("Agents need a project")}</div>
+          <div className="mln-empty__hint">{tr("Open this from a Space that has a folder, so the agent knows where to work.")}</div>
         </div>
         <style>{CSS}</style>
       </div>
@@ -2040,13 +2016,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             <div
               key={a.id ?? i}
               className={`ag-attach ${a.dataUrl.startsWith("data:text/") ? "ag-attach--file" : ""} ${failed ? "is-failed" : ""}`}
-              title={failed ? `${a.name}: couldn't upload (${up!.error ?? "error"})` : up?.status === "uploading" ? `${a.name}: uploading ${pct}%` : a.name}
+              title={failed ? tr("{name}: couldn't upload ({value})", { name: a.name, value: up!.error ?? tr("error") }) : up?.status === "uploading" ? tr("{name}: uploading {pct}%", { name: a.name, pct }) : a.name}
             >
               {a.dataUrl.startsWith("data:text/") ? (
                 <span className="ag-attach__file">
                   <LineIcon name="text" size={14} />
                   <span className="ag-attach__name">{a.name}</span>
-                  {a.size != null && <span className="ag-attach__size">{kfmt(a.size)}B</span>}
+                  {a.size != null && <span className="ag-attach__size">{tr("{value}B", { value: kfmt(a.size) })}</span>}
                 </span>
               ) : (
                 <img
@@ -2059,19 +2035,19 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 />
               )}
               {up?.status === "uploading" && (
-                <span className="ag-attach__progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`Uploading ${a.name}`}>
+                <span className="ag-attach__progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={tr("Uploading {name}", { name: a.name })}>
                   <span style={{ width: `${Math.max(4, pct)}%` }} />
                 </span>
               )}
               {failed && (
                 <span className="ag-attach__failed" title={up!.error}>
-                  <button className="ag-attach__retry" aria-label={`Retry uploading ${a.name}`} title="Couldn't upload. Try again" onClick={() => retryUpload(a)}>
+                  <button className="ag-attach__retry" aria-label={tr("Retry uploading {name}", { name: a.name })} title={tr("Couldn't upload. Try again")} onClick={() => retryUpload(a)}>
                     <LineIcon name="restart" size={12} />
                   </button>
                 </span>
               )}
               <button
-                aria-label={`Remove ${a.name}`}
+                aria-label={tr("Remove {name}", { name: a.name })}
                 onClick={() => setAttachments((arr) => arr.filter((_, j) => j !== i))}
               >
                 <LineIcon name="close" size={8} />
@@ -2093,7 +2069,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           editingId={editingQueued?.turnId}
           busy={busy}
           holderLabel={availability?.holder?.label}
-          paused={thread.thread?.queuePaused ? (thread.thread.queuePaused.reason === "usage_limit" ? "Paused until the usage limit resets" : "Paused after a restart") : null}
+          paused={thread.thread?.queuePaused ? (thread.thread.queuePaused.reason === "usage_limit" ? tr("Paused until the usage limit resets") : tr("Paused after a restart")) : null}
           onResume={v2 ? () => queueAction("resume") : undefined}
           actions={
             v2
@@ -2119,14 +2095,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       {editingQueued && (
         <div className="ag-editing" role="status">
           <LineIcon name="edit" size={12} />
-          <span className="ag-editing__text">Editing a queued message</span>
+          <span className="ag-editing__text">{tr("Editing a queued message")}</span>
           <span className="ag-spacer" />
-          <button className="ag-link" onClick={() => finishEdit(false)} title="Keep it as it was (esc)">
-            Cancel
-          </button>
-          <button className="ag-link" onClick={() => finishEdit(true)} title="Save the edit (Return)">
-            Save
-          </button>
+          <button className="ag-link" onClick={() => finishEdit(false)} title={tr("Keep it as it was (esc)")}>{tr("Cancel")}</button>
+          <button className="ag-link" onClick={() => finishEdit(true)} title={tr("Save the edit (Return)")}>{tr("Save")}</button>
         </div>
       )}
       <Composer
@@ -2160,20 +2132,16 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         slashCommands={slashCommands}
         searchFiles={searchFiles}
         placeholder={
-          creating
-            ? `Ask ${activePlatform?.label ?? "the agent"} to build, fix or explain something`
-            : busy
-                ? followUp === "queue"
-                  ? keys("Queue a follow-up (⌘↩ to steer this turn instead)")
-                  : keys("Steer this turn (⌘↩ to queue instead)")
-                : "Reply"
+          creating ? tr("Ask {value} to build, fix or explain something", { value: activePlatform?.label ?? tr("the agent") }) : busy ? followUp === "queue"
+                  ? keys(tr("Queue a follow-up (⌘↩ to steer this turn instead)"))
+                  : keys(tr("Steer this turn (⌘↩ to queue instead)")) : tr("Reply")
         }
       />
       <div className="ag-controls">
         <button
           className="ag-icon"
-          title="Attach images"
-          aria-label="Attach images"
+          title={tr("Attach images")}
+          aria-label={tr("Attach images")}
           onClick={() => imgInput.current?.click()}
         >
           <span dangerouslySetInnerHTML={{ __html: PAPERCLIP_SVG }} />
@@ -2192,7 +2160,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         <div className="ag-menuwrap">
           <button
             className={`ag-chip ${shownPerm === "bypassPermissions" ? "is-warn" : ""} ${shownPerm === "plan" ? "is-plan" : ""}`}
-            title={`Permissions: ${permInfo(activePlatformId, shownPerm).label}. ${permInfo(activePlatformId, shownPerm).desc}`}
+            title={tr("Permissions: {label}. {desc}", { label: permInfo(activePlatformId, shownPerm).label, desc: permInfo(activePlatformId, shownPerm).desc })}
             aria-haspopup="menu"
             onClick={(e) => {
               e.stopPropagation();
@@ -2206,8 +2174,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             <LineIcon name="down" size={11} />
           </button>
           {menuOpen === "perm" && (
-            <FitPop label="Permissions">
-              <div className="mln-pop__label">Permissions</div>
+            <FitPop label={tr("Permissions")}>
+              <div className="mln-pop__label">{tr("Permissions")}</div>
               {permModesFor(activePlatformId).map((m) => (
                 <button
                   key={m.id}
@@ -2242,14 +2210,14 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             }}
           >
             {noModelsYet ? <Spinner size={11} /> : activePlatform && <PlatformLogo id={activePlatform.id} size={13} />}
-            <span className="ag-chip__strong">{noModelsYet ? "Loading models…" : modelShort}</span>
+            <span className="ag-chip__strong">{noModelsYet ? tr("Loading models…") : modelShort}</span>
             <span className="ag-chip__dim">{shownEffort[0]!.toUpperCase() + shownEffort.slice(1)}</span>
             <LineIcon name="down" size={11} />
           </button>
           {menuOpen === "model" && (
-            <FitPop className="ag-pop--wide" label="Model">
+            <FitPop className="ag-pop--wide" label={tr("Model")}>
               {platforms.length > 1 && (
-                <div className="ag-tabs" role="tablist" aria-label="Provider">
+                <div className="ag-tabs" role="tablist" aria-label={tr("Provider")}>
                   {platforms.map((p) => (
                     <button
                       key={p.id}
@@ -2257,11 +2225,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                       aria-selected={(creating ? draftPlatform : (current?.adapter ?? draftPlatform)) === p.id}
                       className={`ag-tab ${(creating ? draftPlatform : (current?.adapter ?? draftPlatform)) === p.id ? "is-on" : ""} ${p.available ? "" : "is-off"}`}
                       title={
-                        p.available
-                          ? creating || current?.adapter === p.id
-                            ? p.label
-                            : `New session with ${p.label}`
-                          : `${p.label} isn't installed yet: pick it to install and sign in`
+                        p.available ? creating || current?.adapter === p.id ? p.label : tr("New session with {label}", { label: p.label }) : tr("{label} isn't installed yet: pick it to install and sign in", { label: p.label })
                       }
                       onClick={() => {
                         // A session keeps its provider: picking another one starts a new session with it.
@@ -2280,14 +2244,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   ))}
                 </div>
               )}
-              <div className="mln-pop__label ag-pop__labelrow">
-                Model
-                {modelsLoading && models.length > 0 && <Spinner size={10} />}
+              <div className="mln-pop__label ag-pop__labelrow">{tr("Model")}{modelsLoading && models.length > 0 && <Spinner size={10} />}
               </div>
               {modelsLoading && models.length === 0 && (
                 <div className="ag-pop__loading" role="status">
                   <Spinner size={13} />
-                  <span>{platformsLoaded ? `Finding your ${activePlatform ? platformName(activePlatform.id) : ""} models…` : "Looking for agents…"}</span>
+                  <span>{platformsLoaded ? activePlatform ? tr("Finding your {name} models…", { name: platformName(activePlatform.id) }) : tr("Finding your models…") : tr("Looking for agents…")}</span>
                 </div>
               )}
               {!modelsLoading && models.length === 0 && (
@@ -2302,8 +2264,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   }}
                 >
                   <span className="ag-pop__desc">
-                    {platformsError ? `Couldn't load the models: ${platformsError}` : "No models found."} Try again
-                  </span>
+                    {platformsError ? tr("Couldn't load the models: {platformsError}", { platformsError }) : tr("No models found.")}{" "}{tr("Try again")}</span>
                 </button>
               )}
               {(moreModels ? models : models.filter((m) => !m.hidden || m.id === curModelId)).map((m) => (
@@ -2317,7 +2278,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 >
                   <span className="ag-pop__title">{m.label}</span>
                   {!m.available ? (
-                    <span className="ag-pop__desc">Not installed</span>
+                    <span className="ag-pop__desc">{tr("Not installed")}</span>
                   ) : (
                     curModelId === m.id && <LineIcon name="check" size={13} />
                   )}
@@ -2325,10 +2286,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               ))}
               {models.some((m) => m.hidden && m.id !== curModelId) && (
                 <button className="mln-pop__item ag-pop__row" onClick={() => setMoreModels((x) => !x)}>
-                  <span className="ag-pop__desc">{moreModels ? "Fewer models" : "More models…"}</span>
+                  <span className="ag-pop__desc">{moreModels ? tr("Fewer models") : tr("More models…")}</span>
                 </button>
               )}
-              <div className="mln-pop__label">Reasoning effort</div>
+              <div className="mln-pop__label">{tr("Reasoning effort")}</div>
               <div className="ag-effort">
                 <EffortSlider value={shownEffort} levels={caps.efforts} onChange={changeEffort} />
               </div>
@@ -2339,7 +2300,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   aria-checked={thinking}
                   onClick={() => setThinking((t) => !t)}
                 >
-                  <span className="ag-pop__title">Extended thinking</span>
+                  <span className="ag-pop__title">{tr("Extended thinking")}</span>
                   <span className={`ag-switch ${thinking ? "is-on" : ""}`} aria-hidden />
                 </button>
               )}
@@ -2350,26 +2311,26 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         {busy && !editingQueued && (composer.trim() || attachments.length) ? (
           <button
             className="ag-send ag-send--queue"
-            title={keys(followUp === "queue" ? "Queue for after this turn (Return) · Steer now (⌘Return)" : "Steer this turn (Return) · Queue instead (⌘Return)")}
-            aria-label={followUp === "queue" ? "Queue message" : "Steer with message"}
+            title={keys(followUp === "queue" ? tr("Queue for after this turn (Return) · Steer now (⌘Return)") : tr("Steer this turn (Return) · Queue instead (⌘Return)"))}
+            aria-label={followUp === "queue" ? tr("Queue message") : tr("Steer with message")}
             onClick={(e) => send(e.metaKey || e.ctrlKey ? "alternate" : "primary")}
           >
             <span dangerouslySetInnerHTML={{ __html: SEND_SVG }} />
           </button>
         ) : null}
         {editingQueued ? (
-          <button className="ag-send" title="Save the edit (Return)" aria-label="Save edited message" onClick={() => finishEdit(true)} disabled={!composer.trim()}>
+          <button className="ag-send" title={tr("Save the edit (Return)")} aria-label={tr("Save edited message")} onClick={() => finishEdit(true)} disabled={!composer.trim()}>
             <span dangerouslySetInnerHTML={{ __html: SEND_SVG }} />
           </button>
         ) : busy ? (
-          <button className="ag-send is-stop" title="Stop (Esc)" aria-label="Stop" onClick={stop}>
+          <button className="ag-send is-stop" title={tr("Stop (Esc)")} aria-label={tr("Stop")} onClick={stop}>
             <span dangerouslySetInnerHTML={{ __html: STOP_SVG }} />
           </button>
         ) : (
           <button
             className="ag-send"
-            title={creating ? "Start (Return)" : "Send (Return)"}
-            aria-label={creating ? "Start session" : "Send"}
+            title={creating ? tr("Start (Return)") : tr("Send (Return)")}
+            aria-label={creating ? tr("Start session") : tr("Send")}
             onClick={() => send()}
             disabled={(!composer.trim() && !attachments.length) || !!needsSetup}
           >
@@ -2382,7 +2343,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   const contextBar = git && (
     <div className="ag-context">
-      <span className="ag-context__item" title="The agent works in the Space's folder, on this branch">
+      <span className="ag-context__item" title={tr("The agent works in the Space's folder, on this branch")}>
         <LineIcon name="branch" size={13} />
         {git.branch}
       </span>
@@ -2395,12 +2356,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         }}
       >
         <LineIcon name="diff" size={13} />
-        {changedCount ? `${changedCount} changed file${changedCount === 1 ? "" : "s"}` : "No changes"}
+        {changedCount ? tn(changedCount, "{count} changed file", "{count} changed files") : tr("No changes")}
       </button>
       <span className="ag-spacer" />
       <span className="ag-context__hint">
-        <kbd className="mln-kbd">/</kbd> commands <kbd className="mln-kbd">@</kbd> files
-      </span>
+        <kbd className="mln-kbd">/</kbd>{" "}{tr("commands")}{" "}<kbd className="mln-kbd">@</kbd>{" "}{tr("files")}</span>
     </div>
   );
 
@@ -2412,14 +2372,14 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           <header className="mln-bar ag-head">
             {/* The tab's own header already names the session, so this bar is about its state. */}
             <PlatformLogo id={current.adapter} size={16} />
-            <span className="ag-head__title">{activePlatform?.label ?? "Agent"}</span>
+            <span className="ag-head__title">{activePlatform?.label ?? tr("Agent")}</span>
             <span className={`ag-state is-${state}`}>
               {busy ? <Spinner size={11} /> : <span className="ag-state__dot" />}
               {STATE_META[state].label}
               {turnSince && <Elapsed className="ag-state__time" live since={turnSince} />}
             </span>
             {runFolderNote(current) && (
-              <span className="ag-where" title={`This session runs in ${current.cwd}, the folder it was started in, not this Space's folder.`}>
+              <span className="ag-where" title={tr("This session runs in {cwd}, the folder it was started in, not this Space's folder.", { cwd: current.cwd })}>
                 <LineIcon name="folder" size={12} />
                 <span className="ag-where__text">{runFolderNote(current)}</span>
               </span>
@@ -2428,7 +2388,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             <div className="ag-menuwrap">
               <button
                 className={`ag-headbtn ag-ctxbtn ${menuOpen === "usage" ? "is-on" : ""}`}
-                title="Usage: context window, tokens and plan limits"
+                title={tr("Usage: context window, tokens and plan limits")}
                 aria-haspopup="dialog"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -2441,7 +2401,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 <PlanMeter plan={plan} />
               </button>
               {menuOpen === "usage" && (
-                <FitPop className="ag-pop--down ag-pop--usage" align="end" prefer="down" label="Usage">
+                <FitPop className="ag-pop--down ag-pop--usage" align="end" prefer="down" label={tr("Usage")}>
                   <UsagePanel
                     usage={usage}
                     plan={plan}
@@ -2463,21 +2423,19 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             </div>
             <button
               className={`ag-headbtn ${changesOpen ? "is-on" : ""}`}
-              title="Changes in the project"
+              title={tr("Changes in the project")}
               onClick={() => {
                 setChangesFocus(null);
                 setChangesOpen((o) => !o);
               }}
             >
-              <LineIcon name="diff" size={14} />
-              Changes
-              {changedCount > 0 && <span className="ag-count">{changedCount}</span>}
+              <LineIcon name="diff" size={14} />{tr("Changes")}{changedCount > 0 && <span className="ag-count">{changedCount}</span>}
             </button>
             <div className="ag-menuwrap">
               <button
                 className="mln-icon-btn ag-iconbtn"
-                aria-label="More"
-                title="More"
+                aria-label={tr("More")}
+                title={tr("More")}
                 onClick={(e) => {
                   e.stopPropagation();
                   setMenuOpen(menuOpen === "more" ? null : "more");
@@ -2486,28 +2444,24 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 <LineIcon name="more" />
               </button>
               {menuOpen === "more" && (
-                <FitPop className="ag-pop--down" align="end" prefer="down" label="More">
+                <FitPop className="ag-pop--down" align="end" prefer="down" label={tr("More")}>
                   <button
                     className="mln-pop__item"
                     onClick={() => {
                       setMenuOpen(null);
                       newSession();
                     }}
-                  >
-                    New session
-                  </button>
+                  >{tr("New session")}</button>
                   {canFork && (
                     <button
                       className="mln-pop__item"
                       disabled={!thread.thread?.lastTurnStatus}
-                      title="A new session with the conversation up to the last finished reply; this one stays as it is"
+                      title={tr("A new session with the conversation up to the last finished reply; this one stays as it is")}
                       onClick={() => {
                         setMenuOpen(null);
                         forkNow();
                       }}
-                    >
-                      Fork this session
-                    </button>
+                    >{tr("Fork this session")}</button>
                   )}
                   {canCompact && (
                     <button
@@ -2517,9 +2471,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                         setMenuOpen(null);
                         compact();
                       }}
-                    >
-                      Compact the conversation
-                    </button>
+                    >{tr("Compact the conversation")}</button>
                   )}
                   <button
                     className="mln-pop__item"
@@ -2527,23 +2479,19 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                       e.stopPropagation();
                       setMenuOpen("usage");
                     }}
-                  >
-                    Usage
-                  </button>
+                  >{tr("Usage")}</button>
                   <button
                     className="mln-pop__item"
                     onClick={() => {
                       setMenuOpen(null);
                       window.open(toolURL("git", { spaceId }), "_blank");
                     }}
-                  >
-                    Open Source Control
-                  </button>
+                  >{tr("Open Source Control")}</button>
                   {v2 && (current?.adapter === "claude" || current?.adapter === "codex") && (
                     <button
                       className="mln-pop__item"
                       disabled={busy}
-                      title="Close Melon's session so you can carry it on in Claude Code or Codex in a terminal"
+                      title={tr("Close Melon's session so you can carry it on in Claude Code or Codex in a terminal")}
                       onClick={() => {
                         setMenuOpen(null);
                         void handoff("agents.release").then((r) => {
@@ -2551,11 +2499,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                           if (cmd) setResumeCommand(cmd);
                         });
                       }}
-                    >
-                      Continue in terminal
-                    </button>
+                    >{tr("Continue in terminal")}</button>
                   )}
-                  <div className="mln-pop__label">While it works, Return</div>
+                  <div className="mln-pop__label">{tr("While it works, Return")}</div>
                   {(["queue", "steer"] as const).map((m) => (
                     <button
                       key={m}
@@ -2567,8 +2513,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                         setMenuOpen(null);
                       }}
                     >
-                      <span className="ag-pop__title">{m === "queue" ? "Queues the message" : "Steers the turn"}</span>
-                      <span className="ag-pop__desc">{keys("⌘Return")} {m === "queue" ? "steers" : "queues"}</span>
+                      <span className="ag-pop__title">{m === "queue" ? tr("Queues the message") : tr("Steers the turn")}</span>
+                      <span className="ag-pop__desc">{keys("⌘Return")} {m === "queue" ? tr("steers") : tr("queues")}</span>
                       {followUp === m && <LineIcon name="check" size={13} />}
                     </button>
                   ))}
@@ -2580,9 +2526,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                       aria-disabled={spaceRemote}
                       style={spaceRemote ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
                       title={
-                        spaceRemote
-                          ? "Not available in a remote Space: this agent runs on another machine, which can't reach the browser tabs on this Mac."
-                          : "Let this agent use Melon's browser tabs and manage other sessions (MCP). Off by default; it follows this session's permission mode."
+                        spaceRemote ? tr("Not available in a remote Space: this agent runs on another machine, which can't reach the browser tabs on this Mac.") : tr("Let this agent use Melon's browser tabs and manage other sessions (MCP). Off by default; it follows this session's permission mode.")
                       }
                       onClick={() => {
                         if (spaceRemote) return;
@@ -2592,7 +2536,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                         void client.call("agents.setMelonMcp", { runId: activeRun, enabled: next }).catch(() => setMelonMcp(!next));
                       }}
                     >
-                      <span className="ag-pop__title">Browser access (MCP)</span>
+                      <span className="ag-pop__title">{tr("Browser access (MCP)")}</span>
                       <span className={`ag-switch ${melonMcp && !spaceRemote ? "is-on" : ""}`} aria-hidden />
                     </button>
                   )}
@@ -2605,7 +2549,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                       setMenuOpen(null);
                     }}
                   >
-                    <span className="ag-pop__title">Plain text composer</span>
+                    <span className="ag-pop__title">{tr("Plain text composer")}</span>
                     <span className={`ag-switch ${composerMode === "plain" ? "is-on" : ""}`} aria-hidden />
                   </button>
                 </FitPop>
@@ -2618,7 +2562,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         {creating ? (
           <div className="ag-welcome">
             <div className="ag-welcome__inner">
-              <h1 className="ag-welcome__title">What should we work on?</h1>
+              <h1 className="ag-welcome__title">{tr("What should we work on?")}</h1>
               {needsSetup && activePlatform && (
                 <SetupCard
                   platform={activePlatform}
@@ -2639,8 +2583,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               {composerCard}
               {contextBar}
               {runs.length > 0 && (
-                <section className="ag-recent" aria-label="Recent sessions">
-                  <div className="ag-recent__label">Recent</div>
+                <section className="ag-recent" aria-label={tr("Recent sessions")}>
+                  <div className="ag-recent__label">{tr("Recent")}</div>
                   {runs
                     .slice()
                     .sort((a, b) => b.startedAt - a.startedAt)
@@ -2660,7 +2604,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                         <span className="ag-recent__logo">
                           <PlatformLogo id={r.adapter} size={14} />
                         </span>
-                        <span className="ag-recent__title">{r.title || "Untitled session"}</span>
+                        <span className="ag-recent__title">{r.title || tr("Untitled session")}</span>
                         {r.state !== "done" && (
                           <span className={`ag-state is-${r.state}`}>
                             {r.state === "thinking" || r.state === "running" ? (
@@ -2708,7 +2652,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 !creating && activeRun && (sub.mode === "pending" || sub.status === "loading" || sub.status === "error") ? (
                   <ThreadLoading error={sub.status === "error" ? sub.error : null} onRetry={sub.retry} />
                 ) : !busy ? (
-                  <div className="ag-quiet">Send a message to {activePlatform?.label ?? "the agent"}.</div>
+                  <div className="ag-quiet">{tr("Send a message to {agent}.", { agent: activePlatform?.label ?? tr("the agent") })}</div>
                 ) : null
               }
             />
@@ -2846,12 +2790,12 @@ function ChangesPanel(props: {
   }, [client, props.focus, props.spaceId]);
 
   return (
-    <aside className="ag-changes" aria-label="Changes" style={width ? { flexBasis: width, maxWidth: "none" } : undefined}>
+    <aside className="ag-changes" aria-label={tr("Changes")} style={width ? { flexBasis: width, maxWidth: "none" } : undefined}>
       <div
         className="ag-changes__grip"
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize changes"
+        aria-label={tr("Resize changes")}
         onPointerDown={startResize}
         onDoubleClick={() => {
           setWidth(null);
@@ -2877,24 +2821,22 @@ function ChangesPanel(props: {
       ) : (
         <>
           <div className="mln-bar">
-            <span className="ag-changes__title">Changes</span>
+            <span className="ag-changes__title">{tr("Changes")}</span>
             <span className="ag-count">{props.files.length}</span>
             <span className="mln-bar__spacer" />
             {props.onByTurn && (
-              <button className="ag-link" onClick={props.onByTurn} title="What each turn of this session changed">
-                By turn
-              </button>
+              <button className="ag-link" onClick={props.onByTurn} title={tr("What each turn of this session changed")}>{tr("By turn")}</button>
             )}
-            <button className="mln-icon-btn ag-iconbtn" title="Open in Source Control" aria-label="Open in Source Control" onClick={() => openInGit()}>
+            <button className="mln-icon-btn ag-iconbtn" title={tr("Open in Source Control")} aria-label={tr("Open in Source Control")} onClick={() => openInGit()}>
               <LineIcon name="branch" />
             </button>
-            <button className="mln-icon-btn ag-iconbtn" title="Refresh" aria-label="Refresh" onClick={props.onRefresh}>
+            <button className="mln-icon-btn ag-iconbtn" title={tr("Refresh")} aria-label={tr("Refresh")} onClick={props.onRefresh}>
               <LineIcon name="sync" />
             </button>
             <button
               className="mln-icon-btn ag-iconbtn"
-              title="Close"
-              aria-label="Close changes"
+              title={tr("Close")}
+              aria-label={tr("Close changes")}
               onClick={props.onClose}
             >
               <LineIcon name="close" />
@@ -2906,8 +2848,8 @@ function ChangesPanel(props: {
                 <div className="mln-empty__icon">
                   <LineIcon name="check" size={20} />
                 </div>
-                <div className="mln-empty__title">No changes</div>
-                <div className="mln-empty__hint">The working tree matches the last commit.</div>
+                <div className="mln-empty__title">{tr("No changes")}</div>
+                <div className="mln-empty__hint">{tr("The working tree matches the last commit.")}</div>
               </div>
             ) : (
               ordered.map((f, i) => {
@@ -2917,7 +2859,7 @@ function ChangesPanel(props: {
                 return (
                   <div key={f.path}>
                     {(i === 0 || prevMine !== mine) && (
-                      <div className="ag-changes__group">{mine ? "This session" : "Other changes"}</div>
+                      <div className="ag-changes__group">{mine ? tr("This session") : tr("Other changes")}</div>
                     )}
                     <button className="mln-listrow ag-changes__row" onClick={() => props.onFocus(f.path)}>
                       <LineIcon name={fileIconName(f.path)} size={14} />
@@ -2962,7 +2904,7 @@ function CommitBar(props: {
   const mine = props.files.filter((f) => props.sessionPaths.has(f.path));
   const scope = scopeAll || mine.length === 0 ? props.files : mine;
   const names = scope.slice(0, 2).map((f) => baseName(f.path));
-  const suggestion = scope.length ? `Update ${names.join(", ")}${scope.length > 2 ? ` and ${scope.length - 2} more` : ""}` : "";
+  const suggestion = scope.length ? scope.length > 2 ? tr("Update {names} and {count} more", { names: names.join(", "), count: scope.length - 2 }) : tr("Update {names}", { names: names.join(", ") }) : "";
   const ahead = props.status?.ahead ?? 0;
   const branch = props.status?.branch;
   const act = async (name: string, fn: () => Promise<void>) => {
@@ -2987,12 +2929,12 @@ function CommitBar(props: {
             placeholder={suggestion}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            aria-label="Commit message"
+            aria-label={tr("Commit message")}
           />
           <div className="ag-commit__row">
             {mine.length > 0 && mine.length < props.files.length && (
               <button className="ag-link" onClick={() => setScopeAll((x) => !x)}>
-                {scopeAll ? "Only this session" : `Include all ${props.files.length}`}
+                {scopeAll ? tr("Only this session") : tr("Include all {count}", { count: props.files.length })}
               </button>
             )}
             <span className="ag-spacer" />
@@ -3003,11 +2945,11 @@ function CommitBar(props: {
                 void act("commit", async () => {
                   await client.call("git.commit", { spaceId: props.spaceId, message: message.trim() || suggestion, paths: scope.map((f) => f.path), ...(branch ? { expectBranch: branch } : {}) });
                   setMessage("");
-                  setNote({ text: "Committed." });
+                  setNote({ text: tr("Committed.") });
                 })
               }
             >
-              {busy === "commit" ? "Committing…" : `Commit ${scope.length} file${scope.length === 1 ? "" : "s"}`}
+              {busy === "commit" ? tr("Committing…") : tn(scope.length, "Commit {count} file", "Commit {count} files")}
             </button>
           </div>
         </>
@@ -3015,7 +2957,7 @@ function CommitBar(props: {
       {ahead > 0 && (
         <div className="ag-commit__row">
           <span className="ag-quiet">
-            {ahead} commit{ahead === 1 ? "" : "s"} ahead{branch ? ` on ${branch}` : ""}
+            {tn(ahead, "{count} commit ahead", "{count} commits ahead")}{branch ? ` ${tr("on {branch}", { branch })}` : ""}
           </span>
           <span className="ag-spacer" />
           <button
@@ -3023,25 +2965,25 @@ function CommitBar(props: {
             disabled={busy != null}
             onClick={() => void act("push", async () => {
               await client.call("git.push", { spaceId: props.spaceId });
-              setNote({ text: "Pushed." });
+              setNote({ text: tr("Pushed.") });
             })}
           >
-            {busy === "push" ? "Pushing…" : "Push"}
+            {busy === "push" ? tr("Pushing…") : tr("Push")}
           </button>
           <button
             className="mln-btn mln-btn--ghost"
             disabled={busy != null}
-            title="Push, then open a pull request with GitHub's gh"
+            title={tr("Push, then open a pull request with GitHub's gh")}
             onClick={() =>
               void act("pr", async () => {
                 await client.call("git.push", { spaceId: props.spaceId });
                 const log = (await client.call("git.log", { spaceId: props.spaceId, limit: 1 })) as Array<{ subject: string }>;
-                const pr = (await client.call("git.prCreate", { spaceId: props.spaceId, title: log[0]?.subject ?? branch ?? "Changes" })) as { url: string; number: number };
-                setNote({ text: `Opened PR #${pr.number}`, url: pr.url });
+                const pr = (await client.call("git.prCreate", { spaceId: props.spaceId, title: log[0]?.subject ?? branch ?? tr("Changes") })) as { url: string; number: number };
+                setNote({ text: tr("Opened PR #{number}", { number: pr.number }), url: pr.url });
               })
             }
           >
-            {busy === "pr" ? "Opening…" : "Open PR"}
+            {busy === "pr" ? tr("Opening…") : tr("Open PR")}
           </button>
         </div>
       )}
@@ -3051,9 +2993,7 @@ function CommitBar(props: {
           {note.url && (
             <>
               {" "}
-              <a href={note.url} target="_blank" rel="noreferrer">
-                View
-              </a>
+              <a href={note.url} target="_blank" rel="noreferrer">{tr("View")}</a>
             </>
           )}
         </div>
@@ -3065,8 +3005,8 @@ function CommitBar(props: {
 
 /** A model id the list doesn't name, made readable ("claude-opus-5-5" → "Opus 5.5"). */
 function prettyModelId(id: string | undefined): string {
-  if (!id) return "Model";
-  if (id === "default") return "Default";
+  if (!id) return tr("Model");
+  if (id === "default") return tr("Default");
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/i.exec(id);
   if (m) return `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}${m[3] ? "." + m[3] : ""}`;
   return id;
@@ -3091,64 +3031,49 @@ function SetupCard(props: {
         <div className="ag-setup__row">
           <PlatformLogo id={pl.id} size={20} />
           <div className="ag-setup__text">
-            <div className="ag-setup__title">{pl.label} isn't installed</div>
+            <div className="ag-setup__title">{tr("{label} isn't installed", { label: pl.label })}</div>
             {pl.installHint && <code className="ag-setup__cmd">{pl.installHint}</code>}
             {!pl.installHint && (own.error ?? pl.health?.message) && <div className="ag-setup__hint">{own.error ?? pl.health?.message}</div>}
           </div>
           {pl.managedInstall && (
-            <button className="mln-btn mln-btn--primary" title="Downloads Google's runtime" disabled={own.busy === "install"} onClick={() => own.run(pl.id, "install")}>
-              {own.busy === "install" ? "Installing…" : "Install"}
+            <button className="mln-btn mln-btn--primary" title={tr("Downloads Google's runtime")} disabled={own.busy === "install"} onClick={() => own.run(pl.id, "install")}>
+              {own.busy === "install" ? tr("Installing…") : tr("Install")}
             </button>
           )}
           {pl.installHint && (
             <button
               className="mln-btn mln-btn--primary"
-              title={pl.authHint ? `Runs ${pl.installHint}, then ${pl.authHint}` : `Runs ${pl.installHint}`}
+              title={pl.authHint ? tr("Runs {installHint}, then {authHint}", { installHint: pl.installHint, authHint: pl.authHint }) : tr("Runs {installHint}", { installHint: pl.installHint })}
               onClick={() => runInTerminal(installAndSignIn(pl))}
             >
-              {pl.auth === "oauth" && pl.authHint ? "Install and Sign In" : "Install in Terminal"}
+              {pl.auth === "oauth" && pl.authHint ? tr("Install and Sign In") : tr("Install in Terminal")}
             </button>
           )}
-          <button className="mln-btn mln-btn--ghost" onClick={props.onRecheck}>
-            Check again
-          </button>
+          <button className="mln-btn mln-btn--ghost" onClick={props.onRecheck}>{tr("Check again")}</button>
         </div>
       ) : (
         <div className="ag-setup__row">
           <PlatformLogo id={pl.id} size={20} />
           <div className="ag-setup__text">
-            <div className="ag-setup__title">{pl.label} needs a sign-in</div>
+            <div className="ag-setup__title">{tr("{label} needs a sign-in", { label: pl.label })}</div>
             <div className="ag-setup__hint">
-              {own.error ??
-                (pl.auth === "browser"
-                  ? `Sign in with your ${SUBSCRIPTION[pl.id] ?? pl.label} account (a paid plan is needed), or paste an API key below.`
-                  : pl.auth === "oauth" && !pl.apiKeyEnv
-                    ? (pl.health?.message ?? `Sign in with your ${SUBSCRIPTION[pl.id] ?? pl.label} account.`)
-                    : pl.auth === "oauth"
-                      ? `Sign in with your ${SUBSCRIPTION[pl.id] ?? pl.label} account (a subscription works), or paste an API key below.`
-                      : "Paste an API key below, or sign in from the terminal.")}
+              {own.error ?? (pl.auth === "browser" ? tr("Sign in with your {value} account (a paid plan is needed), or paste an API key below.", { value: SUBSCRIPTION[pl.id] ?? pl.label }) : pl.auth === "oauth" && !pl.apiKeyEnv ? (pl.health?.message ?? tr("Sign in with your {value} account.", { value: SUBSCRIPTION[pl.id] ?? pl.label })) : pl.auth === "oauth" ? tr("Sign in with your {value} account (a subscription works), or paste an API key below.", { value: SUBSCRIPTION[pl.id] ?? pl.label }) : tr("Paste an API key below, or sign in from the terminal."))}
             </div>
           </div>
           {pl.auth === "browser" ? (
-            <button className="mln-btn mln-btn--primary" disabled={own.busy === "signIn"} onClick={() => own.run(pl.id, "signIn")}>
-              Sign In
-            </button>
+            <button className="mln-btn mln-btn--primary" disabled={own.busy === "signIn"} onClick={() => own.run(pl.id, "signIn")}>{tr("Sign In")}</button>
           ) : (
             pl.authHint && (
-              <button className="mln-btn mln-btn--primary" onClick={() => runInTerminal(pl.authHint!)}>
-                Sign In
-              </button>
+              <button className="mln-btn mln-btn--primary" onClick={() => runInTerminal(pl.authHint!)}>{tr("Sign In")}</button>
             )
           )}
           {pl.docsUrl && (
-            <a className="ag-link" href={pl.docsUrl} target="_blank" rel="noreferrer">
-              Docs
-            </a>
+            <a className="ag-link" href={pl.docsUrl} target="_blank" rel="noreferrer">{tr("Docs")}</a>
           )}
         </div>
       )}
       {pl.apiKeyEnv && (
-        <SecretField envName={pl.apiKeyEnv} label={/Mac/.test(navigator.userAgent) ? "Stored in your Keychain as" : "Stored encrypted on this computer as"} onChanged={props.onKeyChanged} />
+        <SecretField envName={pl.apiKeyEnv} label={/Mac/.test(navigator.userAgent) ? tr("Stored in your Keychain as") : tr("Stored encrypted on this computer as")} onChanged={props.onKeyChanged} />
       )}
     </div>
   );
@@ -3157,7 +3082,7 @@ function SetupCard(props: {
 /** Latest-turn input tokens ≈ current context size, as a small ring that turns amber past 80%. */
 function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number; ctx?: number }; window: number }): ReactNode {
   const used = usage?.ctx ?? 0;
-  if (!usage || !used) return <span className="ag-ctx">Usage</span>;
+  if (!usage || !used) return <span className="ag-ctx">{tr("Usage")}</span>;
   const pct = Math.min(100, Math.round((used / win) * 100));
   const r = 6.5;
   const c = 2 * Math.PI * r;
@@ -3186,28 +3111,28 @@ function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number; 
 
 const LIMIT_NAMES: Record<string, string> = {
   five_hour: "5-hour limit",
-  seven_day: "Weekly limit",
-  seven_day_opus: "Weekly · Opus",
-  seven_day_sonnet: "Weekly · Sonnet",
-  monthly: "Monthly limit",
-  primary: "Usage limit",
-  secondary: "Usage limit",
+  seven_day: tr("Weekly limit"),
+  seven_day_opus: tr("Weekly · Opus"),
+  seven_day_sonnet: tr("Weekly · Sonnet"),
+  monthly: tr("Monthly limit"),
+  primary: tr("Usage limit"),
+  secondary: tr("Usage limit"),
 };
 const resetIn = (at: number): string => {
   const d = at - Date.now();
-  if (d <= 0) return "Resets now";
-  if (d < 3_600_000) return `Resets in ${Math.max(1, Math.round(d / 60_000))} min`;
-  if (d < 86_400_000) return `Resets at ${new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
-  return `Resets ${new Date(at).toLocaleDateString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
+  if (d <= 0) return tr("Resets now");
+  if (d < 3_600_000) return tr("Resets in {value} min", { value: Math.max(1, Math.round(d / 60_000)) });
+  if (d < 86_400_000) return tr("Resets at {value}", { value: new Date(at).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) });
+  return tr("Resets {value}", { value: new Date(at).toLocaleDateString(locale(), { weekday: "short", hour: "numeric", minute: "2-digit" }) });
 };
 /** "Updated just now" / "Updated 12 min ago" / "Updated at 3:40 PM": when the plan's usage was last reported. */
 const reportedAgo = (at: number): string => {
   const d = Date.now() - at;
-  if (d < 60_000) return "Updated just now";
-  if (d < 3_600_000) return `Updated ${Math.round(d / 60_000)} min ago`;
-  return `Updated ${new Date(at).toLocaleString([], d < 86_400_000 ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
+  if (d < 60_000) return tr("Updated just now");
+  if (d < 3_600_000) return tr("Updated {value} min ago", { value: Math.round(d / 60_000) });
+  return tr("Updated {value}", { value: new Date(at).toLocaleString(locale(), d < 86_400_000 ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }) });
 };
-const SHORT_NAMES: Record<string, string> = { five_hour: "5h", primary: "5h", seven_day: "Week", secondary: "Week", monthly: "Month" };
+const SHORT_NAMES: Record<string, string> = { five_hour: "5h", primary: "5h", seven_day: tr("Week"), secondary: tr("Week"), monthly: tr("Month") };
 /**
  * The plan's 5-hour and weekly usage beside the context ring, as two small bars ("5h 42%", "Week 18%"). Only windows
  * the provider reported; nothing at all when it reported none (API keys, providers without plans, before a session).
@@ -3270,16 +3195,16 @@ function UsagePanel(props: {
   const ctxPct = u?.ctx ? Math.min(100, Math.round((u.ctx / props.window) * 100)) : null;
   return (
     <div className="ag-usagep">
-      <div className="mln-pop__label">Context window</div>
+      <div className="mln-pop__label">{tr("Context window")}</div>
       {ctxPct == null ? (
-        <div className="ag-usagep__row ag-usagep__muted">Shows after the first reply.</div>
+        <div className="ag-usagep__row ag-usagep__muted">{tr("Shows after the first reply.")}</div>
       ) : (
-        <div className="ag-usagep__row" title={`${u!.ctx!.toLocaleString()} of ${props.window.toLocaleString()} tokens`}>
+        <div className="ag-usagep__row" title={tr("{value} of {value2} tokens", { value: u!.ctx!.toLocaleString(locale()), value2: props.window.toLocaleString(locale()) })}>
           <span className="ag-usagep__main">
             <span>
               {kfmt(u!.ctx!)} / {kfmt(props.window)}
             </span>
-            <span className="ag-usagep__dim">{ctxPct}% used</span>
+            <span className="ag-usagep__dim">{tr("{ctxPct}% used", { ctxPct })}</span>
           </span>
           <UsageBar pct={ctxPct} />
         </div>
@@ -3298,27 +3223,27 @@ function UsagePanel(props: {
       ) : null}
       {u && (u.i > 0 || u.o > 0) && (
         <>
-          <div className="mln-pop__label">This session</div>
+          <div className="mln-pop__label">{tr("This session")}</div>
           <div className="ag-usagep__grid">
-            <span>Input</span>
+            <span>{tr("Input")}</span>
             <span>{kfmt(u.i)}</span>
             {u.cached ? (
               <>
-                <span className="ag-usagep__dim">from cache</span>
+                <span className="ag-usagep__dim">{tr("from cache")}</span>
                 <span className="ag-usagep__dim">{kfmt(u.cached)}</span>
               </>
             ) : null}
-            <span>Output</span>
+            <span>{tr("Output")}</span>
             <span>{kfmt(u.o)}</span>
             {u.reasoning ? (
               <>
-                <span className="ag-usagep__dim">reasoning</span>
+                <span className="ag-usagep__dim">{tr("reasoning")}</span>
                 <span className="ag-usagep__dim">{kfmt(u.reasoning)}</span>
               </>
             ) : null}
             {props.platform === "claude" && props.apiKey && u.cost != null && (
               <>
-                <span>Cost</span>
+                <span>{tr("Cost")}</span>
                 <span>${u.cost.toFixed(2)}</span>
               </>
             )}
@@ -3328,13 +3253,13 @@ function UsagePanel(props: {
       {hasPlan && (
         <>
           <div className="ag-usagep__head">
-            <span className="mln-pop__label">{props.platform === "codex" ? "ChatGPT plan" : "Claude plan"}</span>
+            <span className="mln-pop__label">{props.platform === "codex" ? tr("ChatGPT plan") : tr("Claude plan")}</span>
             {props.onRefresh && (
               <button
                 type="button"
                 className={`ag-usagep__refresh ${props.refreshing ? "is-busy" : ""}`}
-                title={props.refreshing ? "Refreshing usage…" : props.canRefresh === false ? "Can't refresh while disconnected" : "Refresh usage"}
-                aria-label="Refresh usage"
+                title={props.refreshing ? tr("Refreshing usage…") : props.canRefresh === false ? tr("Can't refresh while disconnected") : tr("Refresh usage")}
+                aria-label={tr("Refresh usage")}
                 aria-busy={props.refreshing || undefined}
                 disabled={props.refreshing || props.canRefresh === false}
                 onClick={(e) => {
@@ -3347,16 +3272,16 @@ function UsagePanel(props: {
             )}
           </div>
           {props.plan.length === 0 && (
-            <div className="ag-usagep__row ag-usagep__muted">{props.refreshing ? "Checking usage…" : "Shows after the first reply."}</div>
+            <div className="ag-usagep__row ag-usagep__muted">{props.refreshing ? tr("Checking usage…") : tr("Shows after the first reply.")}</div>
           )}
           {props.plan.map((l) => {
             const w = l.window;
             const pct = Math.round(l.used * 100);
             return (
-              <div key={w} className="ag-usagep__row" title={l.at ? `Reported ${new Date(l.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : undefined}>
+              <div key={w} className="ag-usagep__row" title={l.at ? tr("Reported {value}", { value: new Date(l.at).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) }) : undefined}>
                 <span className="ag-usagep__main">
                   <span>{LIMIT_NAMES[w] ?? w.replace(/_/g, " ")}</span>
-                  <span className="ag-usagep__dim">{pct}% used</span>
+                  <span className="ag-usagep__dim">{tr("{pct}% used", { pct })}</span>
                 </span>
                 <UsageBar pct={pct} />
                 {l.resetsAt ? <span className="ag-usagep__dim ag-usagep__sub">{resetIn(l.resetsAt)}</span> : null}
@@ -3368,9 +3293,7 @@ function UsagePanel(props: {
         </>
       )}
       {props.canCompact && (
-        <button className="mln-pop__item ag-usagep__compact" onClick={props.onCompact}>
-          Compact the conversation
-          <span className="ag-pop__desc">Summarise it to free up context</span>
+        <button className="mln-pop__item ag-usagep__compact" onClick={props.onCompact}>{tr("Compact the conversation")}<span className="ag-pop__desc">{tr("Summarise it to free up context")}</span>
         </button>
       )}
     </div>
@@ -3423,7 +3346,7 @@ function SecretField({
       setValue("");
       onChanged?.();
     } catch (e) {
-      setError(`Couldn't save the key: ${(e as Error).message}`);
+      setError(tr("Couldn't save the key: {message}", { message: (e as Error).message }));
     } finally {
       setBusy(false);
     }
@@ -3436,7 +3359,7 @@ function SecretField({
       setSaved(false);
       onChanged?.();
     } catch (e) {
-      setError(`Couldn't remove the key: ${(e as Error).message}`);
+      setError(tr("Couldn't remove the key: {message}", { message: (e as Error).message }));
     } finally {
       setBusy(false);
     }
@@ -3449,9 +3372,7 @@ function SecretField({
           <>
             {" "}
             ·{" "}
-            <a href={keyHelpURL(envName)!} target="_blank" rel="noreferrer">
-              Get your key
-            </a>
+            <a href={keyHelpURL(envName)!} target="_blank" rel="noreferrer">{tr("Get your key")}</a>
           </>
         )}
       </span>
@@ -3460,27 +3381,23 @@ function SecretField({
         type="password"
         autoComplete="off"
         spellCheck={false}
-        placeholder={saved ? "Saved. Paste a new key to replace it" : "Paste API key"}
+        placeholder={saved ? tr("Saved. Paste a new key to replace it") : tr("Paste API key")}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") void save();
         }}
       />
-      <button className="agent-onboard-btn" disabled={busy || !value.trim()} onClick={() => void save()}>
-        Save
-      </button>
+      <button className="agent-onboard-btn" disabled={busy || !value.trim()} onClick={() => void save()}>{tr("Save")}</button>
       {saved && (
-        <button className="agent-onboard-btn ghost" disabled={busy} onClick={() => void remove()}>
-          Remove
-        </button>
+        <button className="agent-onboard-btn ghost" disabled={busy} onClick={() => void remove()}>{tr("Remove")}</button>
       )}
       {error ? (
         <span className="agent-secret-err" role="alert">
           {error}
         </span>
       ) : (
-        saved && !value && <span className="agent-secret-ok">Saved</span>
+        saved && !value && <span className="agent-secret-ok">{tr("Saved")}</span>
       )}
     </div>
   );
@@ -3496,7 +3413,7 @@ ${folderChoiceCss}
 .ag-column{width:100%;max-width:760px;margin:0 auto;padding:0 24px;box-sizing:border-box}
 
 /* header */
-.ag-head{gap:9px;padding:0 10px 0 14px}
+.ag-head{gap:9px;padding-block: 0 0; padding-inline: 14px 10px}
 .ag-head__title{font-weight:600;font-size:13px;min-width:0;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ag-state{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--text-muted);white-space:nowrap}
 .ag-state__dot{width:7px;height:7px;border-radius:50%;background:currentColor}
@@ -3515,7 +3432,7 @@ ${folderChoiceCss}
 .ag-ctx svg{color:var(--accent-text)}
 .ag-ctx.is-warn,.ag-ctx.is-warn svg{color:var(--warning)}
 .ag-ctxbtn{padding:0 8px;gap:10px}
-.ag-plan{display:inline-flex;align-items:center;gap:8px;padding-left:10px;border-left:1px solid var(--border-subtle);font:500 11.5px/1 var(--font-ui);color:var(--text-muted);font-variant-numeric:tabular-nums}
+.ag-plan{display:inline-flex;align-items:center;gap:8px;padding-inline-start:10px;border-inline-start:1px solid var(--border-subtle);font:500 11.5px/1 var(--font-ui);color:var(--text-muted);font-variant-numeric:tabular-nums}
 .ag-plan__w{display:inline-flex;align-items:center;gap:4px}
 .ag-plan__name{color:var(--text-faint)}
 .ag-plan__bar{display:block;width:22px;height:4px;border-radius:2px;background:var(--bg-active);overflow:hidden}
@@ -3533,8 +3450,8 @@ ${folderChoiceCss}
 .ag-usagep__muted{color:var(--text-faint);font-size:12px}
 .ag-usagep__sub{font-size:11.5px}
 .ag-usagep__grid{display:grid;grid-template-columns:1fr auto;gap:3px 12px;padding:2px 9px 6px;font-variant-numeric:tabular-nums}
-.ag-usagep__grid>span:nth-child(even){text-align:right}
-.ag-usagep__head{display:flex;align-items:center;justify-content:space-between;padding-right:4px}
+.ag-usagep__grid>span:nth-child(even){text-align: end}
+.ag-usagep__head{display:flex;align-items:center;justify-content:space-between;padding-inline-end:4px}
 .ag-usagep__refresh{display:inline-grid;place-items:center;width:26px;height:26px;margin:2px 0 -2px;border:0;border-radius:7px;background:transparent;color:var(--text-faint);cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease),opacity var(--dur) var(--ease)}
 .ag-usagep__refresh:hover:not(:disabled){background:var(--bg-hover);color:var(--text)}
 .ag-usagep__refresh:active:not(:disabled){background:var(--bg-active)}
@@ -3554,23 +3471,23 @@ ${folderChoiceCss}
 .ag-log{flex:1;min-height:0;overflow-y:auto;padding:28px 0 12px;scroll-behavior:auto}
 .ag-turn{display:flex;flex-direction:column;gap:14px;padding-bottom:26px}
 .ag-quiet{color:var(--text-faint);text-align:center;padding:48px 0}
-.ag-user{position:relative;display:flex;flex-direction:column;align-items:flex-end;gap:6px;padding-left:48px}
+.ag-user{position:relative;display:flex;flex-direction:column;align-items:flex-end;gap:6px;padding-inline-start:48px}
 .ag-user__images{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 .ag-imgs{display:flex;flex-wrap:wrap;gap:6px}
 .ag-img{display:inline-flex;max-width:min(100%,360px);padding:0;border:0;background:none;border-radius:10px;overflow:hidden;cursor:zoom-in;box-shadow:inset 0 0 0 .5px var(--border),var(--shadow-sm)}
 .ag-img img{display:block;max-height:192px;min-width:96px;max-width:100%;object-fit:cover}
 .ag-img--wait{width:120px;height:96px;background:var(--bg-raised);cursor:default}
 .ag-img--missing{align-items:center;gap:6px;font-size:12px;color:var(--text-faint);padding:6px 10px;background:var(--bg-raised);cursor:default}
-.ag-step__images{padding:4px 0 6px 26px}
+.ag-step__images{padding-block: 4px 6px; padding-inline: 26px 0}
 .ag-step__images .ag-img{max-width:min(100%,420px)}
 .ag-step__images .ag-img img{max-height:240px}
-.ag-work__images{padding:2px 0 8px 26px}
+.ag-work__images{padding-block: 2px 8px; padding-inline: 26px 0}
 .ag-work__images .ag-img img{max-height:120px;min-width:72px}
 .ag-say__images{margin-top:8px}
 .ag-say__images .ag-img{max-width:min(100%,300px)}
 .ag-say__images .ag-img img{max-height:160px}
 .ag-attach img{cursor:zoom-in}
-.ag-attach__progress{position:absolute;left:5px;right:5px;bottom:5px;height:4px;border-radius:2px;background:rgba(0,0,0,.35);overflow:hidden}
+.ag-attach__progress{position:absolute;inset-inline-start:5px;inset-inline-end:5px;bottom:5px;height:4px;border-radius:2px;background:rgba(0,0,0,.35);overflow:hidden}
 .ag-attach__progress>span{display:block;height:100%;background:var(--accent);border-radius:2px;transition:width .2s var(--ease)}
 .ag-attach.is-failed{box-shadow:inset 0 0 0 1.5px var(--danger,#e5534b)}
 .ag-attach__failed{position:absolute;inset:0;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 55%,transparent)}
@@ -3583,9 +3500,9 @@ ${folderChoiceCss}
 .ag-lightbox__nav,.ag-lightbox__close{position:absolute;display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:50%;background:rgba(255,255,255,.12);color:#fff;cursor:default}
 .ag-lightbox__nav:hover:not(:disabled),.ag-lightbox__close:hover{background:rgba(255,255,255,.22)}
 .ag-lightbox__nav:disabled{opacity:.3}
-.ag-lightbox__nav.is-prev{left:18px;top:50%;transform:translateY(-50%) rotate(180deg)}
-.ag-lightbox__nav.is-next{right:18px;top:50%;transform:translateY(-50%)}
-.ag-lightbox__close{top:16px;right:16px}
+.ag-lightbox__nav.is-prev{inset-inline-start:18px;top:50%;transform:translateY(-50%) rotate(180deg)}
+.ag-lightbox__nav.is-next{inset-inline-end:18px;top:50%;transform:translateY(-50%)}
+.ag-lightbox__close{top:16px;inset-inline-end:16px}
 .ag-lightbox__count{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);font-size:12px;color:rgba(255,255,255,.75);font-variant-numeric:tabular-nums}
 .ag-user__bubble{max-width:100%;background:var(--bg-raised);border-radius:16px 16px 5px 16px;padding:9px 14px;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:inset 0 0 0 .5px var(--border)}
 .ag-say{position:relative}
@@ -3593,7 +3510,7 @@ ${folderChoiceCss}
 .ag-prose>:first-child{margin-top:0}.ag-prose>:last-child{margin-bottom:0}
 .ag-prose p{margin:.5em 0}
 .ag-prose h1,.ag-prose h2,.ag-prose h3{font-size:14px;font-weight:650;margin:1.1em 0 .4em}
-.ag-prose ul,.ag-prose ol{margin:.4em 0;padding-left:1.4em}
+.ag-prose ul,.ag-prose ol{margin:.4em 0;padding-inline-start:1.4em}
 .ag-prose li{margin:.15em 0}
 .ag-prose a{color:var(--accent-text);text-decoration:none}
 .ag-prose a:hover{text-decoration:underline}
@@ -3602,13 +3519,13 @@ ${folderChoiceCss}
 .ag-prose :not(pre)>code:hover{box-shadow:inset 0 0 0 1px var(--accent-line)}
 .ag-prose pre{background:var(--bg-sunken);border-radius:10px;padding:11px 13px;overflow:auto;box-shadow:inset 0 0 0 .5px var(--border-subtle)}
 .ag-prose pre code{background:none;padding:0;cursor:text}
-.ag-prose blockquote{margin:.5em 0;padding-left:12px;border-left:2px solid var(--border-strong);color:var(--text-muted)}
+.ag-prose blockquote{margin:.5em 0;padding-inline-start:12px;border-inline-start:2px solid var(--border-strong);color:var(--text-muted)}
 .ag-prose table{border-collapse:collapse;margin:0}
 .ag-prose .ag-table{max-width:100%;overflow-x:auto;margin:.5em 0}
 .ag-prose img{max-width:min(100%,30rem);max-height:30rem;border-radius:8px;cursor:zoom-in}
 .ag-prose .ag-img--missing{display:inline-flex}
 .ag-pre{position:relative}
-.ag-codecopy{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:7px;color:var(--text-muted);background:var(--bg-raised);box-shadow:inset 0 0 0 .5px var(--border);opacity:0;transition:opacity .12s,color .12s,background-color .12s;cursor:default}.ag-codecopy:hover{color:var(--text)}.ag-codecopy.is-copied{opacity:1;color:var(--accent,#2f9e6a)}
+.ag-codecopy{position:absolute;top:6px;inset-inline-end:6px;display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:7px;color:var(--text-muted);background:var(--bg-raised);box-shadow:inset 0 0 0 .5px var(--border);opacity:0;transition:opacity .12s,color .12s,background-color .12s;cursor:default}.ag-codecopy:hover{color:var(--text)}.ag-codecopy.is-copied{opacity:1;color:var(--accent,#2f9e6a)}
 .ag-pre:hover .ag-codecopy,.ag-codecopy:focus-visible{opacity:1}
 .ag-mermaid.is-drawn{display:flex;justify-content:center;padding:10px;border-radius:10px;background:var(--bg-sunken);overflow-x:auto}
 .ag-mermaid.is-drawn svg{max-width:100%;height:auto}
@@ -3623,7 +3540,7 @@ ${folderChoiceCss}
 .hljs-variable,.hljs-template-variable,.hljs-subst{color:var(--warning)}
 .ag-prose .hljs-meta,.ag-code .hljs-meta{font-style:normal}
 .ag-prose th,.ag-prose td{border:1px solid var(--border);padding:4px 9px}
-.ag-caret{display:inline-block;width:7px;height:15px;margin-left:2px;vertical-align:text-bottom;border-radius:2px;background:var(--accent);animation:ag-blink 1s steps(2) infinite}
+.ag-caret{display:inline-block;width:7px;height:15px;margin-inline-start:2px;vertical-align:text-bottom;border-radius:2px;background:var(--accent);animation:ag-blink 1s steps(2) infinite}
 @keyframes ag-blink{50%{opacity:0}}
 .ag-fail{align-self:stretch;display:flex;align-items:center;gap:12px;background:var(--bg-raised);border:1px solid color-mix(in srgb,var(--danger) 35%,transparent);border-radius:10px;padding:10px 12px;font-size:12.5px}
 .ag-fail__body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
@@ -3631,36 +3548,36 @@ ${folderChoiceCss}
 .ag-fail__detail{color:var(--text-muted);font-size:11.5px;font-family:var(--font-mono);overflow-wrap:anywhere}
 .ag-fail__btn{flex:none}
 .ag-notice{align-self:center;color:var(--text-muted);font-size:12px;background:var(--bg-raised);border-radius:8px;padding:5px 11px}
-.ag-copy{position:absolute;top:-4px;right:-30px;width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--text-faint);opacity:0;cursor:default;transition:opacity var(--dur) var(--ease),background var(--dur) var(--ease)}
+.ag-copy{position:absolute;top:-4px;inset-inline-end:-30px;width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--text-faint);opacity:0;cursor:default;transition:opacity var(--dur) var(--ease),background var(--dur) var(--ease)}
 .ag-copy:hover{background:var(--bg-hover);color:var(--text)}
 .ag-copy>span{display:grid;place-items:center;line-height:0}
 .ag-copy svg{display:block}
 .ag-say:hover .ag-copy,.ag-user:hover .ag-copy,.ag-codewrap:hover .ag-copy,.ag-copy:focus-visible{opacity:1}
 /* Under the bubble at its right edge, like T3 and ChatGPT: space kept so nothing shifts when it appears. */
-.ag-copy--user{position:static;align-self:flex-end;width:22px;height:22px;margin:-2px 2px 0 0}
-.ag-copy--code{top:6px;right:6px;background:var(--bg-raised)}
+.ag-copy--user{position:static;align-self:flex-end;width:22px;height:22px;margin-block: -2px 0; margin-inline: 0 2px}
+.ag-copy--code{top:6px;inset-inline-end:6px;background:var(--bg-raised)}
 .ag-copied{font-size:10.5px;font-weight:600;color:var(--success)}
 
 /* work log */
 .ag-work{display:flex;flex-direction:column;align-self:stretch}
-.ag-work__head{display:inline-flex;align-items:center;gap:7px;align-self:flex-start;max-width:100%;height:26px;padding:0 8px 0 4px;margin-left:-4px;border:0;border-radius:7px;background:transparent;color:var(--text-muted);font:500 12.5px/1 var(--font-ui);cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
+.ag-work__head{display:inline-flex;align-items:center;gap:7px;align-self:flex-start;max-width:100%;height:26px;padding-block: 0 0; padding-inline: 4px 8px;margin-inline-start:-4px;border:0;border-radius:7px;background:transparent;color:var(--text-muted);font:500 12.5px/1 var(--font-ui);cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
 .ag-work__head:hover{background:var(--bg-hover);color:var(--text)}
 .ag-work__chev{display:inline-flex;transition:transform .16s var(--ease)}
 .ag-work__chev.is-open{transform:rotate(90deg)}
 .ag-work__summary{display:inline-flex;gap:8px;align-items:baseline;min-width:0;overflow:hidden;white-space:nowrap}
 .ag-work__verbs{color:var(--text-faint);font-weight:400;overflow:hidden;text-overflow:ellipsis}
 .ag-work__failed{color:var(--danger);font-weight:500}
-.ag-work__list{display:flex;flex-direction:column;margin:4px 0 0 9px;padding-left:12px;border-left:1px solid var(--border-subtle);animation:ag-in .16s var(--ease)}
+.ag-work__list{display:flex;flex-direction:column;margin-block: 4px 0; margin-inline: 9px 0;padding-inline-start:12px;border-inline-start:1px solid var(--border-subtle);animation:ag-in .16s var(--ease)}
 @keyframes ag-in{from{opacity:0;transform:translateY(-2px)}}
-.ag-step__row{display:flex;align-items:center;gap:8px;width:100%;min-height:26px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:var(--text);font:12.5px/1.3 var(--font-ui);text-align:left;cursor:default}
+.ag-step__row{display:flex;align-items:center;gap:8px;width:100%;min-height:26px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:var(--text);font:12.5px/1.3 var(--font-ui);text-align: start;cursor:default}
 .ag-step__row:hover{background:var(--bg-hover)}
 .ag-step__ic{display:inline-flex;width:14px;justify-content:center;color:var(--text-muted);flex:none}
 .ag-step.is-error .ag-step__ic{color:var(--danger)}
 .ag-step__verb{font-weight:500;flex:none}
 .ag-step__target{color:var(--text-muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ag-step__target.is-mono{font:11.5px var(--font-mono)}
-.ag-step__err{color:var(--danger);font-size:11.5px;margin-left:auto}
-.ag-step__body{display:flex;flex-direction:column;gap:6px;padding:4px 6px 8px 28px}
+.ag-step__err{color:var(--danger);font-size:11.5px;margin-inline-start:auto}
+.ag-step__body{display:flex;flex-direction:column;gap:6px;padding-block: 4px 8px; padding-inline: 28px 6px}
 .ag-codewrap{position:relative}
 .ag-code{margin:0;background:var(--bg-sunken);border-radius:8px;padding:8px 11px;overflow:auto;max-height:260px;font:11.5px/1.55 var(--font-mono);color:var(--text);white-space:pre}
 .ag-code--result{color:var(--text-muted)}
@@ -3674,7 +3591,7 @@ ${folderChoiceCss}
 .ag-approve__ic{color:var(--warning);display:inline-flex;margin-top:2px}
 .ag-approve__q{line-height:1.45}
 .ag-approve__target{font:12px var(--font-mono);color:var(--text-muted);overflow-wrap:anywhere}
-.ag-approve__more{align-self:flex-start;margin-left:22px}
+.ag-approve__more{align-self:flex-start;margin-inline-start:22px}
 .ag-link--danger{color:var(--danger,#d33)}
 .ag-commit{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-top:1px solid var(--border)}
 .ag-commit__row{display:flex;align-items:center;gap:8px}
@@ -3689,7 +3606,7 @@ ${folderChoiceCss}
 .ag-ask__h{font-size:12px;font-weight:600;color:var(--text-muted)}
 .ag-ask__t{font-weight:600}
 .ag-ask__opts{display:flex;flex-direction:column;gap:6px}
-.ag-ask__opt{display:flex;flex-direction:column;gap:2px;text-align:left;padding:8px 10px;border-radius:9px;border:0;background:var(--bg-sunken);color:var(--text);box-shadow:inset 0 0 0 1px var(--border);cursor:pointer}
+.ag-ask__opt{display:flex;flex-direction:column;gap:2px;text-align: start;padding:8px 10px;border-radius:9px;border:0;background:var(--bg-sunken);color:var(--text);box-shadow:inset 0 0 0 1px var(--border);cursor:pointer}
 .ag-ask__opt:hover{background:color-mix(in srgb,var(--accent) 8%,var(--bg-sunken))}
 .ag-ask__opt.is-on{box-shadow:inset 0 0 0 1.5px var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--bg-sunken))}
 .ag-ask__d{font-size:12px;color:var(--text-muted)}
@@ -3697,18 +3614,18 @@ ${folderChoiceCss}
 .ag-ask__other:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--accent)}
 .ag-thoughtstep .ag-step__ic{color:var(--text-faint)}
 .ag-thoughtstep__preview{font-style:italic}
-.ag-thoughtstep__body{padding:2px 0 6px 26px;color:var(--text-muted);font-size:12.5px}
+.ag-thoughtstep__body{padding-block: 2px 6px; padding-inline: 26px 0;color:var(--text-muted);font-size:12.5px}
 .ag-approve__actions{display:flex;justify-content:flex-end;gap:8px}
 
 /* files changed in a turn */
 .ag-files{border-radius:12px;box-shadow:inset 0 0 0 1px var(--border-subtle);padding:4px}
-.ag-files__head{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 10px;font-size:12.5px;font-weight:500;color:var(--text-muted)}
-.ag-files__toggle{display:inline-flex;align-items:center;gap:6px;height:24px;margin:-3px 0 -3px -6px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:default}
+.ag-files__head{display:flex;align-items:center;gap:8px;padding-block: 6px 6px; padding-inline: 10px 8px;font-size:12.5px;font-weight:500;color:var(--text-muted)}
+.ag-files__toggle{display:inline-flex;align-items:center;gap:6px;height:24px;margin-block: -3px -3px; margin-inline: -6px 0;padding:0 6px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:default}
 .ag-files__toggle:hover{background:var(--bg-hover);color:var(--text)}
 .ag-files__toggle:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent-line)}
 .ag-files__row{gap:8px;font-size:12.5px}
 .ag-files__name{font-weight:500;white-space:nowrap}
-.ag-files__dir{color:var(--text-faint);font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.ag-files__dir{color:var(--text-faint);font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align: start}
 .ag-tag{font:600 10.5px/1 var(--font-ui);color:var(--success);background:color-mix(in srgb,var(--success) 14%,transparent);border-radius:4px;padding:3px 5px}
 .ag-link{border:0;background:transparent;color:var(--accent-text);font:500 12.5px/1 var(--font-ui);padding:4px 6px;border-radius:6px;cursor:default;text-decoration:none}
 .ag-link:hover{background:var(--accent-soft)}
@@ -3718,16 +3635,16 @@ ${folderChoiceCss}
 .ag-shimmer{font-weight:500;background:linear-gradient(90deg,var(--text-faint) 0%,var(--text) 45%,var(--text-faint) 90%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ag-shimmer 1.8s linear infinite}
 @keyframes ag-shimmer{from{background-position:100% 0}to{background-position:-100% 0}}
 .ag-working__time{color:var(--text-faint);font-variant-numeric:tabular-nums}
-.ag-working__hint{margin-left:auto;color:var(--text-faint);display:inline-flex;gap:6px;align-items:center}
+.ag-working__hint{margin-inline-start:auto;color:var(--text-faint);display:inline-flex;gap:6px;align-items:center}
 
 /* composer */
 .ag-dock{flex:none;padding:6px 0 14px;background:linear-gradient(to bottom,transparent,var(--bg) 18px)}
-.ag-composer{position:relative;display:flex;flex-direction:column;gap:6px;padding:12px 12px 10px 14px;border-radius:18px;background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border),var(--shadow-sm);transition:box-shadow var(--dur) var(--ease)}
+.ag-composer{position:relative;display:flex;flex-direction:column;gap:6px;padding-block: 12px 10px; padding-inline: 14px 12px;border-radius:18px;background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border),var(--shadow-sm);transition:box-shadow var(--dur) var(--ease)}
 .ag-composer:focus-within{box-shadow:inset 0 0 0 1px var(--accent-line),0 0 0 3px var(--accent-soft),var(--shadow-sm)}
 .ag-composer.is-drop{box-shadow:inset 0 0 0 1.5px var(--accent),0 0 0 4px var(--accent-soft)}
 .ag-composer textarea{display:block;width:100%;resize:none;border:0;outline:none;background:transparent;color:var(--text);font:14px/1.55 var(--font-ui);padding:0 2px;min-height:24px;max-height:220px;overflow-y:auto}
 .ag-composer textarea::placeholder{color:var(--text-faint)}
-.ag-controls{display:flex;align-items:center;gap:4px;margin-left:-4px;min-width:0}
+.ag-controls{display:flex;align-items:center;gap:4px;margin-inline-start:-4px;min-width:0}
 .ag-icon{display:inline-grid;place-items:center;width:30px;height:30px;border:0;border-radius:9px;background:transparent;color:var(--text-muted);cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
 .ag-icon:hover{background:var(--bg-hover);color:var(--text)}
 .ag-menuwrap{position:relative;min-width:0}
@@ -3743,14 +3660,14 @@ ${folderChoiceCss}
 .ag-send:hover:not(:disabled){filter:brightness(1.08)}
 .ag-send:active:not(:disabled){transform:scale(.92)}
 .ag-send:disabled{background:var(--bg-active);color:var(--text-faint)}
-.ag-send--queue{margin-right:6px}
+.ag-send--queue{margin-inline-end:6px}
 .ag-send>span{display:flex;align-items:center;justify-content:center;width:100%;height:100%;line-height:0}
 .ag-send svg{display:block}
 .ag-queue{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:4px}
-.ag-queue__item{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 10px;border-radius:8px;background:var(--bg-hover);font-size:12.5px;min-width:0}
+.ag-queue__item{display:flex;align-items:center;gap:8px;padding-block: 5px 5px; padding-inline: 10px 6px;border-radius:8px;background:var(--bg-hover);font-size:12.5px;min-width:0}
 .ag-queue__label{font-size:11.5px;font-weight:600;color:var(--text-faint);flex:none}
 .ag-queue__text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
-.ag-editing{display:flex;align-items:center;gap:8px;padding:4px 6px 6px 10px;font-size:12px;color:var(--text-muted)}
+.ag-editing{display:flex;align-items:center;gap:8px;padding-block: 4px 6px; padding-inline: 10px 6px;font-size:12px;color:var(--text-muted)}
 .ag-editing__text{font-weight:600}
 .ag-queue__item.is-editing{box-shadow:inset 0 0 0 1px var(--accent)}
 .ag-queue__x{flex:none;width:22px;height:22px;font-size:15px;line-height:1}
@@ -3780,16 +3697,16 @@ ${folderChoiceCss}
 .ag-tab.is-off{opacity:.55}
 .ag-effort{padding:4px 10px 8px}
 .ag-switch{width:28px;height:16px;border-radius:8px;background:var(--bg-active);position:relative;flex:none;transition:background var(--dur) var(--ease)}
-.ag-switch::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:var(--shadow-sm);transition:transform .16s var(--ease)}
+.ag-switch::after{content:"";position:absolute;top:2px;inset-inline-start:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:var(--shadow-sm);transition:transform .16s var(--ease)}
 .ag-switch.is-on{background:var(--accent)}
 .ag-switch.is-on::after{transform:translateX(12px)}
-.ag-suggest{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:25;max-height:260px;overflow:auto}
+.ag-suggest{position:absolute;inset-inline-start:8px;inset-inline-end:8px;bottom:calc(100% + 6px);z-index:25;max-height:260px;overflow:auto}
 .ag-suggest__cmd{font:500 12.5px var(--font-mono);min-width:80px}
 .ag-suggest__desc{font-size:12px;color:var(--text-faint);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ag-attachments{display:flex;gap:8px;flex-wrap:wrap}
 .ag-attach{position:relative;width:56px;height:56px;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--border)}
 .ag-attach img{width:100%;height:100%;object-fit:cover}
-.ag-attach button{position:absolute;top:5px;right:5px;width:16px;height:16px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;background:rgba(0,0,0,.62);box-shadow:0 0 0 1px rgba(255,255,255,.35);color:#fff;cursor:default;line-height:0}
+.ag-attach button{position:absolute;top:5px;inset-inline-end:5px;width:16px;height:16px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;background:rgba(0,0,0,.62);box-shadow:0 0 0 1px rgba(255,255,255,.35);color:#fff;cursor:default;line-height:0}
 .ag-attach button svg{display:block}
 .ag-context{display:flex;align-items:center;gap:4px;padding:7px 4px 0;color:var(--text-faint);font-size:12px}
 .ag-context__item{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 6px;border-radius:6px;border:0;background:transparent;color:inherit;font:inherit;white-space:nowrap}
@@ -3797,13 +3714,13 @@ ${folderChoiceCss}
 .ag-context__btn:hover:not(:disabled){background:var(--bg-hover);color:var(--text)}
 .ag-context__btn:disabled{opacity:.8}
 .ag-context__hint{display:inline-flex;align-items:center;gap:5px}
-.ag-context__hint .mln-kbd{margin-left:6px}
+.ag-context__hint .mln-kbd{margin-inline-start:6px}
 
 /* welcome */
 .ag-welcome{flex:1;min-height:0;overflow:auto;display:flex;justify-content:center;padding:0 24px}
 .ag-welcome__inner{width:100%;max-width:700px;display:flex;flex-direction:column;gap:14px;padding:min(22vh,200px) 0 40px}
 .ag-welcome__title{margin:0 0 8px;text-align:center;font:600 22px/1.25 var(--font-ui);letter-spacing:-.01em}
-.ag-welcome .ag-composer{padding:14px 12px 10px 16px}
+.ag-welcome .ag-composer{padding-block: 14px 10px; padding-inline: 16px 12px}
 .ag-welcome .ag-composer textarea{min-height:48px}
 .ag-recent{display:flex;flex-direction:column;gap:1px;margin-top:22px}
 .ag-recent__label{font:600 11.5px/1 var(--font-ui);color:var(--text-faint);padding:0 8px 8px}
@@ -3812,11 +3729,11 @@ ${folderChoiceCss}
 .ag-recent__logo{width:22px;height:22px;flex:none;display:grid;place-items:center;border-radius:6px;background:var(--bg-raised);box-shadow:inset 0 0 0 .5px var(--border)}
 .ag-recent__meta{display:inline-flex;align-items:center;gap:5px;color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ag-recent__sep{opacity:.7}
-.ag-native__more{color:var(--text-muted);justify-content:flex-start;padding-left:40px}
+.ag-native__more{color:var(--text-muted);justify-content:flex-start;padding-inline-start:40px}
 .ag-native__head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:8px}
 .ag-native__head .ag-recent__label{padding-bottom:0}
 .ag-native__scope button{height:24px;padding:0 10px}
-.ag-native__search{display:flex;align-items:center;gap:7px;height:30px;margin:0 0 6px;padding:0 6px 0 10px;border-radius:8px;background:var(--bg-sunken);box-shadow:inset 0 0 0 1px var(--border-subtle);color:var(--text-faint);transition:box-shadow var(--dur) var(--ease)}
+.ag-native__search{display:flex;align-items:center;gap:7px;height:30px;margin:0 0 6px;padding-block: 0 0; padding-inline: 10px 6px;border-radius:8px;background:var(--bg-sunken);box-shadow:inset 0 0 0 1px var(--border-subtle);color:var(--text-faint);transition:box-shadow var(--dur) var(--ease)}
 .ag-native__search:focus-within{box-shadow:inset 0 0 0 1px var(--accent-line),0 0 0 2px var(--accent-line)}
 .ag-native__search input{flex:1;min-width:0;border:0;outline:none;background:transparent;color:var(--text);font:400 13px/1 var(--font-ui)}
 .ag-native__search input::placeholder{color:var(--text-faint)}
@@ -3832,20 +3749,20 @@ ${folderChoiceCss}
 .ag-recent__row:hover .ag-native__folder.is-hover,.ag-recent__row:focus-visible .ag-native__folder.is-hover{display:inline-flex}
 .ag-native__folder svg{flex:none;align-self:center}
 .ag-native__folder.is-gone .ag-native__path{text-decoration:line-through}
-.ag-native__path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.ag-native__path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align: start}
 .ag-native__warn{color:var(--danger)}
 .ag-native__warn.is-soft{color:var(--warning)}
 .ag-recent__row.is-blocked .ag-recent__title{color:var(--text-muted)}
-.ag-native__confirm{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:2px 0 6px 40px;padding:8px 10px;border-radius:8px;background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border-subtle);color:var(--text-muted);font-size:12px}
+.ag-native__confirm{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block: 2px 6px; margin-inline: 40px 0;padding:8px 10px;border-radius:8px;background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border-subtle);color:var(--text-muted);font-size:12px}
 .ag-native__confirm>span{flex:1 1 220px}
 .ag-native__go{height:26px}
-.ag-native__err{margin:2px 0 6px 40px;color:var(--danger);font-size:12px}
+.ag-native__err{margin-block: 2px 6px; margin-inline: 40px 0;color:var(--danger);font-size:12px}
 .ag-native__empty{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 8px 4px;color:var(--text-faint);font-size:12px}
 .ag-native__skel{display:flex;align-items:center;gap:10px;height:34px;padding:0 8px}
 .ag-where{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:40%;padding:0 8px;height:22px;border-radius:6px;background:var(--bg-sunken);color:var(--text-muted);font-size:12px}
 .ag-where svg{flex:none}
 .ag-where__text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ag-recent__time{color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;min-width:56px;text-align:right;white-space:nowrap}
+.ag-recent__time{color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;min-width:56px;text-align: end;white-space:nowrap}
 .ag-setup{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border-radius:14px;background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border-subtle)}
 .ag-setup__row{display:flex;align-items:center;gap:12px}
 .ag-setup__text{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
@@ -3882,7 +3799,7 @@ ${folderChoiceCss}
 .agent-secret-err{font-size:12px;color:var(--danger)}
 
 /* changes panel */
-.ag-changes{position:relative;flex:0 0 min(46%,620px);min-width:300px;display:flex;flex-direction:column;border-left:1px solid var(--border-subtle);background:var(--bg);animation:ag-slide .2s var(--ease)}
+.ag-changes{position:relative;flex:0 0 min(46%,620px);min-width:300px;display:flex;flex-direction:column;border-inline-start:1px solid var(--border-subtle);background:var(--bg);animation:ag-slide .2s var(--ease)}
 @keyframes ag-slide{from{opacity:0;transform:translateX(12px)}}
 .ag-changes__title{font-weight:600}
 .ag-turnchanges__about{display:flex;align-items:baseline;gap:8px;padding:8px 14px 2px;font-size:12px;color:var(--text-muted);min-width:0}
@@ -3893,7 +3810,7 @@ ${folderChoiceCss}
 .ag-changes__group{font:600 11.5px/1 var(--font-ui);color:var(--text-faint);padding:12px 8px 6px}
 .ag-changes__row{gap:8px;font-size:12.5px}
 .ag-changes .git-right__body{flex:1;min-height:0;overflow:auto}
-.ag-changes__grip{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:5}
+.ag-changes__grip{position:absolute;inset-inline-start:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:5}
 .ag-changes__grip:hover,.ag-changes__grip:active{background:linear-gradient(to right,transparent 2px,var(--accent) 2px,var(--accent) 4px,transparent 4px);opacity:.6}
 .ag-letter{font:600 11px var(--font-mono);width:14px;text-align:center}
 .ag-letter.is-modified{color:var(--warning)}
@@ -3909,5 +3826,5 @@ ${folderChoiceCss}
 /* Narrow panes (splits): the composer keeps one row — labels shrink to icons before anything overflows. */
 @media (max-width:480px){.ag-chip__dim{display:none}.ag-context__hint{display:none}.ag-welcome{padding:0 14px}.ag-welcome__title{font-size:19px}}
 @media (max-width:380px){.ag-chip__label{display:none}.ag-chip{padding:0 7px}}
-@media (max-width:720px){.ag-changes{position:absolute;inset:0;min-width:0;z-index:40}.ag-context__hint{display:none}.ag-copy{right:-6px;top:-26px}}
+@media (max-width:720px){.ag-changes{position:absolute;inset:0;min-width:0;z-index:40}.ag-context__hint{display:none}.ag-copy{inset-inline-end:-6px;top:-26px}}
 `;

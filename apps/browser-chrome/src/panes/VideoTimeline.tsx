@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@melon/ui";
 import { indexAt, SPEEDS, MAX_SPEED, MIN_SPEED, trimBounds, type Seg } from "./videoSegments.js";
+import { t as tr } from "@melon/i18n";
 
 export function fmtMs(t: number): string {
   if (!isFinite(t) || t < 0) t = 0;
@@ -87,7 +88,7 @@ function SpeedMenu({ speed, onPick }: { speed: number; onPick: (v: number) => vo
   };
   return (
     <div className="vid-speedmenu" ref={box}>
-      <button className="vid-tool" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} title="Playback speed of this part">
+      <button className="vid-tool" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} title={tr("Playback speed of this part")}>
         <Icon name="gauge" size={14} /> {fmtSpeed(speed)} <Icon name="chevron-down" size={12} />
       </button>
       {open && (
@@ -104,7 +105,7 @@ function SpeedMenu({ speed, onPick }: { speed: number; onPick: (v: number) => vo
               }}
             >
               <span>{fmtSpeed(s)}</span>
-              {s === 1 && <small>Normal</small>}
+              {s === 1 && <small>{tr("Normal")}</small>}
             </button>
           ))}
           <div className={`vid-speedcustom${standard ? "" : " on"}`}>
@@ -113,15 +114,13 @@ function SpeedMenu({ speed, onPick }: { speed: number; onPick: (v: number) => vo
               min={MIN_SPEED}
               max={MAX_SPEED}
               step={0.25}
-              placeholder={standard ? "Custom" : String(+speed.toFixed(2))}
+              placeholder={standard ? tr("Custom") : String(+speed.toFixed(2))}
               value={text}
-              aria-label="Custom speed"
+              aria-label={tr("Custom speed")}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && commit()}
             />
-            <button className="vid-tool" onClick={commit} disabled={!text.trim()}>
-              Set
-            </button>
+            <button className="vid-tool" onClick={commit} disabled={!text.trim()}>{tr("Set")}</button>
           </div>
         </div>
       )}
@@ -272,18 +271,17 @@ export function Timeline(p: TimelineProps): ReactNode {
   return (
     <div className="vid-timeline" aria-disabled={disabled || undefined}>
       <div className="vid-bar">
-        <button className="vid-play" onClick={p.onTogglePlay} title={playing ? "Pause (Space)" : "Play (Space)"} disabled={disabled}>
+        <button className="vid-play" onClick={p.onTogglePlay} title={playing ? tr("Pause (Space)") : tr("Play (Space)")} disabled={disabled}>
           <Icon name={playing ? "stop" : "play"} filled size={14} />
         </button>
         <span className="vid-tc">
           {fmtMs(cur)}
           <span className="vid-tc-dim"> / {fmtMs(dur)}</span>
         </span>
-        <button className="vid-tool" onClick={p.onSplit} title="Split at the playhead (S)" disabled={disabled}>
-          <Icon name="scissors" size={14} /> Split
-        </button>
+        <button className="vid-tool" onClick={p.onSplit} title={tr("Split at the playhead (S)")} disabled={disabled}>
+          <Icon name="scissors" size={14} />{" "}{tr("Split")}</button>
         {sel ? (
-          <div className="vid-segbar" role="group" aria-label="Selected piece">
+          <div className="vid-segbar" role="group" aria-label={tr("Selected piece")}>
             <span className="vid-seglabel">
               {fmtShort(sel.a)} – {fmtShort(sel.b)}
             </span>
@@ -293,20 +291,18 @@ export function Timeline(p: TimelineProps): ReactNode {
             <button
               className={`vid-tool${sel.cut ? "" : " danger"}`}
               onClick={() => p.onCut(selIndex, !sel.cut)}
-              title={sel.cut ? "Put this part back in the video" : "Cut this part out of the video (Delete)"}
+              title={sel.cut ? tr("Put this part back in the video") : tr("Cut this part out of the video (Delete)")}
             >
-              <Icon name={sel.cut ? "undo" : "trash"} size={14} /> {sel.cut ? "Restore" : "Cut"}
+              <Icon name={sel.cut ? "undo" : "trash"} size={14} /> {sel.cut ? tr("Restore") : tr("Cut")}
             </button>
           </div>
         ) : (
-          <span className="vid-hint">Click a part of the timeline to cut it or change its speed.</span>
+          <span className="vid-hint">{tr("Click a part of the timeline to cut it or change its speed.")}</span>
         )}
         <span className="vid-grow" />
-        <span className="vid-out" title="Length of the exported video">
-          Exports {fmtShort(p.outDuration)}
-        </span>
-        <div className="vid-zoom" role="group" aria-label="Zoom">
-          <button className="vid-tool icon" onClick={() => zoomTo(zoom / 1.6)} disabled={zoom <= 1} title="Zoom out" aria-label="Zoom out">
+        <span className="vid-out" title={tr("Length of the exported video")}>{tr("Exports {value}", { value: fmtShort(p.outDuration) })}</span>
+        <div className="vid-zoom" role="group" aria-label={tr("Zoom")}>
+          <button className="vid-tool icon" onClick={() => zoomTo(zoom / 1.6)} disabled={zoom <= 1} title={tr("Zoom out")} aria-label={tr("Zoom out")}>
             <Icon name="minus" size={13} />
           </button>
           <input
@@ -314,10 +310,10 @@ export function Timeline(p: TimelineProps): ReactNode {
             min={0}
             max={100}
             value={Math.round((Math.log(zoom) / Math.log(MAX_ZOOM)) * 100)}
-            aria-label="Zoom"
+            aria-label={tr("Zoom")}
             onChange={(e) => zoomTo(Math.pow(MAX_ZOOM, Number(e.target.value) / 100))}
           />
-          <button className="vid-tool icon" onClick={() => zoomTo(zoom * 1.6)} disabled={zoom >= MAX_ZOOM} title="Zoom in" aria-label="Zoom in">
+          <button className="vid-tool icon" onClick={() => zoomTo(zoom * 1.6)} disabled={zoom >= MAX_ZOOM} title={tr("Zoom in")} aria-label={tr("Zoom in")}>
             <Icon name="plus" size={13} />
           </button>
         </div>
@@ -355,17 +351,17 @@ export function Timeline(p: TimelineProps): ReactNode {
                 className={`vid-seg${s.cut ? " cut" : ""}${i === selIndex ? " sel" : ""}`}
                 style={{ left: pct(s.a), width: `${Math.max(0, ((s.b - s.a) / dur) * 100)}%` }}
                 onPointerDown={down("scrub", (s.a + s.b) / 2)}
-                title={s.cut ? "Cut: not in the exported video" : undefined}
+                title={s.cut ? tr("Cut: not in the exported video") : undefined}
               >
                 {(s.speed !== 1 || s.cut) && (
-                  <span className="vid-segtag">{s.cut ? "Cut" : fmtSpeed(s.speed)}</span>
+                  <span className="vid-segtag">{s.cut ? tr("Cut") : fmtSpeed(s.speed)}</span>
                 )}
               </div>
             ))}
-            <div className="vid-handle" style={{ left: pct(tStart) }} onPointerDown={down("start")} title="Trim the start">
+            <div className="vid-handle" style={{ left: pct(tStart) }} onPointerDown={down("start")} title={tr("Trim the start")}>
               <span />
             </div>
-            <div className="vid-handle" style={{ left: pct(tEnd) }} onPointerDown={down("end")} title="Trim the end">
+            <div className="vid-handle" style={{ left: pct(tEnd) }} onPointerDown={down("end")} title={tr("Trim the end")}>
               <span />
             </div>
             <div className="vid-playhead" style={{ left: pct(cur) }} />
@@ -378,11 +374,11 @@ export function Timeline(p: TimelineProps): ReactNode {
                     className={`vid-hbar${h.id === p.hideSel ? " on" : ""}`}
                     style={{ left: pct(h.t0), width: `${Math.max(0.5, ((h.t1 - h.t0) / dur) * 100)}%` }}
                     onPointerDown={laneDown(h.id, "m", h.t0, h.t1)}
-                    title="Drag to move when it hides"
+                    title={tr("Drag to move when it hides")}
                   >
-                    <span className="vid-hgrip s" onPointerDown={laneDown(h.id, "s", h.t0, h.t1)} title="Hide from here" />
+                    <span className="vid-hgrip s" onPointerDown={laneDown(h.id, "s", h.t0, h.t1)} title={tr("Hide from here")} />
                     <span className="vid-hlabel">{h.label}</span>
-                    <span className="vid-hgrip e" onPointerDown={laneDown(h.id, "e", h.t0, h.t1)} title="Hide until here" />
+                    <span className="vid-hgrip e" onPointerDown={laneDown(h.id, "e", h.t0, h.t1)} title={tr("Hide until here")} />
                   </div>
                 </div>
               ))}
@@ -413,11 +409,11 @@ export const TIMELINE_CSS = `
 .vid-tool.icon{width:26px;padding:0;justify-content:center}
 .vid-tool.danger{color:var(--danger,#e5484d)}
 .vid-tool:focus-visible,.vid-chip:focus-visible{outline:none;box-shadow:var(--ring)}
-.vid-segbar{display:flex;align-items:center;gap:8px;padding:3px 4px 3px 10px;border-radius:10px;background:var(--bg-sunken);border:1px solid var(--border)}
+.vid-segbar{display:flex;align-items:center;gap:8px;padding-block: 3px 3px; padding-inline: 10px 4px;border-radius:10px;background:var(--bg-sunken);border:1px solid var(--border)}
 .vid-seglabel{font:12px/1 var(--font-mono);color:var(--text-muted);font-variant-numeric:tabular-nums}
 .vid-speedmenu{position:relative}
 .vid-speedpop{position:absolute;bottom:calc(100% + 6px);left:0;z-index:20;min-width:150px;padding:4px;border-radius:10px;border:1px solid var(--border);background:var(--bg-elevated,var(--bg-panel));box-shadow:var(--shadow-md,0 8px 24px rgba(0,0,0,.35));display:flex;flex-direction:column;gap:1px}
-.vid-speeditem{display:flex;align-items:center;justify-content:space-between;gap:12px;height:28px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--text);font:600 12px/1 var(--font-mono);cursor:pointer;text-align:left}
+.vid-speeditem{display:flex;align-items:center;justify-content:space-between;gap:12px;height:28px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--text);font:600 12px/1 var(--font-mono);cursor:pointer;text-align: start}
 .vid-speeditem small{font:11px/1 var(--font-ui,inherit);color:var(--text-faint)}
 .vid-speeditem:hover{background:var(--bg-hover)}
 .vid-speeditem.on{background:var(--accent);color:var(--on-accent)}
@@ -428,23 +424,23 @@ export const TIMELINE_CSS = `
 .vid-chip{height:24px;min-width:34px;padding:0 6px;border-radius:6px;border:0;background:transparent;color:var(--text-muted);font:600 12px/1 var(--font-mono);cursor:pointer}
 .vid-chip:hover{background:var(--bg-hover);color:var(--text)}
 .vid-chip.on{background:var(--accent);color:var(--on-accent)}
-.vid-speedin{width:52px;height:24px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:12px/1 var(--font-mono);padding:0 4px;margin-left:4px}
+.vid-speedin{width:52px;height:24px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:12px/1 var(--font-mono);padding:0 4px;margin-inline-start:4px}
 .vid-zoom{display:flex;align-items:center;gap:6px}
 .vid-zoom input[type=range]{width:90px}
 .vid-scroll{overflow-x:auto;overflow-y:hidden;padding-bottom:2px}
 .vid-inner{position:relative}
 .vid-ruler{position:relative;height:14px;font:10px/14px var(--font-mono);color:var(--text-faint);user-select:none;pointer-events:none}
-.vid-ruler span{position:absolute;top:0;padding-left:3px;border-left:1px solid var(--border);white-space:nowrap}
+.vid-ruler span{position:absolute;top:0;padding-inline-start:3px;border-inline-start:1px solid var(--border);white-space:nowrap}
 .vid-track{position:relative;height:56px;border-radius:10px;overflow:hidden;cursor:pointer;background:var(--bg-sunken);border:1px solid var(--border)}
 .vid-strip{position:absolute;inset:0;display:flex;overflow:hidden}
 .vid-strip span{flex:none;height:100%;background-repeat:no-repeat}
-.vid-seg{position:absolute;top:0;bottom:0;box-sizing:border-box;border-left:1px solid color-mix(in srgb,var(--text) 35%,transparent)}
-.vid-seg:first-of-type{border-left:0}
+.vid-seg{position:absolute;top:0;bottom:0;box-sizing:border-box;border-inline-start:1px solid color-mix(in srgb,var(--text) 35%,transparent)}
+.vid-seg:first-of-type{border-inline-start:0}
 .vid-seg.cut{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--bg-sunken) 82%,transparent) 0 6px,color-mix(in srgb,var(--bg-sunken) 60%,transparent) 6px 12px)}
 .vid-seg.sel{box-shadow:inset 0 0 0 2px var(--accent);background-color:color-mix(in srgb,var(--accent) 12%,transparent)}
 .vid-seg.cut.sel{background-color:transparent}
 .vid-segtag{position:absolute;top:3px;left:4px;padding:2px 5px;border-radius:5px;background:color-mix(in srgb,var(--bg) 82%,transparent);color:var(--text);font:700 10px/1 var(--font-mono);pointer-events:none}
-.vid-handle{position:absolute;top:0;bottom:0;width:14px;margin-left:-7px;display:grid;place-items:center;cursor:ew-resize;z-index:3}
+.vid-handle{position:absolute;top:0;bottom:0;width:14px;margin-inline-start:-7px;display:grid;place-items:center;cursor:ew-resize;z-index:3}
 .vid-handle span{display:block;width:6px;height:56%;border-radius:3px;background:var(--accent);box-shadow:var(--shadow-sm)}
 .vid-handle:hover span{filter:brightness(1.15)}
 .vid-lanes{display:flex;flex-direction:column;gap:3px;margin-top:4px;max-height:84px;overflow-y:auto}
@@ -453,6 +449,6 @@ export const TIMELINE_CSS = `
 .vid-hbar.on{background:var(--accent);color:var(--on-accent)}
 .vid-hlabel{flex:1;text-align:center;font:600 10px/1 var(--font-ui,inherit);pointer-events:none;white-space:nowrap;overflow:hidden}
 .vid-hgrip{width:8px;align-self:stretch;cursor:ew-resize;background:color-mix(in srgb,var(--text) 35%,transparent);flex:none}
-.vid-playhead{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:var(--text);pointer-events:none;box-shadow:0 0 0 1px color-mix(in srgb,var(--bg) 60%,transparent);z-index:4}
+.vid-playhead{position:absolute;top:-2px;bottom:-2px;width:2px;margin-inline-start:-1px;background:var(--text);pointer-events:none;box-shadow:0 0 0 1px color-mix(in srgb,var(--bg) 60%,transparent);z-index:4}
 .vid-playhead::before{content:"";position:absolute;top:-1px;left:-4px;width:10px;height:6px;border-radius:2px;background:var(--text)}
 `;

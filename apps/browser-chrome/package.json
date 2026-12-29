@@ -17,6 +17,7 @@
     "@huggingface/transformers": "^4.3.2",
     "@legendapp/list": "^3.10.0",
     "@melon/client": "workspace:*",
+    "@melon/i18n": "workspace:*",
     "@melon/layout": "workspace:*",
     "@melon/rpc-protocol": "workspace:*",
     "@melon/types": "workspace:*",

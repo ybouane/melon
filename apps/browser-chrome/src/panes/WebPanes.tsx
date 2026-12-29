@@ -15,6 +15,7 @@ import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
 import { Segmented } from "@melon/ui";
 import { paneParams } from "./util.js";
+import { locale, t } from "@melon/i18n";
 
 // ── Shared by the lightweight panes ─────────────────────────────────────────────────────────────────
 
@@ -24,7 +25,7 @@ const RING = "M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z";
 export const ICON = {
   plus: "M8 3.5v9M3.5 8h9",
   search: "M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM10.4 10.4l3.1 3.1",
-  note: "M4 2.5h5.5l3 3v8H4zM9.5 2.5v3h3M6 8.5h4.5M6 11h3",
+  note: t("M4 2.5h5.5l3 3v8H4zM9.5 2.5v3h3M6 8.5h4.5M6 11h3"),
   file: "M4 2.5h5.5l3 3v8H4zM9.5 2.5v3h3",
   tasks: `${RING}M5.5 8.2l1.8 1.8 3.2-3.8`,
   chevron: "M6 4l4 4-4 4",
@@ -56,7 +57,7 @@ export function LineIcon(props: { name: keyof typeof ICON; size?: number; classN
   const size = props.size ?? 16;
   return (
     <svg
-      className={props.className}
+      className={props.name === "chevron" || props.name === "back" ? `dir-icon ${props.className ?? ""}` : props.className}
       width={size}
       height={size}
       viewBox="0 0 16 16"
@@ -76,12 +77,12 @@ export function LineIcon(props: { name: keyof typeof ICON; size?: number; classN
 /** "just now", "5m ago", "3h ago", "2d ago", then a short date. */
 export function relTime(ts: number, now = Date.now()): string {
   const s = Math.max(0, (now - ts) / 1000);
-  if (s < 45) return "just now";
-  if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m ago`;
-  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
-  if (s < 86400 * 7) return `${Math.round(s / 86400)}d ago`;
+  if (s < 45) return t("just now");
+  if (s < 3600) return t("{value}m ago", { value: Math.max(1, Math.round(s / 60)) });
+  if (s < 86400) return t("{value}h ago", { value: Math.round(s / 3600) });
+  if (s < 86400 * 7) return t("{value}d ago", { value: Math.round(s / 86400) });
   const d = new Date(ts);
-  return d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString(locale(), {
     month: "short",
     day: "numeric",
     year: d.getFullYear() === new Date(now).getFullYear() ? undefined : "numeric",
@@ -118,9 +119,7 @@ export function PaneError(props: { title: string; message: string; onRetry: () =
       hint={props.message}
       action={
         <button className="mln-btn" onClick={props.onRetry}>
-          <LineIcon name="refresh" size={14} />
-          Try again
-        </button>
+          <LineIcon name="refresh" size={14} />{t("Try again")}</button>
       }
     />
   );
@@ -135,11 +134,9 @@ export function InlineError(props: { message: string; onRetry?: () => void; onDi
         {props.message}
       </span>
       {props.onRetry && (
-        <button className="sp-link" onClick={props.onRetry}>
-          Retry
-        </button>
+        <button className="sp-link" onClick={props.onRetry}>{t("Retry")}</button>
       )}
-      <button className="sp-strip__x" onClick={props.onDismiss} aria-label="Dismiss">
+      <button className="sp-strip__x" onClick={props.onDismiss} aria-label={t("Dismiss")}>
         <LineIcon name="close" size={14} />
       </button>
     </div>
@@ -151,7 +148,7 @@ const SKELETON_WIDTHS = ["62%", "44%", "71%", "53%", "38%", "66%", "48%"];
 /** Placeholder rows for a list that is still loading. */
 export function RowSkeleton(props: { rows?: number; twoLine?: boolean }): ReactNode {
   return (
-    <div className="sp-rows" aria-busy="true" aria-label="Loading">
+    <div className="sp-rows" aria-busy="true" aria-label={t("Loading")}>
       {Array.from({ length: props.rows ?? 6 }, (_, i) => (
         <div key={i} className="sp-skel">
           <span className="mln-skeleton" style={{ width: SKELETON_WIDTHS[i % SKELETON_WIDTHS.length] }} />
@@ -171,7 +168,7 @@ export const SMALL_PANE_CSS = `
 .sp-skel__sub{width:24%;height:9px}
 .sp-section{display:flex;align-items:center;gap:6px;min-height:26px;padding:8px 8px 3px;color:var(--text-muted);font:600 12px/1 var(--font-ui)}
 .sp-section__n{color:var(--text-faint);font-weight:500}
-.sp-strip{display:flex;align-items:center;gap:8px;flex:none;min-height:32px;padding:0 6px 0 12px;border-bottom:1px solid var(--border-subtle);color:var(--danger);font-size:12px}
+.sp-strip{display:flex;align-items:center;gap:8px;flex:none;min-height:32px;padding-block: 0 0; padding-inline: 12px 6px;border-bottom:1px solid var(--border-subtle);color:var(--danger);font-size:12px}
 .sp-strip__text{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .sp-strip__x{display:grid;place-items:center;width:26px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--text-muted);transition:background .14s var(--ease)}
 .sp-strip__x:hover{background:var(--bg-hover);color:var(--text)}
@@ -195,18 +192,18 @@ export const PROSE_CSS = `
 .mln-prose h3{font-size:15px}
 .mln-prose h4{color:var(--text-muted);font-size:14px}
 .mln-prose p,.mln-prose ul,.mln-prose ol,.mln-prose pre,.mln-prose blockquote,.mln-prose table{margin:0 0 .9em}
-.mln-prose ul,.mln-prose ol{padding-left:22px}
+.mln-prose ul,.mln-prose ol{padding-inline-start:22px}
 .mln-prose li{margin:.2em 0}
 .mln-prose a{color:var(--accent-text);text-decoration:none;cursor:pointer}
 .mln-prose a:hover{text-decoration:underline}
 .mln-prose code{padding:1px 5px;border-radius:5px;background:var(--bg-raised);font:12px/1.5 var(--font-mono)}
 .mln-prose pre{padding:10px 12px;overflow:auto;border-radius:9px;background:var(--bg-sunken)}
 .mln-prose pre code{padding:0;background:transparent}
-.mln-prose blockquote{padding-left:12px;border-left:2px solid var(--border-strong);color:var(--text-muted)}
+.mln-prose blockquote{padding-inline-start:12px;border-inline-start:2px solid var(--border-strong);color:var(--text-muted)}
 .mln-prose hr{height:1px;margin:1.5em 0;border:0;background:var(--border-subtle)}
 .mln-prose img{max-width:100%;border-radius:8px}
 .mln-prose table{display:block;overflow:auto;border-collapse:collapse;font-size:13px}
-.mln-prose th,.mln-prose td{padding:5px 10px;border:1px solid var(--border-subtle);text-align:left}
+.mln-prose th,.mln-prose td{padding:5px 10px;border:1px solid var(--border-subtle);text-align: start}
 .mln-prose th{background:var(--bg-raised);font-weight:600}
 `;
 
@@ -269,7 +266,7 @@ export function BrowserPane(props: IDockviewPanelProps): ReactNode {
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && setCurrent(value.startsWith("http") ? value : `https://${value}`)}
           placeholder="https://…"
-          aria-label="Address"
+          aria-label={t("Address")}
         />
       </div>
       {current ? (
@@ -277,12 +274,10 @@ export function BrowserPane(props: IDockviewPanelProps): ReactNode {
       ) : (
         <PaneEmpty
           icon="globe"
-          title="Web tab"
-          hint="Enter a URL (rendered natively by the engine in production)."
+          title={t("Web tab")}
+          hint={t("Enter a URL (rendered natively by the engine in production).")}
           action={
-            <button className="mln-btn" onClick={() => input.current?.focus()}>
-              Enter a URL
-            </button>
+            <button className="mln-btn" onClick={() => input.current?.focus()}>{t("Enter a URL")}</button>
           }
         />
       )}
@@ -299,7 +294,7 @@ export function PreviewPane(props: IDockviewPanelProps): ReactNode {
     <div className="pane">
       <PaneStyles />
       <div className="mln-bar">
-        <span className="muted" style={{ display: "flex" }} title="Preview">
+        <span className="muted" style={{ display: "flex" }} title={t("Preview")}>
           <LineIcon name="eye" />
         </span>
         <input
@@ -307,12 +302,12 @@ export function PreviewPane(props: IDockviewPanelProps): ReactNode {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && setCurrent(value)}
-          aria-label="Preview address"
+          aria-label={t("Preview address")}
         />
         <button
           className="mln-icon-btn"
-          title="Reload"
-          aria-label="Reload"
+          title={t("Reload")}
+          aria-label={t("Reload")}
           disabled={!current}
           onClick={() => setReload((n) => n + 1)}
         >
@@ -324,12 +319,10 @@ export function PreviewPane(props: IDockviewPanelProps): ReactNode {
       ) : (
         <PaneEmpty
           icon="eye"
-          title="App preview"
-          hint="Point at your dev server (localhost:xxxx)."
+          title={t("App preview")}
+          hint={t("Point at your dev server (localhost:xxxx).")}
           action={
-            <button className="mln-btn mln-btn--primary" onClick={() => setCurrent(value)}>
-              Open {value}
-            </button>
+            <button className="mln-btn mln-btn--primary" onClick={() => setCurrent(value)}>{t("Open {value}", { value })}</button>
           }
         />
       )}
@@ -377,12 +370,12 @@ export function LogsPane(_props: IDockviewPanelProps): ReactNode {
     <div className="pane">
       <PaneStyles />
       <div className="mln-bar">
-        <span className="wp-count">{lines.length === 1 ? "1 line" : `${lines.length} lines`}</span>
+        <span className="wp-count">{lines.length === 1 ? t("1 line") : t("{count} lines", { count: lines.length })}</span>
         <span className="mln-bar__spacer" />
         <button
           className="mln-icon-btn"
-          title="Clear"
-          aria-label="Clear"
+          title={t("Clear")}
+          aria-label={t("Clear")}
           disabled={lines.length === 0}
           onClick={() => setLines([])}
         >
@@ -390,7 +383,7 @@ export function LogsPane(_props: IDockviewPanelProps): ReactNode {
         </button>
       </div>
       {lines.length === 0 ? (
-        <PaneEmpty icon="logs" title="No log output yet" hint="Notifications and jobs stream here as they happen." />
+        <PaneEmpty icon="logs" title={t("No log output yet")} hint={t("Notifications and jobs stream here as they happen.")} />
       ) : (
         <div
           ref={body}
@@ -405,7 +398,7 @@ export function LogsPane(_props: IDockviewPanelProps): ReactNode {
             <div key={l.id} className={`wp-log wp-log--${l.level}`}>
               <LineIcon name={LOG_ICON[l.level] ?? "info"} size={14} />
               <span className="wp-log__time">
-                {new Date(l.at).toLocaleTimeString(undefined, {
+                {new Date(l.at).toLocaleTimeString(locale(), {
                   hour: "2-digit",
                   minute: "2-digit",
                   second: "2-digit",
@@ -476,7 +469,7 @@ export function DocsPane(props: IDockviewPanelProps): ReactNode {
     return (
       <div className="pane">
         <PaneStyles />
-        <PaneEmpty icon="book" title="Open a folder-backed Space" hint="Project docs appear here." />
+        <PaneEmpty icon="book" title={t("Open a folder-backed Space")} hint={t("Project docs appear here.")} />
       </div>
     );
   if (found === null)
@@ -493,13 +486,11 @@ export function DocsPane(props: IDockviewPanelProps): ReactNode {
         <PaneStyles />
         <PaneEmpty
           icon="book"
-          title="No docs found"
-          hint="Add CLAUDE.md / AGENTS.md / README.md to the project."
+          title={t("No docs found")}
+          hint={t("Add CLAUDE.md / AGENTS.md / README.md to the project.")}
           action={
             <button className="mln-btn" onClick={() => setProbe((n) => n + 1)}>
-              <LineIcon name="refresh" size={14} />
-              Check again
-            </button>
+              <LineIcon name="refresh" size={14} />{t("Check again")}</button>
           }
         />
       </div>
@@ -512,7 +503,7 @@ export function DocsPane(props: IDockviewPanelProps): ReactNode {
         <Segmented options={found.map((f) => ({ value: f, label: f }))} value={active ?? ""} onChange={load} />
       </div>
       {error ? (
-        <PaneError title="Couldn't open this doc" message={error} onRetry={() => active && void load(active)} />
+        <PaneError title={t("Couldn't open this doc")} message={error} onRetry={() => active && void load(active)} />
       ) : html === null ? (
         <RowSkeleton rows={7} />
       ) : (

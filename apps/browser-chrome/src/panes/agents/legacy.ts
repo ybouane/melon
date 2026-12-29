@@ -7,6 +7,7 @@ import type { AgentEvent, AgentRun } from "@melon/types";
 import { buildItems, describeTool, parseUnifiedDiff, type Item, type Usage } from "../agentModel.js";
 import { emptyThreadState, type ThreadState } from "./threadClient.js";
 import type { ItemPayload, ItemType, LivePhase, ThreadItem, ThreadTurn } from "./threadTypes.js";
+import { t as tr } from "@melon/i18n";
 
 /** A legacy tool call, as the closest v2 item type. */
 export function legacyToolType(tool: string): ItemType {
@@ -209,11 +210,7 @@ function threadInfoOf(run: AgentRun | null): NonNullable<ThreadState["thread"]> 
     availability: {
       availability: run.state === "thinking" || run.state === "running" || run.state === "waiting" ? "melon" : "idle",
       sub:
-        run.state === "waiting"
-          ? "waiting_on_you"
-          : run.state === "done" || run.state === "error"
-            ? "ready"
-            : "turn_running",
+        run.state === "waiting" ? "waiting_on_you" : run.state === "done" || run.state === "error" ? "ready" : "turn_running",
       checkedAt: 0,
     },
   };

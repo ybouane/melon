@@ -114,7 +114,7 @@
   font: 0.85em/1.45 var(--font-mono);
 }
 .nte-root .milkdown .ProseMirror blockquote {
-  padding-left: 16px;
+  padding-inline-start: 16px;
   color: var(--text-muted);
 }
 .nte-root .milkdown .ProseMirror blockquote::before {
@@ -178,7 +178,7 @@
   background: transparent !important;
 }
 .nte-root .milkdown .milkdown-code-block .cm-gutters {
-  border-right: 0;
+  border-inline-end: 0;
   color: var(--text-faint);
 }
 .nte-root .milkdown .milkdown-code-block .cm-content,
@@ -226,7 +226,7 @@
 .nte-root .milkdown .milkdown-table-block th,
 .nte-root .milkdown .milkdown-table-block td {
   border: 0 !important;
-  border-right: 1px solid var(--border-subtle) !important;
+  border-inline-end: 1px solid var(--border-subtle) !important;
   border-bottom: 1px solid var(--border-subtle) !important;
   padding: 7px 14px;
   font-size: 14px;
@@ -234,7 +234,7 @@
   vertical-align: top;
 }
 .nte-root .milkdown .milkdown-table-block tr > :last-child {
-  border-right: 0 !important;
+  border-inline-end: 0 !important;
 }
 .nte-root .milkdown .milkdown-table-block tr:last-child > * {
   border-bottom: 0 !important;
@@ -244,7 +244,7 @@
   color: var(--text-muted);
   font-weight: 600;
   font-size: 13px;
-  text-align: left;
+  text-align: start;
 }
 .nte-root .milkdown .milkdown-table-block th p,
 .nte-root .milkdown .milkdown-table-block td p {
@@ -345,7 +345,7 @@
 .nte-root .milkdown .milkdown-code-block .tools {
   position: absolute;
   top: 6px;
-  right: 8px;
+  inset-inline-end: 8px;
   z-index: 2;
   gap: 6px;
   margin: 0;
@@ -425,7 +425,7 @@
   --nte-callout: var(--accent);
   position: relative;
   margin: 6px 0;
-  padding: 10px 14px 10px 44px;
+  padding-block: 10px 10px; padding-inline: 44px 14px;
   border-radius: 10px;
   color: var(--text);
   background: color-mix(in srgb, var(--nte-callout) 9%, var(--bg-raised));
@@ -434,7 +434,7 @@
 .nte-root .milkdown .ProseMirror blockquote.nte-callout::before {
   content: "";
   position: absolute;
-  left: 14px;
+  inset-inline-start: 14px;
   top: 14px;
   width: 18px;
   height: 18px;

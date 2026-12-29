@@ -7,6 +7,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import DATA from "./emoji-data.json";
 import { NIcon } from "./icons.js";
+import { t, tn } from "@melon/i18n";
 
 type Group = { group: string; emoji: [string, string][] };
 const GROUPS = DATA as Group[];
@@ -165,8 +166,8 @@ export function EmojiPicker(props: {
       ref={el}
       className="mln-pop nt-emoji"
       role="dialog"
-      aria-label="Choose an icon"
-      style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: -9999 }}
+      aria-label={t("Choose an icon")}
+      style={pos ? { right: "auto", left: pos.left, top: pos.top } : { right: "auto", left: -9999, top: -9999 }}
       onKeyDown={onKey}
     >
       <div className="nt-emoji__top">
@@ -175,8 +176,8 @@ export function EmojiPicker(props: {
           <input
             ref={input}
             value={q}
-            placeholder="Search emoji"
-            aria-label="Search emoji"
+            placeholder={t("Search emoji")}
+            aria-label={t("Search emoji")}
             spellCheck={false}
             onChange={(e) => {
               setQ(e.target.value);
@@ -187,23 +188,19 @@ export function EmojiPicker(props: {
         </label>
         <button
           className="nt-emoji__btn"
-          title="A random emoji"
+          title={t("A random emoji")}
           onClick={() => pick(EMOJI[Math.floor(Math.random() * EMOJI.length)]!)}
-        >
-          Random
-        </button>
-        <button className="nt-emoji__btn" disabled={!props.current} onClick={() => pick(null)}>
-          Remove
-        </button>
+        >{t("Random")}</button>
+        <button className="nt-emoji__btn" disabled={!props.current} onClick={() => pick(null)}>{t("Remove")}</button>
       </div>
       {!q && (
-        <div className="nt-emoji__tabs" role="tablist" aria-label="Categories">
+        <div className="nt-emoji__tabs" role="tablist" aria-label={t("Categories")}>
           {sections.map((s) => (
             <button
               key={s.group}
               role="tab"
               aria-selected={tab === s.group}
-              title={s.group}
+              title={t(s.group)}
               className={`nt-emoji__tab${tab === s.group ? " is-on" : ""}`}
               onClick={() => jump(s.group)}
             >
@@ -216,9 +213,9 @@ export function EmojiPicker(props: {
         {sections.map((s) => (
           <section key={s.group} className="nt-emoji__sec">
             <div className="nt-emoji__label" data-g={s.group}>
-              {s.group === "Results" ? `${s.emoji.length || "No"} match${s.emoji.length === 1 ? "" : "es"}` : s.group}
+              {s.group === "Results" ? s.emoji.length ? tn(s.emoji.length, "{count} match", "{count} matches") : t("No matches") : t(s.group)}
             </div>
-            <div className="nt-emoji__grid" role="listbox" aria-label={s.group}>
+            <div className="nt-emoji__grid" role="listbox" aria-label={t(s.group)}>
               {s.emoji.map((e) => {
                 i++;
                 const idx = i;
@@ -249,7 +246,7 @@ export function EmojiPicker(props: {
             <span className="nt-emoji__name">{NAMES.get(shown) ?? ""}</span>
           </>
         ) : (
-          <span className="nt-emoji__name">Pick an icon for this note</span>
+          <span className="nt-emoji__name">{t("Pick an icon for this note")}</span>
         )}
       </div>
     </div>

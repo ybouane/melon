@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useClient, useConnected, useCoreEvent } from "@melon/client";
 import type { ActivitySnapshot, GitStatus } from "@melon/types";
 import { useApp } from "../store.js";
+import { t } from "@melon/i18n";
 
 export function StatusBar(): ReactNode {
   const client = useClient();
@@ -41,26 +42,26 @@ export function StatusBar(): ReactNode {
 
   return (
     <div className="statusbar">
-      <span title="Core connection">
+      <span title={t("Core connection")}>
         <span style={{ color: connected ? "var(--status-done)" : "var(--status-error)" }}>●</span>{" "}
-        {connected ? "Core" : "offline"}
+        {connected ? t("Core") : t("offline")}
       </span>
       {activeSpace && <span className="muted">· {activeSpace.name}</span>}
       {git && (
-        <span title="branch · ahead/behind · dirty">
+        <span title={t("branch · ahead/behind · dirty")}>
           · ⎇ {git.branch}
           {git.ahead || git.behind ? ` ${git.ahead}↑${git.behind}↓` : ""}
           {git.dirty ? " ✱" : ""}
         </span>
       )}
-      <span style={{ marginLeft: "auto" }} />
-      {running > 0 && <span title="running agents">⟳ {running}</span>}
+      <span style={{ marginInlineStart: "auto" }} />
+      {running > 0 && <span title={t("running agents")}>⟳ {running}</span>}
       {needs > 0 && (
-        <span style={{ color: "var(--status-needs)" }} title="agents need you">
+        <span style={{ color: "var(--status-needs)" }} title={t("agents need you")}>
           · 🟠 {needs}
         </span>
       )}
-      <span className="muted">· ⌘K</span>
+      <span className="muted">{t("· ⌘K")}</span>
     </div>
   );
 }
