@@ -2650,6 +2650,33 @@ private struct TabRow: View {
         if trimmed != draftStart.trimmingCharacters(in: .whitespacesAndNewlines) { rename(trimmed) }
     }
 
+    private var closeButton: some View {
+        Button(action: close) {
+            Image(systemName: closeAction.symbol).font(.system(size: 9, weight: .bold))
+                .foregroundStyle(onSolidPill ? Color.black.opacity(0.55) : Theme.frameTextMuted(accentHex))
+                .frame(width: 20, height: 20)
+                .background(onSolidPill ? Color.black.opacity(0.06) : Theme.framePill(accentHex, active: false),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(closeAction.help)
+        .accessibilityLabel(closeAction.title)
+        .padding(.trailing, 6)
+    }
+
+    private var rowMarks: some View {
+        ZStack {
+            if selected { SelectedRowRing(accentHex: accentHex, onSolid: onSolidPill).padding(.leading, CGFloat(depth) * 14) }
+            if dropMode == .reorder { DropBar(depth: depth).offset(y: -2).frame(maxHeight: .infinity, alignment: .top) }
+            if dropMode == .after { DropBar(depth: dropShown.depth ?? depth).offset(y: 2).frame(maxHeight: .infinity, alignment: .bottom) }
+            if dropMode == .split {
+                SplitDropHint(leading: dropShown.leading).padding(.leading, CGFloat(depth) * 14)
+                    .animation(Motion.anim(.spring(response: 0.22, dampingFraction: 0.9)), value: dropShown.leading)
+            }
+        }
+    }
+
     var body: some View {
         // A plain tappable row (not a Button) so right-click reliably surfaces the context menu.
         HStack(spacing: TabDensity.iconGap) {
@@ -2705,23 +2732,10 @@ private struct TabRow: View {
             }
         }
         .padding(.leading, TabDensity.rowInset).padding(.trailing, 8).frame(minHeight: Theme.look.density.rowHeight)
+        // Built only while the pointer is on the row: every row scrolled into view would otherwise pay for it.
         .overlay(alignment: .trailing) {
-            Button(action: close) {
-                Image(systemName: closeAction.symbol).font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(onSolidPill ? Color.black.opacity(0.55) : Theme.frameTextMuted(accentHex))
-                    .frame(width: 20, height: 20)
-                    .background(onSolidPill ? Color.black.opacity(0.06) : Theme.framePill(accentHex, active: false),
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(closeAction.help)
-            .accessibilityLabel(closeAction.title)
-            // Hidden while renaming, so a long name has the whole row instead of running under the ✕.
-            .opacity(hover && !editing ? 1 : 0)
-            .allowsHitTesting(hover && !editing)
-            .padding(.trailing, 6)
-            .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
+            Group { if hover && !editing { closeButton } }
+                .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
         }
         .padding(.leading, CGFloat(depth) * 14)               // nested under its folders (Arc)
         // Each animation is scoped to the layer it's for: on the whole row, a page reporting a new title, icon or load
@@ -2744,29 +2758,17 @@ private struct TabRow: View {
             .animation(Motion.anim(.spring(response: 0.28, dampingFraction: 0.86)), value: active)   // the pill slides between rows
             .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
         )
-        // The selection's ring, also on the active row when it's selected with others.
-        .overlay {
-            Group { if selected { SelectedRowRing(accentHex: accentHex, onSolid: onSolidPill).padding(.leading, CGFloat(depth) * 14) } }
-                .animation(Motion.anim(.easeOut(duration: 0.12)), value: selected)
-        }
         .background(GeometryReader { g in
             Color.clear.onAppear { rowHeight = g.size.height; rowWidth = g.size.width }
                 .onChange(of: g.size) { sz in rowHeight = sz.height; rowWidth = sz.width }
         })
-        // Drop feedback: an insertion bar (reorder, dropping near an edge) OR, over the row's middle, the half of the
-        // row the dragged tab will take in the split (left half: it goes on the left).
-        .overlay(alignment: .top) {
-            Group { if dropMode == .reorder { DropBar(depth: depth).offset(y: -2) } }
-                .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
-        }
-        .overlay(alignment: .bottom) {
-            Group { if dropMode == .after { DropBar(depth: dropShown.depth ?? depth).offset(y: 2) } }
-                .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
-        }
+        // The selection's ring (also on the active row when it's selected with others) and drop feedback: an insertion
+        // bar (reorder, dropping near an edge) or, over the row's middle, the half of the row the dragged tab will take in
+        // the split. One layer for all of them, with nothing in it on an ordinary row.
         .overlay {
-            Group { if dropMode == .split { SplitDropHint(leading: dropShown.leading).padding(.leading, CGFloat(depth) * 14) } }
+            Group { if selected || dropMode != .none { rowMarks } }
+                .animation(Motion.anim(.easeOut(duration: 0.12)), value: selected)
                 .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
-                .animation(Motion.anim(.spring(response: 0.22, dampingFraction: 0.9)), value: dropShown.leading)
         }
         .contentShape(Rectangle())
         .onReceive(TabDropIndicator.shared.changes(for: tab.id)) { dropShown = $0 }
