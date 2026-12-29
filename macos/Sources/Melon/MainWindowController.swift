@@ -3119,12 +3119,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// The Space whose look was painted last (double-optional: outer = "has one been painted").
+    private var paintedSpaceId: String??
+
     private func syncActiveSpaceAccent() {
         guard !isPrivate else { return }
         let space = model.spaces.first { $0.id == model.activeSpaceId }
-        browser.accentHex = space?.accent           // per-pane header tint follows the space
+        if browser.accentHex != space?.accent { browser.accentHex = space?.accent }   // per-pane header tint follows the space
         let animate = (lastAccentHex != nil) && (lastAccentHex! != space?.accent)
         lastAccentHex = .some(space?.accent)
+        paintedSpaceId = .some(space?.id)
         applyFrameColor(space?.accent, animated: animate)
         AppDefaults.store.set(space?.accent, forKey: "melon.lastAccentHex")  // cache for next launch
     }
@@ -3159,6 +3163,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 AgentBadges.shared.markRunsSeen(self.visibleAgentRuns())
             }
             .store(in: &cancellables)
+        // The new Space's look, the moment it is chosen: the sidebar draws the Space in this same turn of the run loop,
+        // and a look applied after that drew every row a second time.
+        model.activeSpaceDidChange
+            .sink { [weak self] in self?.syncActiveSpaceAccent() }
+            .store(in: &cancellables)
         // Keep the browser's visible-tab scope + content tint in sync with the active Space (§1.1).
         model.$activeSpaceId
             .receive(on: DispatchQueue.main)
@@ -3169,8 +3178,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 // TabHostView is AppKit and only re-reads browser.accentHex when refreshContent re-lays the
                 // panes — which currentSpaceId triggers — so the accent must already be updated by then, or
                 // the active pane's outline keeps the previous Space's colour.
-                self.syncActiveSpaceAccent()
-                self.browser.currentSpaceId = id
+                if self.paintedSpaceId != .some(id) { self.syncActiveSpaceAccent() }
+                // Writing the same value still announces a change, which drew the whole sidebar again.
+                if self.browser.currentSpaceId != id { self.browser.currentSpaceId = id }
                 // Extensions are per-Space: point the engine at this Space's profile (same profileId its
                 // tabs use) so the toolbar shows only this Space's extensions. The engine notifies the
                 // WebExtensionsManager, which re-queries the scoped list.

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Combine
 
 /// Space → web-profile mapping (spaceId → profileId), so the engine partitions tabs by PROFILE (shared
 /// cookies/cache/extensions across spaces with the same profileId) instead of by space. Populated from
@@ -55,6 +56,8 @@ final class AppModel: ObservableObject {
     @Published var spaces: [Space] = []
     /// The active Space. Persisted so reopening the app returns to the LAST active Space (not the first),
     /// and so the launch frame-color cache matches it (no neutral flash). See restore in `refresh()`.
+    /// Sent once `activeSpaceId` holds the new Space, in the same turn (`$activeSpaceId` sends before it does).
+    let activeSpaceDidChange = PassthroughSubject<Void, Never>()
     @Published var activeSpaceId: String? {
         willSet {
             if newValue != activeSpaceId { Diagnostics.shared.trail("space") }
@@ -66,7 +69,10 @@ final class AppModel: ObservableObject {
             guard let id = activeSpaceId else { return }
             AppDefaults.store.set(id, forKey: "melon.lastActiveSpaceId")
             // Switching to a remote space brings it online right away (unless you disconnected it).
-            if id != oldValue { if connected { connectIfRemote(id) } else { connectWhenUp = true } }
+            if id != oldValue {
+                activeSpaceDidChange.send()
+                if connected { connectIfRemote(id) } else { connectWhenUp = true }
+            }
         }
     }
     private func connectIfRemote(_ id: String) {

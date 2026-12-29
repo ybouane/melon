@@ -1003,7 +1003,7 @@ struct SidebarView: View {
                                  count: selected ? browser.sidebarSelection.ids.count : 0)
             }
         }
-        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: 0, targetId: gid, drop: drop))
+        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(size: RowSize(height: 0), targetId: gid, drop: drop))
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(name.map { "Split view \($0) with \(members.count) tabs" } ?? "Split view with \(members.count) tabs")
@@ -2262,11 +2262,20 @@ final class TabDropIndicator {
     }
 }
 
+/// A row's measured size, read when something is dragged over it. A plain object, not view state: storing the size in
+/// state drew every row a second time just after it appeared.
+private final class RowSize {
+    var height: CGFloat
+    var width: CGFloat = 0
+    init(height: CGFloat = 32) { self.height = height }
+}
+
 /// Drop handling for a sidebar row (a tab, a folder, a split): see `RowDrop`. The row shows an insertion bar above or
 /// below it, or a ring for its middle, before you let go.
 private struct TabDropDelegate: DropDelegate {
-    let rowHeight: CGFloat
-    var rowWidth: CGFloat = 0
+    let size: RowSize
+    private var rowHeight: CGFloat { size.height }
+    private var rowWidth: CGFloat { size.width }
     let targetId: UUID
     let drop: RowDrop
     /// Shows this row's tab: a file, link, text or image dragged from elsewhere that rests on the row for a second
@@ -2528,8 +2537,7 @@ private struct TabRow: View {
     /// The pointer is on the icon of a pinned tab that browsed away: the row opens to two lines (back, separate) and
     /// stays open while the pointer is on the row.
     @State private var awayOpen = false
-    @State private var rowHeight: CGFloat = 32
-    @State private var rowWidth: CGFloat = 0
+    @State private var rowSize = RowSize()
     /// When the row's tab came to the front (nil: it isn't), so only a later, deliberate click renames it.
     @State private var activeSince: Date?
     @State private var dropShown = TabDropIndicator.Shown()
@@ -2759,8 +2767,8 @@ private struct TabRow: View {
             .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
         )
         .background(GeometryReader { g in
-            Color.clear.onAppear { rowHeight = g.size.height; rowWidth = g.size.width }
-                .onChange(of: g.size) { sz in rowHeight = sz.height; rowWidth = sz.width }
+            Color.clear.onAppear { rowSize.height = g.size.height; rowSize.width = g.size.width }
+                .onChange(of: g.size) { sz in rowSize.height = sz.height; rowSize.width = sz.width }
         })
         // The selection's ring (also on the active row when it's selected with others) and drop feedback: an insertion
         // bar (reorder, dropping near an edge) or, over the row's middle, the half of the row the dragged tab will take in
@@ -2806,7 +2814,7 @@ private struct TabRow: View {
         } preview: {
             TabEntryDragView(tab: tab, accentHex: accentHex, count: selected ? selectionCount : 0)
         }
-        .onDrop(of: TabDropDelegate.allTypes, delegate: TabDropDelegate(rowHeight: rowHeight, rowWidth: rowWidth, targetId: tab.id, drop: drop, springOpen: select))
+        .onDrop(of: TabDropDelegate.allTypes, delegate: TabDropDelegate(size: rowSize, targetId: tab.id, drop: drop, springOpen: select))
         .contextMenu {
             if selected, let selectionMenu {
                 selectionMenu()
@@ -2930,7 +2938,7 @@ private struct FolderRow: View {
     /// What a drop on this row does.
     var drop: RowDrop
     @State private var hover = false
-    @State private var rowHeight: CGFloat = 32
+    @State private var rowSize = RowSize()
     @State private var dropShown = TabDropIndicator.Shown()
     private var dropTargeted: Bool { dropShown.mode == .into }
     @State private var draft = ""
@@ -2989,7 +2997,7 @@ private struct FolderRow: View {
         .a11yKeyboard(cornerRadius: 8, activate: toggle)
         .onHover { hover = $0 }
         .help(editing ? "" : "Double-click to rename")
-        .background(GeometryReader { g in Color.clear.onAppear { rowHeight = g.size.height } })
+        .background(GeometryReader { g in Color.clear.onAppear { rowSize.height = g.size.height } })
         .overlay(alignment: .top) {
             if dropShown.mode == .reorder { DropBar(depth: depth).offset(y: -2) }
         }
@@ -3015,7 +3023,7 @@ private struct FolderRow: View {
             .padding(.horizontal, 10).frame(height: 30)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.framePill(accentHex, active: true)))
         }
-        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: rowHeight, targetId: folder.id, drop: drop))
+        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(size: rowSize, targetId: folder.id, drop: drop))
         .contextMenu {
             Button("New Tab in Folder", action: newTabInside)
             Button("New Folder Inside", action: newFolderInside)
