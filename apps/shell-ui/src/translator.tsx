@@ -13,6 +13,7 @@ import { Icon } from "./icons.js";
 import { AlertDialog } from "./Prompts.js";
 import type { Settings } from "./settings.js";
 import { track } from "./telemetry.js";
+import { t } from "@melon/i18n";
 
 export interface Translator {
   /** A card or a question is up and takes the overlay. */
@@ -220,7 +221,7 @@ export function useTranslator(
         if (sent > 0 && failures === sent) {
           // Nothing came back (offline, or Google refused): put the page back as it was.
           showOriginal(page);
-          setNotice("Google Translate couldn't be reached");
+          setNotice(t("Google Translate couldn't be reached"));
         }
       } finally {
         running.current.delete(page);
@@ -327,7 +328,7 @@ export function useTranslator(
     async (page: string) => {
       const source = await detect(page);
       if (source) start(page, source);
-      else setNotice(`This page is already in ${languageName(target())}`);
+      else setNotice(t("This page is already in {value}", { value: languageName(target()) }));
     },
     [detect, start],
   );
@@ -350,18 +351,18 @@ export function useTranslator(
         return (
           <AlertDialog
             ref={ref}
-            title="Translate pages with Google Translate?"
-            message="To translate a page, Melon sends its text to Google Translate. Nothing is sent until you translate a page. You can turn this off in Settings ▸ Privacy."
+            title={t("Translate pages with Google Translate?")}
+            message={t("To translate a page, Melon sends its text to Google Translate. Nothing is sent until you translate a page. You can turn this off in Settings ▸ Privacy.")}
             buttons={[
               {
-                label: "Turn On and Translate",
+                label: t("Turn On and Translate"),
                 run: () => {
                   setConsent(null);
                   change({ googleTranslate: true });
                   void translateNow(consent);
                 },
               },
-              { label: "Cancel", run: () => setConsent(null) },
+              { label: t("Cancel"), run: () => setConsent(null) },
             ]}
           />
         );
@@ -378,12 +379,12 @@ export function useTranslator(
         return (
           <>
             <div className="scrim" onPointerDown={() => setOffer(null)} />
-            <div ref={ref} className="prompt-card card-glass" role="dialog" aria-label="Translate this page?" tabIndex={-1} style={style} onKeyDown={(e) => e.key === "Escape" && setOffer(null)}>
+            <div ref={ref} className="prompt-card card-glass" role="dialog" aria-label={t("Translate this page?")} tabIndex={-1} style={style} onKeyDown={(e) => e.key === "Escape" && setOffer(null)}>
               <div className="head">
                 <Icon name="character.bubble" size={15} weight="semibold" />
-                <span className="title">Translate this page?</span>
+                <span className="title">{t("Translate this page?")}</span>
               </div>
-              <p className="sub wrap">{`This page is in ${languageName(offer.source)}. Translate it to ${languageName(target())} with Google Translate.`}</p>
+              <p className="sub wrap">{t("This page is in {value}. Translate it to {value2} with Google Translate.", { value: languageName(offer.source), value2: languageName(target()) })}</p>
               <div className="buttons">
                 <button
                   className="primary"
@@ -392,10 +393,8 @@ export function useTranslator(
                     setOffer(null);
                     start(offer.page, offer.source);
                   }}
-                >
-                  Translate
-                </button>
-                <button onClick={() => setOffer(null)}>Not Now</button>
+                >{t("Translate")}</button>
+                <button onClick={() => setOffer(null)}>{t("Not Now")}</button>
               </div>
             </div>
           </>

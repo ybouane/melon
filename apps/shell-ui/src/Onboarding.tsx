@@ -5,6 +5,8 @@ import { Icon, type IconName } from "./icons.js";
 import { ImportPanel, useImport, type ImportModel } from "./ImportPanel.js";
 import { track, useTelemetry, type TelemetryState } from "./telemetry.js";
 import { onLinux } from "./os";
+import { t as tr } from "@melon/i18n";
+import { rich } from "./rich.js";
 
 /**
  * The first-run guide, as on macOS (Onboarding.swift): a 920×640 light glass card in melon.surf's look — Instrument
@@ -48,7 +50,7 @@ function Glyph({ name, size = 16, color }: { name: GlyphName; size?: number; col
 }
 
 const Arrow = ({ dir = "right" }: { dir?: "right" | "left" | "up-right" }) => (
-  <svg width={13} height={13} viewBox="0 0 16 16" aria-hidden="true">
+  <svg width={13} height={13} viewBox="0 0 16 16" aria-hidden="true" className={dir === "up-right" ? undefined : "dir-icon"}>
     <path
       d={dir === "right" ? "M2.5 8h11M9 3.5 13.5 8 9 12.5" : dir === "left" ? "M10 3 5 8l5 5" : "M4.5 11.5l7-7M5.5 4.5h6v6"}
       fill="none"
@@ -158,20 +160,17 @@ function Welcome() {
         <img className="ob-logo float" src="appicon.png" alt="" />
       </div>
       <div className="ob-welcome-text">
-        <h1 className="rise" style={{ animationDelay: "150ms" }}>
-          Welcome to <em>Melon</em>
+        <h1 className="rise" style={{ animationDelay: "150ms" }}>{rich("Welcome to {melon}", { melon: <em>Melon</em> })}
         </h1>
-        <p className="rise" style={{ animationDelay: "250ms" }}>
-          The browser built around your projects, on real Chromium.
-        </p>
+        <p className="rise" style={{ animationDelay: "250ms" }}>{tr("The browser built around your projects, on real Chromium.")}</p>
       </div>
       <div className="ob-chips rise" style={{ animationDelay: "350ms" }}>
         {(
           [
-            ["square.stack.3d.up.fill", "Spaces"],
-            ["terminal.fill", "Tools"],
-            ["sparkles", "Agents"],
-            ["rectangle.split.2x1.fill", "Split view"],
+            ["square.stack.3d.up.fill", tr("Spaces")],
+            ["terminal.fill", tr("Tools")],
+            ["sparkles", tr("Agents")],
+            ["rectangle.split.2x1.fill", tr("Split view")],
           ] as const
         ).map(([icon, title]) => (
           <span key={title} className="ob-chip">
@@ -181,9 +180,7 @@ function Welcome() {
         ))}
       </div>
       <div className="ob-spacer" />
-      <small className="ob-note rise" style={{ animationDelay: "450ms" }}>
-        Setup takes about a minute.
-      </small>
+      <small className="ob-note rise" style={{ animationDelay: "450ms" }}>{tr("Setup takes about a minute.")}</small>
     </div>
   );
 }
@@ -197,16 +194,16 @@ function Tile({ icon, tint, size, glow }: { icon: GlyphName; tint: string; size:
 }
 
 const FEATURES: [GlyphName, string, string, string][] = [
-  ["square.stack.3d.up.fill", FLESH, "Spaces", "Every project gets its own Space: tabs, color, background and profile, a swipe apart."],
-  ["terminal.fill", RIND, "Tools beside your tabs", "Terminal, editor, git and files open as tabs, right in the project's folder, local or over SSH."],
-  ["sparkles", CREAM, "Agents that know your project", "Claude and Codex work in the Space's folder, with every change shown as it happens."],
-  ["rectangle.split.2x1.fill", RIND_LIGHT, "Split view, your way", "Put pages and tools side by side in any grid. Melon remembers each layout."],
+  ["square.stack.3d.up.fill", FLESH, tr("Spaces"), tr("Every project gets its own Space: tabs, color, background and profile, a swipe apart.")],
+  ["terminal.fill", RIND, tr("Tools beside your tabs"), tr("Terminal, editor, git and files open as tabs, right in the project's folder, local or over SSH.")],
+  ["sparkles", CREAM, tr("Agents that know your project"), tr("Claude and Codex work in the Space's folder, with every change shown as it happens.")],
+  ["rectangle.split.2x1.fill", RIND_LIGHT, tr("Split view, your way"), tr("Put pages and tools side by side in any grid. Melon remembers each layout.")],
 ];
 
 function Tour() {
   return (
     <div className="ob-step">
-      <Title title="Everything in its place" subtitle="Melon keeps each project's pages and tools together, so switching work is one click." />
+      <Title title={tr("Everything in its place")} subtitle={tr("Melon keeps each project's pages and tools together, so switching work is one click.")} />
       <div className="ob-features">
         {FEATURES.map(([icon, tint, title, text], i) => (
           <div key={title} className="ob-card ob-feature rise" style={{ animationDelay: `${120 + i * 80}ms`, ["--tint" as string]: tint }}>
@@ -236,22 +233,18 @@ function Terms({ agreed, setAgreed, open }: { agreed: boolean; setAgreed(v: bool
   );
   return (
     <div className="ob-step">
-      <Title title="Before we begin" subtitle="Melon is free and open source. A few things to know about your data." />
+      <Title title={tr("Before we begin")} subtitle={tr("Melon is free and open source. A few things to know about your data.")} />
       <div className="ob-card ob-points rise" style={{ animationDelay: "120ms" }}>
-        {point("internaldrive.fill", "Your browsing stays here", `History, tabs, passwords and cookies are kept on this device, encrypted for your ${onLinux ? "user account" : "Windows account"}.`)}
-        {point("hand.raised.fill", "You choose what's shared", "Melon checks melon.surf for updates and announcements. Statistics and crash reports are off unless you turn them on.")}
+        {point("internaldrive.fill", tr("Your browsing stays here"), onLinux ? tr("History, tabs, passwords and cookies are kept on this device, encrypted for your user account.") : tr("History, tabs, passwords and cookies are kept on this device, encrypted for your Windows account."))}
+        {point("hand.raised.fill", tr("You choose what's shared"), tr("Melon checks melon.surf for updates and announcements. Statistics and crash reports are off unless you turn them on."))}
       </div>
       <div className="ob-agree rise" style={{ animationDelay: "200ms" }}>
         <label>
-          <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />I agree to the Terms of Service and the
-          Privacy Policy
-        </label>
+          <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />{tr("I agree to the Terms of Service and the Privacy Policy")}</label>
         <div className="ob-links">
-          <button onClick={() => open("https://melon.surf/terms")}>
-            Terms of Service <Arrow dir="up-right" />
+          <button onClick={() => open("https://melon.surf/terms")}>{tr("Terms of Service")}{" "}<Arrow dir="up-right" />
           </button>
-          <button onClick={() => open("https://melon.surf/privacy")}>
-            Privacy Policy <Arrow dir="up-right" />
+          <button onClick={() => open("https://melon.surf/privacy")}>{tr("Privacy Policy")}{" "}<Arrow dir="up-right" />
           </button>
         </div>
       </div>
@@ -281,15 +274,15 @@ function Privacy({ state, set }: { state: TelemetryState | null; set(patch: Part
   );
   return (
     <div className="ob-step ob-privacy">
-      <Title title="Help make Melon better" subtitle="Both are off unless you turn them on, and you can change them anytime in Settings ▸ Privacy." />
+      <Title title={tr("Help make Melon better")} subtitle={tr("Both are off unless you turn them on, and you can change them anytime in Settings ▸ Privacy.")} />
       <div className="ob-choices">
         {state?.available &&
           choice(
             "chart.bar.xaxis",
             RIND_LIGHT,
-            "Share anonymous usage statistics",
-            "Which features are used, which settings change, how many things were imported, and the app and system versions. Tied to a random id, not your account.",
-            "Never the pages you visit, what you search, your tabs, files or passwords.",
+            tr("Share anonymous usage statistics"),
+            tr("Which features are used, which settings change, how many things were imported, and the app and system versions. Tied to a random id, not your account."),
+            tr("Never the pages you visit, what you search, your tabs, files or passwords."),
             state.enabled,
             (on) => set({ enabled: on }),
             120,
@@ -298,8 +291,8 @@ function Privacy({ state, set }: { state: TelemetryState | null; set(patch: Part
           choice(
             "ladybug.fill",
             CREAM,
-            "Send crash reports automatically",
-            "When Melon crashes, a report says what crashed, in which part of Melon, and your Melon and system versions.",
+            tr("Send crash reports automatically"),
+            tr("When Melon crashes, a report says what crashed, in which part of Melon, and your Melon and system versions."),
             null,
             state.autoSend,
             (on) => set({ autoSend: on }),
@@ -316,13 +309,9 @@ function Importing({ model }: { model: ImportModel }) {
   return (
     <div className="ob-step">
       <Title
-        title={done ? "Welcome home" : "Bring your things over"}
+        title={done ? tr("Welcome home") : tr("Bring your things over")}
         subtitle={
-          done
-            ? "Your tabs, history and the rest are in Melon now."
-            : none
-              ? "Melon didn't find another browser on this computer. You can import later from Settings."
-              : "Melon found these browsers. Choose one and what to bring; it all stays on this device."
+          done ? tr("Your tabs, history and the rest are in Melon now.") : none ? tr("Melon didn't find another browser on this computer. You can import later from Settings.") : tr("Melon found these browsers. Choose one and what to bring; it all stays on this device.")
         }
       />
       <div className="ob-importscroll rise" style={{ animationDelay: "120ms" }}>
@@ -386,11 +375,9 @@ function Account({ host, status, refresh }: { host: Host; status: CloudStatus | 
         </span>
       </div>
       <Title
-        title={signedIn ? "You're signed in" : "Your Spaces, everywhere"}
+        title={signedIn ? tr("You're signed in") : tr("Your Spaces, everywhere")}
         subtitle={
-          signedIn
-            ? "Spaces and tabs now sync with your other devices."
-            : "Sign in to keep Spaces, folders, pinned and open tabs in sync across your devices. No password: we email you a code."
+          signedIn ? tr("Spaces and tabs now sync with your other devices.") : tr("Sign in to keep Spaces, folders, pinned and open tabs in sync across your devices. No password: we email you a code.")
         }
       />
       <div className="rise" style={{ animationDelay: "150ms" }}>
@@ -432,22 +419,18 @@ function Ready({ isDefault, makeDefault, imported, synced }: { isDefault: boolea
         <img className="ob-logo pop" src="appicon.png" alt="" />
       </div>
       <Title
-        title="You're all set"
-        subtitle={[imported && `Your things from ${imported} are here.`, synced && "Sync is on.", "Right-click a Space in the sidebar to give it a name, color and folder."]
+        title={tr("You're all set")}
+        subtitle={[imported && tr("Your things from {imported} are here.", { imported }), synced && tr("Sync is on."), tr("Right-click a Space in the sidebar to give it a name, color and folder.")]
           .filter(Boolean)
           .join(" ")}
       />
       <div className="rise" style={{ animationDelay: "250ms" }}>
         {isDefault ? (
           <span className="ob-card ob-pill">
-            <Glyph name="checkmark.circle.fill" size={15} color={RIND_LIGHT} />
-            Melon is your default browser
-          </span>
+            <Glyph name="checkmark.circle.fill" size={15} color={RIND_LIGHT} />{tr("Melon is your default browser")}</span>
         ) : (
           <button className="ob-card ob-pill button" onClick={makeDefault}>
-            <Glyph name="link" size={15} />
-            Make Melon my default browser
-          </button>
+            <Glyph name="link" size={15} />{tr("Make Melon my default browser")}</button>
         )}
       </div>
       <div className="ob-spacer" />
@@ -547,36 +530,36 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
   );
   switch (step) {
     case "welcome":
-      actions = primary("Get Started", next, true);
+      actions = primary(tr("Get Started"), next, true);
       break;
     case "tour":
     case "privacy":
-      actions = primary("Continue", next);
+      actions = primary(tr("Continue"), next);
       break;
     case "terms":
-      actions = primary("Agree and Continue", next, false, !agreed);
+      actions = primary(tr("Agree and Continue"), next, false, !agreed);
       break;
     case "importing":
       actions =
         importer.phase === "done" ? (
-          primary("Continue", next)
+          primary(tr("Continue"), next)
         ) : importer.phase === "running" ? (
-          primary("Importing…", () => {}, false, true)
+          primary(tr("Importing…"), () => {}, false, true)
         ) : (
           <>
-            {secondary("Skip", () => {
+            {secondary(tr("Skip"), () => {
               track("onboarding_import_skipped");
               next();
             })}
-            {importer.browsers.length > 0 && primary("Import", importer.run, false, !importer.canImport)}
+            {importer.browsers.length > 0 && primary(tr("Import"), importer.run, false, !importer.canImport)}
           </>
         );
       break;
     case "account":
-      actions = status?.signedIn ? primary("Continue", next) : secondary("Continue without syncing", next);
+      actions = status?.signedIn ? primary(tr("Continue"), next) : secondary(tr("Continue without syncing"), next);
       break;
     case "ready":
-      actions = primary("Start Browsing", finish, true);
+      actions = primary(tr("Start Browsing"), finish, true);
       break;
   }
 
@@ -603,14 +586,14 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
 
   return (
     <div className={closing ? "ob-scrim closing" : "ob-scrim"}>
-      <div ref={ref} className="ob-window" role="dialog" aria-label="Welcome to Melon">
+      <div ref={ref} className="ob-window" role="dialog" aria-label={tr("Welcome to Melon")}>
         <Backdrop step={index} />
         <header className="ob-header">
           <span className={step === "welcome" ? "ob-brand hidden" : "ob-brand"}>
             <img src="appicon.png" alt="" />
             Melon
           </span>
-          <span className="ob-dots" aria-label={`Step ${index + 1} of ${steps.length}`}>
+          <span className="ob-dots" aria-label={tr("Step {value} of {count}", { value: index + 1, count: steps.length })}>
             {steps.map((_, i) => (
               <span key={i} className={i === index ? "on" : i < index ? "past" : undefined} />
             ))}
@@ -632,9 +615,7 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
         <footer className="ob-footer">
           {index > 0 && step !== "ready" && (
             <button className="ob-back" onClick={() => go(index - 1)} disabled={importer.phase === "running"}>
-              <Arrow dir="left" />
-              Back
-            </button>
+              <Arrow dir="left" />{tr("Back")}</button>
           )}
           <span className="ob-spacer" />
           {actions}

@@ -7,6 +7,7 @@ import { picked } from "./menu.js";
 import { isShellURL, isToolURL } from "./tools.js";
 import { toolThemeFor, useSetting } from "./settings.js";
 import { IS_PRIVATE, OPEN_URL, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
+import { language, t as tr } from "@melon/i18n";
 
 const KEY = "melon.shell.tabs";
 /** Each tab's Back/Forward list, and the Reopen Closed Tab list (the first window's, as its tabs are the session). */
@@ -239,7 +240,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     if (tabs.tabs.some((t) => t.space === tabs.space)) return;
     const id = crypto.randomUUID();
     dispatch({ type: "open", id, url: "melon://start" });
-    dispatch({ type: "update", id, title: "New Tab" });
+    dispatch({ type: "update", id, title: tr("New Tab") });
   }, [spaces, tabs, dispatch]);
 
   // Only the first window's tabs are the session.
@@ -254,7 +255,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     opened.current = true;
     const id = crypto.randomUUID();
     dispatch({ type: "open", id, url: OPEN_URL || "melon://start" });
-    if (!OPEN_URL) dispatch({ type: "update", id, title: "New Tab" });
+    if (!OPEN_URL) dispatch({ type: "update", id, title: tr("New Tab") });
   }, [spaces, tabs.space, dispatch]);
 
   // A deleted Space takes its tabs and folders with it (the dialog says "N tabs close"); left in the saved session they stay
@@ -317,7 +318,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       madeIn.current.set(id, space.profileId);
       // Settings ▸ Appearance ▸ Mini apps: dark, light, or matching the Space's background.
       const theme = toolThemeFor(space);
-      const context = isToolURL(url) ? ({ spaceId: space.id, theme } as const) : undefined;
+      const context = isToolURL(url) ? ({ spaceId: space.id, theme, language: language() } as const) : undefined;
       const session = sessions.current[id];
       const history = session && session.entries[session.index]?.url === url ? session : undefined;
       host.send({ type: "page.create", page: id, profile: space.profileId, url, context, history: history?.entries, historyIndex: history?.index });
@@ -339,7 +340,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       const tab = tabs.tabs.find((t) => t.id === id);
       const space = spaces.find((s) => s.id === tab?.space);
       if (!tab || !space || !isToolURL(tab.url)) continue;
-      const context = { spaceId: space.id, theme: toolThemeFor(space) };
+      const context = { spaceId: space.id, theme: toolThemeFor(space), language: language() };
       const key = `${context.spaceId}:${context.theme}`;
       if (told.current.get(id) === key) continue;
       told.current.set(id, key);

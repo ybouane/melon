@@ -402,7 +402,7 @@
 }
 .address .copied-tag {
   position: absolute;
-  left: 23px;
+  inset-inline-start: 23px;
   top: 50%;
   translate: 0 -50%;
   padding: 2px 6px;
@@ -673,7 +673,7 @@
 }
 /* A narrow pane: the prompt must not run under the magnifier (the text is centred, the icon is absolute). */
 .pane-header .pill:has(.lead) {
-  padding-left: 24px;
+  padding-inline-start: 24px;
 }
 .pane-header .pill:not(:disabled):hover {
   background: var(--fr-field-hover);
@@ -816,7 +816,7 @@
 }
 .controls-pop .ext-head {
   width: 100%;
-  text-align: left;
+  text-align: start;
 }
 .controls-pop .ext-head .manage {
   display: none;
@@ -875,7 +875,7 @@
 .controls-pop .exts.empty .add {
   width: 22px;
   height: 22px;
-  margin-left: 6px;
+  margin-inline-start: 6px;
   border-radius: 6px;
   background: none;
 }
@@ -894,7 +894,7 @@
 .controls-pop .exts .tile .pin {
   position: absolute;
   top: 3px;
-  right: 3px;
+  inset-inline-end: 3px;
   display: grid;
   color: var(--accent, var(--m-color-text-muted));
 }
@@ -912,7 +912,7 @@
   gap: 10px;
   width: 100%;
   padding: 7px 14px;
-  text-align: left;
+  text-align: start;
   font-size: 12px;
   color: var(--m-color-text);
 }
@@ -947,7 +947,7 @@
 .controls-pop .sd-switch i {
   position: absolute;
   top: 1.5px;
-  left: 1.5px;
+  inset-inline-start: 1.5px;
   width: 12px;
   height: 12px;
   border-radius: 50%;
@@ -1056,7 +1056,7 @@
   background: none;
   border: 0;
   outline: 0;
-  text-align: right;
+  text-align: end;
   cursor: default;
 }
 .controls-pop select.choice.allow {
@@ -1217,7 +1217,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 6px 7px 8px;
+  padding-block: 7px 7px; padding-inline: 8px 6px;
   border-radius: 10px;
 }
 .dl-pop li.leaving {
@@ -1294,10 +1294,10 @@
 /* Size unknown: a piece that goes from end to end and back; still (and centred) when paused. */
 .dl-pop .bar.indet div {
   width: 32%;
-  margin-left: 34%;
+  margin-inline-start: 34%;
 }
 .dl-pop .bar.indet.moving div {
-  margin-left: 0;
+  margin-inline-start: 0;
   animation: dl-bounce 0.9s ease-in-out infinite alternate;
 }
 @keyframes dl-bounce {
@@ -1361,7 +1361,7 @@
 /* The state badge (DownloadThumb): a progress ring on the raised colour, or the failure mark. */
 .dl-pop .badge {
   position: absolute;
-  right: -3px;
+  inset-inline-end: -3px;
   bottom: -3px;
   width: 16px;
   height: 16px;
@@ -1430,7 +1430,7 @@
 
 .downloads.archive {
   position: fixed;
-  left: 12px;
+  inset-inline-start: 12px;
   bottom: 48px;
   width: var(--m-metric-popover-width);
   padding: 12px 10px 6px;
@@ -1519,7 +1519,7 @@
   align-items: center;
   gap: 10px;
   padding: 0;
-  text-align: left;
+  text-align: start;
   color: var(--m-color-text);
   background: none;
 }
@@ -1915,7 +1915,7 @@
 .prompt-card {
   position: fixed;
   top: 56px;
-  right: 24px;
+  inset-inline-end: 24px;
   z-index: 30;
   width: 330px;
   padding: 12px 14px;
@@ -1926,7 +1926,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-right: 22px;
+  padding-inline-end: 22px;
   font-size: 13px;
   font-weight: 600;
 }
@@ -1965,7 +1965,7 @@
 .prompt-card .dismiss {
   position: absolute;
   top: 6px;
-  right: 6px;
+  inset-inline-end: 6px;
   width: 22px;
   height: 22px;
   display: grid;
@@ -2035,7 +2035,7 @@
 }
 .switcher .thumb .start-thumb {
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 0;
   transform-origin: 0 0;
   pointer-events: none;
@@ -2087,7 +2087,7 @@
   line-height: 14px;
   color: var(--m-color-text-muted);
   background: var(--m-color-sidebar-bottom);
-  border-top-right-radius: 8px;
+  border-start-end-radius: 8px;
   box-shadow: inset 0 1px 0 var(--m-color-separator);
   white-space: nowrap;
   overflow: hidden;

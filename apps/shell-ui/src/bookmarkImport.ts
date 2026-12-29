@@ -5,6 +5,7 @@
  */
 import type { Folder, Tab, TabsAction, TabsState } from "@melon/shell-model";
 import { stableId } from "./arcImport.js";
+import { t as tr } from "@melon/i18n";
 
 export interface BookmarkImport {
   items: readonly { url: string; title?: string; path?: readonly string[] }[];
@@ -18,7 +19,7 @@ export async function applyBookmarks({ items, browser, profile }: BookmarkImport
   const space = state.space;
   if (!space || !items.length) return;
   const key = `${browser}|${space}`;
-  const name = browser === "Bookmarks HTML File" ? "Imported Bookmarks" : `${browser.replace(/^(Google|Mozilla|Microsoft) /, "")} Bookmarks`;
+  const name = browser === "Bookmarks HTML File" ? tr("Imported Bookmarks") : tr("{value} Bookmarks", { value: browser.replace(/^(Google|Mozilla|Microsoft) /, "") });
   const folders = new Map<string, Folder>([["", { id: await stableId("bm-folder", key), space, name, collapsed: true }]]);
   const folder = async (path: readonly string[]): Promise<string> => {
     const at = path.join("\u001f");
@@ -26,7 +27,7 @@ export async function applyBookmarks({ items, browser, profile }: BookmarkImport
     if (made) return made.id;
     const parent = await folder(path.slice(0, -1));
     const id = await stableId("bm-folder", `${key}|${at}`);
-    folders.set(at, { id, space, name: path[path.length - 1] || "Folder", collapsed: true, parent });
+    folders.set(at, { id, space, name: path[path.length - 1] || tr("Folder"), collapsed: true, parent });
     return id;
   };
   const have = new Set(state.tabs.map((t) => t.id));

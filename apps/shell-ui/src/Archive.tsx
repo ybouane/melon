@@ -1,10 +1,11 @@
 import type { Archived } from "@melon/shell-model";
 import { forwardRef, useState } from "react";
 import { Icon } from "./icons.js";
+import { locale, t } from "@melon/i18n";
 
 interface Props {
   /** Beside the Space tile, growing up (App's archiveAt). */
-  at?: { left: number; bottom: number };
+  at?: { left: number | "auto"; right: number | "auto"; bottom: number };
   /** The Space's archived tabs, newest first. */
   items: readonly Archived[];
   open(id: string): void;
@@ -22,7 +23,7 @@ const host = (url: string) => {
 
 /** "1 hour ago", "2 days ago", as RelativeDateTimeFormatter writes it. */
 const ago = (at: number) => {
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "always" });
   const s = Math.round((at - Date.now()) / 1000);
   const units: [Intl.RelativeTimeFormatUnit, number][] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
   for (const [unit, size] of units) if (Math.abs(s) >= size) return rtf.format(Math.round(s / size), unit);
@@ -36,34 +37,28 @@ export const Archive = forwardRef<HTMLDivElement, Props>(function Archive({ at, 
   const q = query.trim().toLowerCase();
   const shown = q ? items.filter((a) => a.title.toLowerCase().includes(q) || a.url.toLowerCase().includes(q)) : items;
   return (
-    <div ref={ref} className="downloads archive" role="dialog" aria-label="Archive" style={at}>
+    <div ref={ref} className="downloads archive" role="dialog" aria-label={t("Archive")} style={at}>
       <header>
-        <h3>Archive</h3>
+        <h3>{t("Archive")}</h3>
         {shown.length > 0 && (
-          <button className="clear" onClick={clear}>
-            Clear
-          </button>
+          <button className="clear" onClick={clear}>{t("Clear")}</button>
         )}
       </header>
-      <input autoFocus placeholder="Search archived tabs" aria-label="Search archived tabs" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <input autoFocus placeholder={t("Search archived tabs")} aria-label={t("Search archived tabs")} value={query} onChange={(e) => setQuery(e.target.value)} />
       <hr />
       {shown.length === 0 ? (
         <p className="empty">
           {query ? (
-            "No matches"
+            t("No matches")
           ) : (
-            <>
-              Nothing archived yet.
-              <br />
-              Tabs you leave alone are archived automatically.
-            </>
+            <>{t("Nothing archived yet.")}<br />{t("Tabs you leave alone are archived automatically.")}</>
           )}
         </p>
       ) : (
         <ul>
           {shown.map((a) => (
             <li key={a.id}>
-              <button className="what" aria-label={`Reopen ${a.title || a.url}`} onClick={() => open(a.id)}>
+              <button className="what" aria-label={t("Reopen {value}", { value: a.title || a.url })} onClick={() => open(a.id)}>
                 <Icon name="globe" size={13} />
                 <span>
                   <strong>{a.title || a.url}</strong>
@@ -72,7 +67,7 @@ export const Archive = forwardRef<HTMLDivElement, Props>(function Archive({ at, 
                   </small>
                 </span>
               </button>
-              <button className="x" title="Remove from archive" aria-label="Remove from archive" onClick={() => remove(a.id)}>
+              <button className="x" title={t("Remove from archive")} aria-label={t("Remove from archive")} onClick={() => remove(a.id)}>
                 <Icon name="xmark" size={9} weight="semibold" />
               </button>
             </li>

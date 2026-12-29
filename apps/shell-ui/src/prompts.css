@@ -40,7 +40,7 @@
 }
 .ssh-alert.ns-alert .ns-alert-icon {
   align-self: flex-start;
-  margin: 0 0 6px 4px;
+  margin-block: 0 6px; margin-inline: 4px 0;
   border-radius: 12px;
 }
 .ssh-alert.ns-alert strong {

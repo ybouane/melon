@@ -6,6 +6,7 @@
 import type { Host } from "@melon/bridge";
 import { useSyncExternalStore } from "react";
 import { callCore } from "./core.js";
+import { t } from "@melon/i18n";
 
 export interface ActiveRoute {
   kind?: string;
@@ -109,22 +110,22 @@ function step(c: SpaceConnection): string | undefined {
 
 /** The pill's words (RemoteStatusPill.label). */
 export function connectionLabel(c: SpaceConnection | null | undefined, now = Date.now()): string {
-  if (!c) return "Checking…";
+  if (!c) return t("Checking…");
   switch (c.state) {
     case "connected":
-      return bareHost(c.host) || "Connected";
+      return bareHost(c.host) || t("Connected");
     case "connecting":
-      return step(c) ?? "Connecting…";
+      return step(c) ?? t("Connecting…");
     case "reconnecting":
-      return step(c) ?? "Reconnecting…";
+      return step(c) ?? t("Reconnecting…");
     case "disconnected":
-      return "Disconnected";
+      return t("Disconnected");
     default: {
       // Nothing failed: its computer hasn't made it available here.
-      if (c.failure === "not-shared") return "Not shared";
+      if (c.failure === "not-shared") return t("Not shared");
       if (c.stopped) return "Couldn't connect";
       const s = c.retryAt ? Math.ceil((c.retryAt - now) / 1000) : 0;
-      return s > 0 ? `Offline · retry in ${s}s` : "Offline";
+      return s > 0 ? t("Offline · retry in {s}s", { s }) : t("Offline");
     }
   }
 }

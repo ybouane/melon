@@ -4,6 +4,7 @@ import { Icon } from "./icons.js";
 import "./prompts.css";
 import { onLinux } from "./os";
 import { answerExtensionAsk, pendingExtensionAsks, SYNC_EXTENSION_EVENT, type SyncedExtensionAsk } from "./syncExtras.js";
+import { t as tr } from "@melon/i18n";
 
 /**
  * The questions the engine and the browser ask in a card or an alert, as macOS asks them:
@@ -83,12 +84,12 @@ export const AutofillCard = forwardRef<HTMLDivElement, { offer: Offer; style?: C
     let lines: string[];
     if (offer.kind === "card-save") {
       symbol = "creditcard.fill";
-      if (d.requestName) fields.push({ id: "name", placeholder: "Name on card" });
-      if (d.requestExpiry) fields.push({ id: "month", placeholder: "Expiry month (MM)" }, { id: "year", placeholder: "Expiry year (YYYY)" });
+      if (d.requestName) fields.push({ id: "name", placeholder: tr("Name on card") });
+      if (d.requestExpiry) fields.push({ id: "month", placeholder: tr("Expiry month (MM)") }, { id: "year", placeholder: tr("Expiry year (YYYY)") });
       lines = [(d.summary ?? "") + (d.expiry ? ` · ${d.expiry}` : ""), d.body ?? ""];
     } else if (offer.kind === "iban-save") {
       symbol = "banknote.fill";
-      fields.push({ id: "nickname", placeholder: "Nickname (optional)" });
+      fields.push({ id: "nickname", placeholder: tr("Nickname (optional)") });
       lines = [d.summary ?? "", d.body ?? ""];
     } else if (offer.kind === "address-update") lines = [d.summary ?? "", d.footer ?? ""];
     else lines = [d.body ?? "", d.summary ?? "", d.footer ?? ""];
@@ -135,9 +136,9 @@ export const AutofillCard = forwardRef<HTMLDivElement, { offer: Offer; style?: C
         ))}
         <div className="buttons">
           <button className="primary" autoFocus={fields.length === 0} onClick={() => answer("accept")}>
-            {d.ok || "Save"}
+            {d.ok || tr("Save")}
           </button>
-          <button onClick={() => answer("decline")}>{d.cancel || "No thanks"}</button>
+          <button onClick={() => answer("decline")}>{d.cancel || tr("No thanks")}</button>
         </div>
       </div>
     );
@@ -210,12 +211,12 @@ export function usePrompts(
       const later = (fn: () => void) => setTimeout(fn, 3000);
       const summary = { title: "", ok: "", cancel: "" };
       if (kind === "card")
-        later(() => setOffers([{ id: "t", page: "*", kind: "card-save", details: { ...summary, title: "Save card?", body: "This card will be saved to this device.", summary: "Visa ····1111", expiry: "12/2030", requestName: true, requestExpiry: true, ok: "Save", cancel: "No thanks" } }]));
+        later(() => setOffers([{ id: "t", page: "*", kind: "card-save", details: { ...summary, title: tr("Save card?"), body: tr("This card will be saved to this device."), summary: tr("Visa ····1111"), expiry: "12/2030", requestName: true, requestExpiry: true, ok: "Save", cancel: "No thanks" } }]));
       if (kind === "iban")
-        later(() => setOffers([{ id: "t", page: "*", kind: "iban-save", details: { title: "Save IBAN?", body: "You can use it to fill forms on this device.", summary: "DE89 3704 0044 0532 0130 00", ok: "Save", cancel: "No thanks" } }]));
+        later(() => setOffers([{ id: "t", page: "*", kind: "iban-save", details: { title: tr("Save IBAN?"), body: tr("You can use it to fill forms on this device."), summary: tr("DE89 3704 0044 0532 0130 00"), ok: "Save", cancel: "No thanks" } }]));
       if (kind === "address")
-        later(() => setOffers([{ id: "t", page: "*", kind: "address-save", details: { title: "Save address?", body: "This address will be saved to this device.", summary: "Jane Doe\n1 Main St\nSpringfield, IL 62701", footer: "You can manage addresses in Settings.", ok: "Save", cancel: "No thanks" } }]));
-      if (kind === "hung") later(() => setHung([{ page: "t", title: "Slow page" }]));
+        later(() => setOffers([{ id: "t", page: "*", kind: "address-save", details: { title: tr("Save address?"), body: tr("This address will be saved to this device."), summary: tr("Jane Doe\n1 Main St\nSpringfield, IL 62701"), footer: tr("You can manage addresses in Settings."), ok: "Save", cancel: "No thanks" } }]));
+      if (kind === "hung") later(() => setHung([{ page: "t", title: tr("Slow page") }]));
       if (kind === "notify") later(() => setNotify("https://example.com"));
       if (kind === "install") later(() => setInstall({ page: "t", text: "" }));
       if (kind === "review") later(() => setAsks([{ request: "t", kind: "install", name: "Test Extension", warnings: ["Read and change all your data on all websites", "Display notifications"] }]));
@@ -259,12 +260,12 @@ export function usePrompts(
         return (
           <AlertDialog
             ref={ref}
-            title={`“${hung[0]!.title || "This page"}” isn’t responding`}
-            message="Melon is waiting for this page before it can close. You can close it anyway; changes on the page may be lost."
+            title={tr("“{value}” isn’t responding", { value: hung[0]!.title || tr("This page") })}
+            message={tr("Melon is waiting for this page before it can close. You can close it anyway; changes on the page may be lost.")}
             buttons={[
-              { label: "Close Anyway", run: () => answerHung("page.closeAnyway") },
-              { label: "Wait", run: () => answerHung("page.closeWait") },
-              { label: "Cancel", run: () => answerHung("page.closeCancel") },
+              { label: tr("Close Anyway"), run: () => answerHung("page.closeAnyway") },
+              { label: tr("Wait"), run: () => answerHung("page.closeWait") },
+              { label: tr("Cancel"), run: () => answerHung("page.closeCancel") },
             ]}
           />
         );
@@ -272,11 +273,11 @@ export function usePrompts(
         return (
           <AlertDialog
             ref={ref}
-            title="Discard unsaved changes?"
-            message="This file has changes that haven't been saved. Closing will lose them."
+            title={tr("Discard unsaved changes?")}
+            message={tr("This file has changes that haven't been saved. Closing will lose them.")}
             buttons={[
-              { label: "Discard", run: discard.yes },
-              { label: "Cancel", run: discard.no },
+              { label: tr("Discard"), run: discard.yes },
+              { label: tr("Cancel"), run: discard.no },
             ]}
           />
         );
@@ -284,18 +285,18 @@ export function usePrompts(
         return (
           <AlertDialog
             ref={ref}
-            title="Install from Chrome Web Store"
-            message="Paste a Web Store URL or extension ID. Melon downloads the extension and installs it."
+            title={tr("Install from Chrome Web Store")}
+            message={tr("Paste a Web Store URL or extension ID. Melon downloads the extension and installs it.")}
             field={{ value: install.text, placeholder: "https://chromewebstore.google.com/detail/…  or  id", set: (text) => setInstall({ ...install, text }) }}
             buttons={[
               {
-                label: "Install",
+                label: tr("Install"),
                 run: () => {
                   if (install.text.trim()) host.send({ type: "extension.install", page: install.page, input: install.text.trim() });
                   setInstall(null);
                 },
               },
-              { label: "Cancel", run: () => setInstall(null) },
+              { label: tr("Cancel"), run: () => setInstall(null) },
             ]}
           />
         );
@@ -305,18 +306,14 @@ export function usePrompts(
             key={ask.request}
             ref={ref}
             careful
-            title={ask.kind === "remove" ? `Remove “${ask.name || "this extension"}”?` : `Add “${ask.name || "this extension"}” to Melon?`}
+            title={ask.kind === "remove" ? tr("Remove “{value}”?", { value: ask.name || tr("this extension") }) : tr("Add “{value}” to Melon?", { value: ask.name || tr("this extension") })}
             message={
-              ask.kind === "remove"
-                ? "The extension and its data are removed from this profile."
-                : ask.warnings?.length
-                  ? `It can:\n\n• ${ask.warnings.join("\n• ")}`
-                  : "It doesn't ask for any special permissions."
+              ask.kind === "remove" ? tr("The extension and its data are removed from this profile.") : ask.warnings?.length ? tr("It can:\n\n• {value}", { value: ask.warnings.join("\n• ") }) : tr("It doesn't ask for any special permissions.")
             }
             icon={ask.icon || undefined}
             buttons={[
-              { label: ask.kind === "remove" ? "Remove" : "Add extension", run: () => answer(true) },
-              { label: "Cancel", run: () => answer(false) },
+              { label: ask.kind === "remove" ? tr("Remove") : tr("Add extension"), run: () => answer(true) },
+              { label: tr("Cancel"), run: () => answer(false) },
             ]}
           />
         );
@@ -326,31 +323,31 @@ export function usePrompts(
             key={`${fromSync.profile}:${fromSync.id}`}
             ref={ref}
             careful
-            title={`Add “${fromSync.name}” to Melon?`}
-            message="It was added on another of your devices. Add it here only if you recognise it."
+            title={tr("Add “{name}” to Melon?", { name: fromSync.name })}
+            message={tr("It was added on another of your devices. Add it here only if you recognise it.")}
             buttons={[
-              { label: "Add extension", run: () => answerSync(true) },
-              { label: "Don't Add", run: () => answerSync(false) },
+              { label: tr("Add extension"), run: () => answerSync(true) },
+              { label: tr("Don't Add"), run: () => answerSync(false) },
             ]}
           />
         );
       if (installError)
-        return <AlertDialog ref={ref} title="Couldn't install extension" message={installError} buttons={[{ label: "OK", run: () => setInstallError(null) }]} />;
+        return <AlertDialog ref={ref} title={tr("Couldn't install extension")} message={installError} buttons={[{ label: tr("OK"), run: () => setInstallError(null) }]} />;
       if (notify)
         return (
           <AlertDialog
             ref={ref}
-            title="Notifications are off for Melon"
-            message={`${hostOf(notify)} can send notifications now, but ${onLinux ? "your desktop" : "Windows"} won't show any from Melon until you turn them on in ${onLinux ? "its notification settings" : "Settings ▸ System ▸ Notifications"}.`}
+            title={tr("Notifications are off for Melon")}
+            message={tr(onLinux ? "{site} can send notifications now, but your desktop won't show any from Melon until you turn them on in its notification settings." : "{site} can send notifications now, but Windows won't show any from Melon until you turn them on in Settings ▸ System ▸ Notifications.", { site: hostOf(notify) })}
             buttons={[
               {
-                label: "Open Settings",
+                label: tr("Open Settings"),
                 run: () => {
                   host.send({ type: "os.notifications", action: "open" });
                   setNotify(null);
                 },
               },
-              { label: "Not Now", run: () => setNotify(null) },
+              { label: tr("Not Now"), run: () => setNotify(null) },
             ]}
           />
         );

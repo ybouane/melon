@@ -6,6 +6,7 @@ import { bindings, matchKey, VK } from "../shortcuts.js";
 import { activeOf, runCommand } from "./commands.js";
 import type { MenuContext } from "./contextMenus.js";
 import { mainMenu } from "./mainMenu.js";
+import { t as tr } from "@melon/i18n";
 
 const WARN_KEY = "melon.warnBeforeQuitting";
 /** How long the quit keys are held with Warn Before Quitting on (macOS QuitConfirm: 1.0 s). */
@@ -273,7 +274,7 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
             // Ctrl-click opens the entry in a new tab instead of going there.
             run: (how) => (how?.newTab ? c.openTab(h.url, "tab") : c.command({ type: "page.history", page, offset: h.offset })),
           }))
-        : [{ label: dir === "forward" ? "No forward history" : "No back history", disabled: true }];
+        : [{ label: dir === "forward" ? tr("No forward history") : tr("No back history"), disabled: true }];
       void showMenu(c.command, at, entries);
     },
     [host],

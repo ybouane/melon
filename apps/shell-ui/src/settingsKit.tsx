@@ -5,6 +5,7 @@
  */
 import { useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName, type Weight } from "./icons.js";
+import { t } from "@melon/i18n";
 
 // MARK: - Glyphs
 
@@ -63,7 +64,7 @@ export function Row({
   const label = (
     <div
       className={`sd-label${reset ? " resets" : ""}${flash ? " flash" : ""}`}
-      title={reset ? "Double-click to reset to the default" : undefined}
+      title={reset ? t("Double-click to reset to the default") : undefined}
       onDoubleClick={
         reset
           ? () => {

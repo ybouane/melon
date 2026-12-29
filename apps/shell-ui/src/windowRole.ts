@@ -1,4 +1,5 @@
 import type { Space } from "./spaces.js";
+import { t } from "@melon/i18n";
 
 /**
  * What this window is, from its address (the native side opens `chrome://melon-shell/?window=…&open=…`), as macOS's
@@ -17,11 +18,11 @@ export const OPEN_URL = query.get("open") ?? "";
 /** The private window's only Space (macOS ChromeLook: #4B3F72, flat dark). Its pages are all off the record. */
 export const PRIVATE_SPACE: Space = {
   id: "private",
-  name: "Private window",
+  name: t("Private window"),
   icon: "eyeglasses",
   accent: "4B3F72",
   background: "flat dark noise=0.50",
   profileId: "private",
 };
 
-export const PRIVATE_FOOTNOTE = "History, cookies and site data are deleted when you close all private windows.";
+export const PRIVATE_FOOTNOTE = t("History, cookies and site data are deleted when you close all private windows.");

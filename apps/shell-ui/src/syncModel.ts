@@ -7,6 +7,7 @@ import { syncIconData } from "./spaceIcons.js";
 import { applyIncoming, hostedBy, isLocalFolder, legacyFields, locationOf, ownerOf, readLocation, recordBinding, recordHasNoFolder } from "./spaceLocation.js";
 import type { Space, SpacePatch } from "./spaces.js";
 import { toolFor, type ToolKind } from "./tools.js";
+import { t as tr } from "@melon/i18n";
 
 export interface Change {
   collection: string;
@@ -230,7 +231,7 @@ export function ownProfilePatch(here: Space | undefined, id: string, d: Record<s
 
 /** The patch another device's Space record makes here (a new Space, or one this computer has). */
 export function spacePatch(here: Space | undefined, id: string, d: Record<string, unknown>, previous: Record<string, unknown> | undefined, me: string | undefined, defaultProfile?: string, writer?: string): SpacePatch {
-  const patch: SpacePatch & { location?: unknown } = { name: str(d.name) ?? here?.name ?? "Space", ...ownProfilePatch(here, id, d, previous, defaultProfile) };
+  const patch: SpacePatch & { location?: unknown } = { name: str(d.name) ?? here?.name ?? tr("Space"), ...ownProfilePatch(here, id, d, previous, defaultProfile) };
   for (const k of ["icon", "accent", "accent2", "background"] as const) {
     const v = str(d[k]);
     if (v) patch[k] = v;
@@ -287,7 +288,7 @@ export function remoteAction({ changes, orders = {}, splitGroups = [] }: Pending
   const up = (c: string) => changes.filter((x) => x.collection === c && x.data);
   const gone = (c: string) => changes.filter((x) => x.collection === c && !x.data).map((x) => x.id);
   const current = new Map(tabs.tabs.map((t) => [t.id, t]));
-  const folders: Folder[] = up("folders").map((c) => ({ id: c.id, space: str(c.data!.spaceId) ?? "", name: str(c.data!.name) ?? "Folder", collapsed: c.data!.collapsed ? true : undefined, parent: str(c.data!.parentId) }));
+  const folders: Folder[] = up("folders").map((c) => ({ id: c.id, space: str(c.data!.spaceId) ?? "", name: str(c.data!.name) ?? tr("Folder"), collapsed: c.data!.collapsed ? true : undefined, parent: str(c.data!.parentId) }));
   const remoteTabs: Tab[] = up("tabs").map((c) => {
     const d = c.data!;
     const folder = str(d.folderId);

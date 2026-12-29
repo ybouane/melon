@@ -21,6 +21,8 @@ import { titleOf } from "./menus/commands.js";
 import { imageIconURL } from "./spaceIcons.js";
 import "./sidebar-looks.css";
 import "./sidebar.css";
+import { t as tr } from "@melon/i18n";
+import { isRTL } from "./direction.js";
 
 interface Props {
   /** The sidebar's blank space acts on the window as its title bar does. */
@@ -109,7 +111,7 @@ export function AddressText({ url }: { url: string }) {
 }
 
 /** A tool's address is never shown; a tab named in the sidebar shows its name. */
-const label = (tab: Tab) => (!tab.name && !tab.title && isStartURL(tab.url) ? "New Tab" : titleOf(tab));
+const label = (tab: Tab) => (!tab.name && !tab.title && isStartURL(tab.url) ? tr("New Tab") : titleOf(tab));
 
 /** What a tab shows when the pointer rests on it: its name, and where it is. */
 const hover = (tab: Tab) => (isToolURL(tab.url) || isStartURL(tab.url) ? label(tab) : `${label(tab)}\n${tab.url}`);
@@ -150,7 +152,7 @@ const FOLDER_TYPE = "text/melon-folder";
 let springTimer: { id: string; t: number } | null = null;
 const isOutsideDrag = (e: React.DragEvent) => {
   const types = e.dataTransfer.types;
-  return !dragged && !types.includes(TAB_TYPE) && !types.includes(FOLDER_TYPE) && ["Files", "text/uri-list", "text/plain", "text/html"].some((t) => types.includes(t));
+  return !dragged && !types.includes(TAB_TYPE) && !types.includes(FOLDER_TYPE) && [tr("Files"), "text/uri-list", "text/plain", "text/html"].some((t) => types.includes(t));
 };
 const disarmSpring = (id?: string) => {
   if (springTimer && (!id || springTimer.id === id)) {
@@ -192,9 +194,12 @@ const readWidth = () => {
 /** The floating sidebar's two ends when it widens out of the Spaces column: the column's width, and all of it. */
 const columnOnly = (el: HTMLElement) => {
   const column = el.querySelector<HTMLElement>(".sw-rail");
+  if (isRTL()) return { clipPath: `inset(0 0 0 ${column ? column.offsetLeft : 0}px round 12px 0 0 12px)` };
   return { clipPath: `inset(0 ${column ? el.offsetWidth - column.offsetLeft - column.offsetWidth : 0}px 0 0 round 0 12px 12px 0)` };
 };
-const wholeSidebar = { clipPath: "inset(0 0px 0 0 round 0 12px 12px 0)" };
+const wholeSidebar = () => ({ clipPath: isRTL() ? "inset(0 0 0 0px round 12px 0 0 12px)" : "inset(0 0px 0 0 round 0 12px 12px 0)" });
+/** Off the window by the side the sidebar is on. */
+const offSide = () => ({ transform: `translateX(${isRTL() ? 100 : -100}%)` });
 
 /** The macOS sidebar's layout: controls, address, Favorites, the Space, Pinned, New Tab, Today, Spaces. */
 export function Sidebar(props: Props) {
@@ -224,7 +229,7 @@ export function Sidebar(props: Props) {
     document.documentElement.classList.add("sb-resizing");
     let now = from;
     const move = (m: PointerEvent) => {
-      now = Math.round(Math.min(MAX_W, Math.max(MIN_W, from + m.clientX - start)));
+      now = Math.round(Math.min(MAX_W, Math.max(MIN_W, from + (isRTL() ? start - m.clientX : m.clientX - start))));
       setWidth(now);
     };
     const up = () => {
@@ -317,7 +322,7 @@ export function Sidebar(props: Props) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const newFolder = (tab?: string, parent?: string) => {
     const id = crypto.randomUUID();
-    dispatch({ type: "folder.new", id, name: "New Folder", tab, parent });
+    dispatch({ type: "folder.new", id, name: tr("New Folder"), tab, parent });
     setRenaming(id);
   };
   const folderMenu = (id: string) => (e: React.MouseEvent) => {
@@ -390,7 +395,7 @@ export function Sidebar(props: Props) {
     if (!c || !(c.camera || c.microphone || c.screen)) return null;
     const what = [c.camera && "camera", c.microphone && "microphone", c.screen && "screen"].filter(Boolean).join(", ");
     return (
-      <span className="sb-capture" title={`${what} in use`} aria-label={`${what} in use`}>
+      <span className="sb-capture" title={tr("{what} in use", { what })} aria-label={tr("{what} in use", { what })}>
         <Icon name={c.screen ? "record.circle" : c.camera ? "video.fill" : "mic.fill"} size={9} />
       </span>
     );
@@ -401,8 +406,8 @@ export function Sidebar(props: Props) {
     if (!state?.audible && !state?.muted) return null;
     return (
       <button
-        aria-label={state.muted ? "Unmute tab" : "Mute tab"}
-        title={state.muted ? "Unmute" : "Mute"}
+        aria-label={state.muted ? tr("Unmute tab") : tr("Mute tab")}
+        title={state.muted ? tr("Unmute") : tr("Mute")}
         className="sound"
         onClick={(e) => {
           e.stopPropagation();
@@ -529,7 +534,7 @@ export function Sidebar(props: Props) {
         e.stopPropagation();
         const zone = zoneOf(e);
         const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        const leading = e.clientX - r.left < r.width / 2;
+        const leading = (e.clientX - r.left < r.width / 2) !== isRTL();
         const next = { key, zone: zone === "middle" ? (isFolder ? ("into" as const) : zone) : zone, depth: zone === "after" && open ? line.depth + 1 : line.depth, leading };
         setOver((now) => (now && now.key === next.key && now.zone === next.zone && now.depth === next.depth && now.leading === next.leading ? now : next));
       },
@@ -544,7 +549,7 @@ export function Sidebar(props: Props) {
         e.stopPropagation();
         const zone = zoneOf(e);
         const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        const leading = e.clientX - r.left < r.width / 2;
+        const leading = (e.clientX - r.left < r.width / 2) !== isRTL();
         setOver(null);
         const d: Dragged = dragged ?? { kind: "tab", id: e.dataTransfer.getData(TAB_TYPE) };
         dragged = null;
@@ -573,7 +578,7 @@ export function Sidebar(props: Props) {
         e.stopPropagation();
         const zone = zoneAt(e, middle());
         const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        const n = { key, zone, depth: 0, leading: e.clientX - r.left < r.width / 2 };
+        const n = { key, zone, depth: 0, leading: (e.clientX - r.left < r.width / 2) !== isRTL() };
         setOver((now) => (now && now.key === n.key && now.zone === n.zone && now.leading === n.leading ? now : n));
       },
       onDragLeave: (e: React.DragEvent) => {
@@ -587,7 +592,7 @@ export function Sidebar(props: Props) {
         e.stopPropagation();
         const zone = zoneAt(e, middle());
         const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        const leading = e.clientX - r.left < r.width / 2;
+        const leading = (e.clientX - r.left < r.width / 2) !== isRTL();
         setOver(null);
         const d: Dragged = dragged ?? { kind: "tab", id: e.dataTransfer.getData(TAB_TYPE) };
         dragged = null;
@@ -653,7 +658,7 @@ export function Sidebar(props: Props) {
         style={{ "--depth": depth } as React.CSSProperties}
         // No tooltip on a row, as on macOS (only a split's panes have one).
         aria-current={isActive ? "page" : undefined}
-        aria-label={t.title || "New Tab"}
+        aria-label={t.title || tr("New Tab")}
         {...(editing
           ? {}
           : rowKeys(
@@ -680,9 +685,9 @@ export function Sidebar(props: Props) {
         {away ? (
           <button
             className="sb-icon away-icon"
-            title="Back to Pinned URL"
+            title={tr("Back to Pinned URL")}
             onPointerEnter={(e) => e.currentTarget.closest("li")?.setAttribute("data-open", "")}
-            aria-label="Back to pinned URL"
+            aria-label={tr("Back to pinned URL")}
             onClick={(e) => {
               e.stopPropagation();
               if (t.home) props.goTo?.(t.id, t.home);
@@ -718,15 +723,13 @@ export function Sidebar(props: Props) {
             </span>
             <button
               className="separate"
-              title="Move this page into its own tab in Today and put the pinned tab back on its pinned URL"
+              title={tr("Move this page into its own tab in Today and put the pinned tab back on its pinned URL")}
               onClick={(e) => {
                 e.stopPropagation();
                 dispatch({ type: "open", id: crypto.randomUUID(), url: t.url, at: Date.now() });
                 if (t.home) props.goTo?.(t.id, t.home);
               }}
-            >
-              Separate From Pinned Tab
-            </button>
+            >{tr("Separate From Pinned Tab")}</button>
           </span>
         ) : (
           <span className="sb-title">{label(t)}</span>
@@ -738,8 +741,8 @@ export function Sidebar(props: Props) {
         </span>
         {!editing && (
           <button
-            aria-label={closeAction === "unload" ? "Unload Tab" : closeAction === "remove" ? "Remove from Sidebar" : "Close Tab"}
-            title={closeAction === "unload" ? "Unload Tab (it stays in the sidebar)" : closeAction === "remove" ? "Remove from Sidebar" : "Close Tab"}
+            aria-label={closeAction === "unload" ? tr("Unload Tab") : closeAction === "remove" ? tr("Remove from Sidebar") : tr("Close Tab")}
+            title={closeAction === "unload" ? tr("Unload Tab (it stays in the sidebar)") : closeAction === "remove" ? tr("Remove from Sidebar") : tr("Close Tab")}
             className="x"
             onClick={(e) => {
               e.stopPropagation();
@@ -766,9 +769,9 @@ export function Sidebar(props: Props) {
         data-enter={depth > 0 ? "drop" : undefined}
         className={`row folder${editing ? " editing" : ""}`}
         style={{ "--depth": depth } as React.CSSProperties}
-        title={editing ? undefined : "Double-click to rename"}
+        title={editing ? undefined : tr("Double-click to rename")}
         aria-expanded={!f.collapsed}
-        aria-label={`Folder ${f.name}`}
+        aria-label={tr("Folder {name}", { name: f.name })}
         {...(editing ? {} : rowKeys(() => dispatch({ type: "folder.toggle", id: f.id })))}
         draggable={!editing}
         onDragStart={(e) => begin({ kind: "folder", id: f.id }, e, f.name)}
@@ -792,7 +795,7 @@ export function Sidebar(props: Props) {
         {editing ? (
           <RenameField
             initial={f.name}
-            placeholder="Folder name"
+            placeholder={tr("Folder name")}
             commit={(name) => {
               dispatch({ type: "folder.rename", id: f.id, name: name || f.name });
               setRenaming(null);
@@ -832,7 +835,7 @@ export function Sidebar(props: Props) {
     const el = nav.current;
     if (!el || !props.floating) return;
     for (const a of el.getAnimations()) if (!(a instanceof CSSAnimation || a instanceof CSSTransition)) a.cancel();
-    if (!reduceMotion()) el.animate(props.grows ? [columnOnly(el), wholeSidebar] : [{ transform: "translateX(-100%)" }, { transform: "none" }], { duration: 180, easing: "ease-in-out" });
+    if (!reduceMotion()) el.animate(props.grows ? [columnOnly(el), wholeSidebar()] : [offSide(), { transform: "none" }], { duration: 180, easing: "ease-in-out" });
   }, [props.floating]);
   // The Spaces column stays docked under a sidebar that widened out of it, and slides away with it when it goes for good.
   const wasRail = useRef(false);
@@ -977,7 +980,7 @@ export function Sidebar(props: Props) {
             cancel={() => setSplitEdit(null)}
           />
         ) : (
-          editing !== "icon" && <span className="split-head-name">{tag?.name ?? "Split View"}</span>
+          editing !== "icon" && <span className="split-head-name">{tag?.name ?? tr("Split View")}</span>
         )}
       </div>
     );
@@ -1016,7 +1019,7 @@ export function Sidebar(props: Props) {
   return (
     <nav
       ref={nav}
-      aria-label="Tabs and Spaces"
+      aria-label={tr("Tabs and Spaces")}
       className={`sidebar${props.hidden ? " hidden" : ""}${props.floating ? " floating" : ""}${dragging ? " dragging" : ""}${rail ? " rail" : ""}${props.railOnly || (props.hidden && wasRail.current) ? " rail-only" : ""}`}
       // Floating, it is the UI's down to the window's top, so its blank strip there moves the window itself.
       onMouseDown={props.floating ? dragWindow : undefined}
@@ -1027,7 +1030,7 @@ export function Sidebar(props: Props) {
         // Out over 0.15s, back to the window's edge.
         const nav = e.currentTarget;
         if (reduceMotion()) return props.unfloat?.();
-        nav.animate(props.grows ? [wholeSidebar, columnOnly(nav)] : [{ transform: "none" }, { transform: "translateX(-100%)" }], { duration: 150, easing: "ease-in-out", fill: "forwards" })
+        nav.animate(props.grows ? [wholeSidebar(), columnOnly(nav)] : [{ transform: "none" }, offSide()], { duration: 150, easing: "ease-in-out", fill: "forwards" })
           .finished.then(() => props.unfloat?.(), () => props.unfloat?.());
       }}
       onContextMenu={(e) => {
@@ -1103,7 +1106,7 @@ export function Sidebar(props: Props) {
                       return;
                     }
                     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                    const zone = e.clientX - r.left > r.width / 2 ? "after" : "before";
+                    const zone = (e.clientX - r.left > r.width / 2) !== isRTL() ? "after" : "before";
                     setOver((now) => (now?.key === `v${t.id}` && now.zone === zone ? now : { key: `v${t.id}`, zone, depth: 0 }));
                   }}
                   onDragLeave={() => setOver((now) => (now?.key === `v${t.id}` ? null : now))}
@@ -1115,7 +1118,7 @@ export function Sidebar(props: Props) {
                     e.preventDefault();
                     e.stopPropagation();
                     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                    const before = e.clientX - r.left > r.width / 2 ? favShown[i + 1]?.id : t.id;
+                    const before = (e.clientX - r.left > r.width / 2) !== isRTL() ? favShown[i + 1]?.id : t.id;
                     setOver(null);
                     setFavOver(false);
                     dragged = null;
@@ -1125,7 +1128,7 @@ export function Sidebar(props: Props) {
                   <DropZone store={drops} target={`v${t.id}`} />
                   <button
                     {...drag(t.id)}
-                    title={label(t) + (isAwayFromHome(t) ? " — away from its pinned page (closing it goes back)" : "")}
+                    title={label(t) + (isAwayFromHome(t) ? tr(" — away from its pinned page (closing it goes back)") : "")}
                     className={`tile${t.id === activeId ? " selected" : ""}`}
                     onClick={() => {
                       clearSelection();
@@ -1158,7 +1161,7 @@ export function Sidebar(props: Props) {
                 for (const id of ids) dispatch({ type: "reorder", id, favorite: true });
               }}
             >
-              {favOver ? "Drop to add to Favorites" : ""}
+              {favOver ? tr("Drop to add to Favorites") : ""}
             </div>
           )}
 
@@ -1169,7 +1172,7 @@ export function Sidebar(props: Props) {
             {renamingSpace && space ? (
               <RenameField
                 initial={space.name}
-                placeholder="Space name"
+                placeholder={tr("Space name")}
                 commit={(name, changed) => {
                   setRenamingSpace(false);
                   if (changed && name) props.renameSpace?.(space.id, name);
@@ -1177,7 +1180,7 @@ export function Sidebar(props: Props) {
                 cancel={() => setRenamingSpace(false)}
               />
             ) : (
-              <span className="sb-head-name" title="Double-click to rename" onDoubleClick={() => space && props.renameSpace && setRenamingSpace(true)}>
+              <span className="sb-head-name" title={tr("Double-click to rename")} onDoubleClick={() => space && props.renameSpace && setRenamingSpace(true)}>
                 {space?.name ?? "Melon"}
               </span>
             )}
@@ -1208,10 +1211,8 @@ export function Sidebar(props: Props) {
               >
                 <i className="line" />
                 {clearable && (
-                  <button className={`clear${dividerHover ? " shown" : ""}`} title="Archive the tabs under this line" tabIndex={dividerHover ? 0 : -1} onClick={clearToday}>
-                    <Icon name="arrow.down" size={9} weight="semibold" />
-                    Clear
-                  </button>
+                  <button className={`clear${dividerHover ? " shown" : ""}`} title={tr("Archive the tabs under this line")} tabIndex={dividerHover ? 0 : -1} onClick={clearToday}>
+                    <Icon name="arrow.down" size={9} weight="semibold" />{tr("Clear")}</button>
                 )}
                 <DropMark store={drops} target="divider" className="sb-dropbar top" />
               </li>
@@ -1224,7 +1225,7 @@ export function Sidebar(props: Props) {
                   <span className="sb-icon">
                     <Icon name="plus" size={12} weight="semibold" />
                   </span>
-                  <span className="sb-title">New Tab</span>
+                  <span className="sb-title">{tr("New Tab")}</span>
                 </button>
                 <DropMark store={drops} target="newtab" className="sb-dropbar bottom" />
               </li>
@@ -1252,7 +1253,7 @@ export function Sidebar(props: Props) {
                       }}
                       {...todayDrop(lead, false, next)}
                       className={`split-group${shown ? " on" : ""}${picked ? " picked" : ""}`}
-                      aria-label={`Split view with ${group.length} tabs`}
+                      aria-label={tr("Split view with {count} tabs", { count: group.length })}
                       {...rowKeys(
                         () => dispatch({ type: "select", id: focused.id }),
                         (d) => selectNeighbor(focused.id, d),
@@ -1305,20 +1306,20 @@ export function Sidebar(props: Props) {
 
       {props.coreBanner}
       {mediaTab && (
-        <div className="nowplaying sb-glass" role="group" aria-label="Media player">
+        <div className="nowplaying sb-glass" role="group" aria-label={tr("Media player")}>
           <div className="np-top">
-            <button className="np-title" title="Go to the tab" aria-label={`Now playing: ${session?.title || label(mediaTab)}. Go to tab`} onClick={() => dispatch({ type: "select", id: mediaTab.id })}>
+            <button className="np-title" title={tr("Go to the tab")} aria-label={tr("Now playing: {value}. Go to tab", { value: session?.title || label(mediaTab) })} onClick={() => dispatch({ type: "select", id: mediaTab.id })}>
               <span>{session?.title || label(mediaTab)}</span>
             </button>
             {session?.hasVideo && (
-              <button className="np-btn" aria-label="Picture in Picture" title="Picture in Picture" onClick={() => props.media(mediaTab.id, "pip")}>
+              <button className="np-btn" aria-label={tr("Picture in Picture")} title={tr("Picture in Picture")} onClick={() => props.media(mediaTab.id, "pip")}>
                 <Icon name="pip" size={12} />
               </button>
             )}
             <button
               className="np-btn"
-              aria-label="Close player"
-              title="Close player"
+              aria-label={tr("Close player")}
+              title={tr("Close player")}
               onClick={() => {
                 if (playing) props.media(mediaTab.id, "pause");
                 setDismissedAt(Date.now());
@@ -1328,19 +1329,19 @@ export function Sidebar(props: Props) {
             </button>
           </div>
           <div className="np-row">
-            <button className="np-icon" aria-label="Go to the tab" title="Go to the tab" onClick={() => dispatch({ type: "select", id: mediaTab.id })}>
+            <button className="np-icon" aria-label={tr("Go to the tab")} title={tr("Go to the tab")} onClick={() => dispatch({ type: "select", id: mediaTab.id })}>
               <TabIcon tab={mediaTab} size={18} />
             </button>
-            <button className="np-btn" aria-label="Previous" title="Previous" disabled={!!session && !session.hasPrevious} onClick={() => props.media(mediaTab.id, "previous")}>
+            <button className="np-btn" aria-label={tr("Previous")} title={tr("Previous")} disabled={!!session && !session.hasPrevious} onClick={() => props.media(mediaTab.id, "previous")}>
               <Icon name="backward.end.fill" size={12} />
             </button>
-            <button className="np-btn" aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause" : "Play"} onClick={() => props.media(mediaTab.id, playing ? "pause" : "play")}>
+            <button className="np-btn" aria-label={playing ? tr("Pause") : tr("Play")} title={playing ? tr("Pause") : tr("Play")} onClick={() => props.media(mediaTab.id, playing ? "pause" : "play")}>
               <Icon name={playing ? "pause.fill" : "play.fill"} size={14} />
             </button>
-            <button className="np-btn" aria-label="Next" title="Next" disabled={!!session && !session.hasNext} onClick={() => props.media(mediaTab.id, "next")}>
+            <button className="np-btn" aria-label={tr("Next")} title={tr("Next")} disabled={!!session && !session.hasNext} onClick={() => props.media(mediaTab.id, "next")}>
               <Icon name="forward.end.fill" size={12} />
             </button>
-            <button className="np-btn" aria-label={mediaState?.muted ? "Unmute tab" : "Mute tab"} title={mediaState?.muted ? "Unmute tab" : "Mute tab"} onClick={() => props.mute(mediaTab.id, !mediaState?.muted)}>
+            <button className="np-btn" aria-label={mediaState?.muted ? tr("Unmute tab") : tr("Mute tab")} title={mediaState?.muted ? tr("Unmute tab") : tr("Mute tab")} onClick={() => props.mute(mediaTab.id, !mediaState?.muted)}>
               <Icon name={mediaState?.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"} size={12} />
             </button>
           </div>
@@ -1350,10 +1351,8 @@ export function Sidebar(props: Props) {
       <footer className="sb-bar">
         {props.crashNotice}
         {props.update && (
-          <button className="update-ready" onClick={props.restartToUpdate} title="Restart Melon to install the update">
-            <Icon name="arrow.down.circle.fill" size={12} />
-            New Melon Version Available
-          </button>
+          <button className="update-ready" onClick={props.restartToUpdate} title={tr("Restart Melon to install the update")}>
+            <Icon name="arrow.down.circle.fill" size={12} />{tr("New Melon Version Available")}</button>
         )}
         {/* Always there, even with a single Space (SidebarView.swift:216,1370-1382); a private window has none. */}
         {IS_PRIVATE ? <p className="sb-private-note">{PRIVATE_FOOTNOTE}</p> : rail ? null : <SpaceSwitcher
@@ -1467,7 +1466,7 @@ function ScrollMarks({ list, reveal }: { list: RefObject<HTMLElement | null>; re
         <i className={`sb-scroller${scrolling ? " shown" : ""}`} style={{ height: thumb, transform: `translateY(${progress * (scroll.view - thumb)}px)` }} />
       )}
       {edge && (
-        <button key={edge} className={`sb-totab ${edge}`} title="Show Current Tab" aria-label="Scroll to current tab" onClick={reveal}>
+        <button key={edge} className={`sb-totab ${edge}`} title={tr("Show Current Tab")} aria-label={tr("Scroll to current tab")} onClick={reveal}>
           <Icon name={edge === "up" ? "arrow.up" : "arrow.down"} size={13} weight="semibold" />
         </button>
       )}

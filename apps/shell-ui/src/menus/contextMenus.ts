@@ -5,6 +5,7 @@ import type { Space } from "../spaces.js";
 import { isToolURL, toolFor } from "../tools.js";
 import { hasShareableLink, titleOf, type CommandContext } from "./commands.js";
 import { isPinned, togglePinned } from "../pinnedExtensions.js";
+import { t as tr } from "@melon/i18n";
 
 /**
  * The sidebar's and the panes' right-click menus, item for item as macOS builds them (paths are
@@ -69,9 +70,9 @@ function pinnedRows(ctx: MenuContext, tab: Tab): MenuEntry[] {
   const away = !inSplit && isAwayFromHome(tab);
   const rows: MenuEntry[] = [];
   if (away) {
-    rows.push({ label: "Back to Pinned URL", run: () => ctx.navigate(tab.id, tab.home!) });
+    rows.push({ label: tr("Back to Pinned URL"), run: () => ctx.navigate(tab.id, tab.home!) });
     rows.push({
-      label: "Separate From Pinned Tab",
+      label: tr("Separate From Pinned Tab"),
       run: () => {
         // The page it browsed to becomes a tab of its own; the pinned tab goes back home.
         ctx.openTab(tab.url, "tab");
@@ -79,10 +80,10 @@ function pinnedRows(ctx: MenuContext, tab: Tab): MenuEntry[] {
       },
     });
   }
-  const replace: MenuEntry = { label: "Replace Pinned URL with Current", disabled: !away, run: () => ctx.dispatch({ type: "home", id: tab.id, url: tab.url }) };
+  const replace: MenuEntry = { label: tr("Replace Pinned URL with Current"), disabled: !away, run: () => ctx.dispatch({ type: "home", id: tab.id, url: tab.url }) };
   if (!isToolURL(tab.url)) {
     // Edit… is macOS's "Edit Pinned Page" sheet (name and address).
-    rows.push({ label: "Edit Pinned Page", submenu: [replace, { label: "Edit…", disabled: !ctx.editPinned, run: () => ctx.editPinned?.(tab.id) }] });
+    rows.push({ label: tr("Edit Pinned Page"), submenu: [replace, { label: tr("Edit…"), disabled: !ctx.editPinned, run: () => ctx.editPinned?.(tab.id) }] });
   } else if (away) {
     rows.push(replace);
   }
@@ -96,9 +97,9 @@ function sleepRows(ctx: MenuContext, tab: Tab): MenuEntry[] {
   const others = ctx.tabs.tabs.filter((t) => t.id !== tab.id && t.space === ctx.tabs.space && !t.asleep && !isToolURL(t.url));
   return [
     null,
-    { label: "Hibernate Tab", disabled: !!tab.asleep, run: () => ctx.hibernate(tab.id) },
-    { label: "Hibernate Other Tabs", disabled: !others.length, run: () => others.forEach((t) => ctx.hibernate(t.id, true)) },
-    { label: "Why Is This Tab Awake?", disabled: !!tab.asleep, run: () => ctx.whyAwake(tab.id) },
+    { label: tr("Hibernate Tab"), disabled: !!tab.asleep, run: () => ctx.hibernate(tab.id) },
+    { label: tr("Hibernate Other Tabs"), disabled: !others.length, run: () => others.forEach((t) => ctx.hibernate(t.id, true)) },
+    { label: tr("Why Is This Tab Awake?"), disabled: !!tab.asleep, run: () => ctx.whyAwake(tab.id) },
   ];
 }
 
@@ -110,40 +111,40 @@ export function tabMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {
   const spaces = otherSpaces(ctx, tab);
   return [
     ...(inPinned ? pinnedRows(ctx, tab) : []),
-    { label: "Reload", disabled: !!tab.asleep, run: () => ctx.reload(tab.id) },
+    { label: tr("Reload"), disabled: !!tab.asleep, run: () => ctx.reload(tab.id) },
     null,
-    { label: "Rename…", run: () => ctx.renameTab(tab.id) },
-    { label: inPinned ? "Unpin" : "Pin", run: () => ctx.dispatch({ type: "pin", id: tab.id, pinned: !inPinned }) },
-    { label: tab.favorite ? "Remove from Favorites" : "Add to Favorites", run: () => ctx.dispatch({ type: "favorite", id: tab.id, favorite: !tab.favorite }) },
-    ...(tab.url.startsWith("melon:") || tab.everywhere ? [] : [{ label: "Add to Favorites in All Spaces", run: () => ctx.dispatch({ type: "everywhere", id: tab.id, on: true }) }]),
-    { label: state?.muted ? "Unmute Tab" : "Mute Tab", run: () => ctx.mute(tab.id, !state?.muted) },
-    { label: tab.hideHeader ? "Show Address Bar" : "Hide Address Bar", run: () => ctx.dispatch({ type: "header", id: tab.id, hidden: !tab.hideHeader }) },
-    { label: "Duplicate", run: () => duplicate(ctx, tab) },
-    ...(hasShareableLink(tab) ? [{ label: "Copy Link", run: () => copy(cleanLink(tab.url)) }] : []),
+    { label: tr("Rename…"), run: () => ctx.renameTab(tab.id) },
+    { label: inPinned ? tr("Unpin") : tr("Pin"), run: () => ctx.dispatch({ type: "pin", id: tab.id, pinned: !inPinned }) },
+    { label: tab.favorite ? tr("Remove from Favorites") : tr("Add to Favorites"), run: () => ctx.dispatch({ type: "favorite", id: tab.id, favorite: !tab.favorite }) },
+    ...(tab.url.startsWith("melon:") || tab.everywhere ? [] : [{ label: tr("Add to Favorites in All Spaces"), run: () => ctx.dispatch({ type: "everywhere", id: tab.id, on: true }) }]),
+    { label: state?.muted ? tr("Unmute Tab") : tr("Mute Tab"), run: () => ctx.mute(tab.id, !state?.muted) },
+    { label: tab.hideHeader ? tr("Show Address Bar") : tr("Hide Address Bar"), run: () => ctx.dispatch({ type: "header", id: tab.id, hidden: !tab.hideHeader }) },
+    { label: tr("Duplicate"), run: () => duplicate(ctx, tab) },
+    ...(hasShareableLink(tab) ? [{ label: tr("Copy Link"), run: () => copy(cleanLink(tab.url)) }] : []),
     null,
-    { label: "Move Up", disabled: !canMoveTab(ctx.tabs, tab.id, -1), run: () => move(ctx, tab.id, -1) },
-    { label: "Move Down", disabled: !canMoveTab(ctx.tabs, tab.id, 1), run: () => move(ctx, tab.id, 1) },
+    { label: tr("Move Up"), disabled: !canMoveTab(ctx.tabs, tab.id, -1), run: () => move(ctx, tab.id, -1) },
+    { label: tr("Move Down"), disabled: !canMoveTab(ctx.tabs, tab.id, 1), run: () => move(ctx, tab.id, 1) },
     {
-      label: "Move to Folder",
+      label: tr("Move to Folder"),
       submenu: [
-        { label: "New Folder…", run: () => ctx.newFolder({ tab: tab.id }) },
+        { label: tr("New Folder…"), run: () => ctx.newFolder({ tab: tab.id }) },
         ...(folders.length ? [null] : []),
         ...folders.map((f): MenuEntry => ({ label: f.name, disabled: f.id === tab.folder, run: () => ctx.dispatch({ type: "folder.set", id: tab.id, folder: f.id }) })),
-        ...(tab.folder ? [null, { label: "Remove from Folder", run: () => ctx.dispatch({ type: "folder.set", id: tab.id }) }] : []),
+        ...(tab.folder ? [null, { label: tr("Remove from Folder"), run: () => ctx.dispatch({ type: "folder.set", id: tab.id }) }] : []),
       ],
     },
-    ...(spaces.length ? [{ label: "Move to Space", submenu: spaces.map((s) => moveToSpace(ctx, tab.id, s)) }] : []),
+    ...(spaces.length ? [{ label: tr("Move to Space"), submenu: spaces.map((s) => moveToSpace(ctx, tab.id, s)) }] : []),
     null,
     ...(inPinned
       ? [
-          ...(!tab.asleep ? [{ label: "Unload Tab", run: () => close(ctx, tab.id) }] : []),
-          { label: "Remove from Sidebar", destructive: true, run: () => close(ctx, tab.id, true) },
+          ...(!tab.asleep ? [{ label: tr("Unload Tab"), run: () => close(ctx, tab.id) }] : []),
+          { label: tr("Remove from Sidebar"), destructive: true, run: () => close(ctx, tab.id, true) },
         ]
       : [
-          { label: "Archive Tab", run: () => ctx.dispatch({ type: "archive", id: tab.id, at: Date.now() }) },
-          { label: "Close Tab", run: () => close(ctx, tab.id) },
+          { label: tr("Archive Tab"), run: () => ctx.dispatch({ type: "archive", id: tab.id, at: Date.now() }) },
+          { label: tr("Close Tab"), run: () => close(ctx, tab.id) },
         ]),
-    { label: "Close Other Tabs", run: () => closeOthers(ctx, tab) },
+    { label: tr("Close Other Tabs"), run: () => closeOthers(ctx, tab) },
     ...sleepRows(ctx, tab),
   ];
 }
@@ -170,7 +171,7 @@ const moveToSpace = (ctx: MenuContext, id: string, s: Space): MenuEntry => ({
 export function selectionMenu(ctx: MenuContext, ids: readonly string[], done: () => void): MenuEntry[] {
   const tabs = ids.flatMap((id) => ctx.tabs.tabs.find((t) => t.id === id) ?? []);
   const n = tabs.length;
-  const noun = n === 1 ? "Tab" : `${n} Tabs`;
+  const noun = n === 1 ? "Tab" : tr("{n} Tabs", { n });
   const space = ctx.tabs.space;
   const listed = (t: Tab) => (!!t.pinned && !t.favorite) || !!t.folder;
   const allPinned = n > 0 && tabs.every(listed);
@@ -202,22 +203,22 @@ export function selectionMenu(ctx: MenuContext, ids: readonly string[], done: ()
     done();
   };
   return [
-    { label: allPinned ? `Unpin ${noun}` : `Pin ${noun}`, run: () => (allPinned ? toToday() : toPinned()) },
+    { label: allPinned ? tr("Unpin {noun}", { noun }) : tr("Pin {noun}", { noun }), run: () => (allPinned ? toToday() : toPinned()) },
     {
-      label: `Add ${noun} to Favorites`,
+      label: tr("Add {noun} to Favorites", { noun }),
       run: () => {
         unbind(true);
         ids.forEach((id) => ctx.dispatch({ type: "favorite", id, favorite: true }));
       },
     },
     {
-      label: "Move to Folder",
+      label: tr("Move to Folder"),
       submenu: [
         {
-          label: "New Folder…",
+          label: tr("New Folder…"),
           run: () => {
             const id = crypto.randomUUID();
-            ctx.dispatch({ type: "folder.new", id, name: "New Folder" });
+            ctx.dispatch({ type: "folder.new", id, name: tr("New Folder") });
             toPinned(id);
             ctx.renameFolder(id);
           },
@@ -228,7 +229,7 @@ export function selectionMenu(ctx: MenuContext, ids: readonly string[], done: ()
           ? [
               null,
               {
-                label: "Remove from Folder",
+                label: tr("Remove from Folder"),
                 run: () => ctx.dispatch({ type: "pinned.place", ids: tabs.filter((t) => t.folder).map((t) => t.id) }),
               },
             ]
@@ -238,7 +239,7 @@ export function selectionMenu(ctx: MenuContext, ids: readonly string[], done: ()
     ...(spaces.length
       ? [
           {
-            label: "Move to Space",
+            label: tr("Move to Space"),
             submenu: spaces.map((s): MenuEntry => ({
               label: s.name,
               spaceIcon: s.icon ?? "",
@@ -257,14 +258,14 @@ export function selectionMenu(ctx: MenuContext, ids: readonly string[], done: ()
           },
         ]
       : []),
-    { label: `Duplicate ${noun}`, run: () => tabs.forEach((t) => duplicate(ctx, t)) },
+    { label: tr("Duplicate {noun}", { noun }), run: () => tabs.forEach((t) => duplicate(ctx, t)) },
     // Every selected page's link, one per line (tools have none).
-    ...(links.length ? [{ label: links.length === 1 ? "Copy Link" : `Copy ${links.length} Links`, run: () => copy(links.join("\n")) }] : []),
+    ...(links.length ? [{ label: links.length === 1 ? tr("Copy Link") : tr("Copy {count} Links", { count: links.length }), run: () => copy(links.join("\n")) }] : []),
     null,
     ...(archivable.length
       ? [
           {
-            label: archivable.length === 1 ? "Archive Tab" : `Archive ${archivable.length} Tabs`,
+            label: archivable.length === 1 ? tr("Archive Tab") : tr("Archive {count} Tabs", { count: archivable.length }),
             run: () => {
               archivable.forEach((t) => ctx.dispatch({ type: "archive", id: t.id, at: Date.now() }));
               done();
@@ -272,9 +273,9 @@ export function selectionMenu(ctx: MenuContext, ids: readonly string[], done: ()
           },
         ]
       : []),
-    { label: `Close ${noun}`, run: closeAll },
+    { label: tr("Close {noun}", { noun }), run: closeAll },
     null,
-    { label: "Deselect All", run: done },
+    { label: tr("Deselect All"), run: done },
   ];
 }
 
@@ -284,21 +285,21 @@ export function favoriteMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {
   const spaces = otherSpaces(ctx, tab);
   return [
     ...pinnedRows(ctx, tab),
-    { label: "Reload", disabled: !!tab.asleep || !ctx.pages[tab.id], run: () => ctx.reload(tab.id) },
+    { label: tr("Reload"), disabled: !!tab.asleep || !ctx.pages[tab.id], run: () => ctx.reload(tab.id) },
     null,
-    { label: "Rename…", run: () => ctx.renameTab(tab.id) },
-    ...(tab.url.startsWith("melon:") ? [] : [{ label: "Show in All Spaces", checked: !!tab.everywhere, run: () => ctx.dispatch({ type: "everywhere", id: tab.id, on: !tab.everywhere }) }]),
-    { label: "Remove from Favorites", run: () => ctx.dispatch({ type: "favorite", id: tab.id, favorite: false }) },
-    { label: "Move to Pinned", run: () => ctx.dispatch({ type: "pin", id: tab.id, pinned: true }) },
-    { label: state?.muted ? "Unmute Tab" : "Mute Tab", run: () => ctx.mute(tab.id, !state?.muted) },
-    { label: tab.hideHeader ? "Show Address Bar" : "Hide Address Bar", run: () => ctx.dispatch({ type: "header", id: tab.id, hidden: !tab.hideHeader }) },
-    { label: "Duplicate", run: () => duplicate(ctx, tab) },
-    ...(hasShareableLink(tab) ? [{ label: "Copy Link", run: () => copy(cleanLink(tab.url)) }] : []),
-    ...(spaces.length && !tab.everywhere ? [{ label: "Move to Space", submenu: spaces.map((s) => moveToSpace(ctx, tab.id, s)) }] : []),
+    { label: tr("Rename…"), run: () => ctx.renameTab(tab.id) },
+    ...(tab.url.startsWith("melon:") ? [] : [{ label: tr("Show in All Spaces"), checked: !!tab.everywhere, run: () => ctx.dispatch({ type: "everywhere", id: tab.id, on: !tab.everywhere }) }]),
+    { label: tr("Remove from Favorites"), run: () => ctx.dispatch({ type: "favorite", id: tab.id, favorite: false }) },
+    { label: tr("Move to Pinned"), run: () => ctx.dispatch({ type: "pin", id: tab.id, pinned: true }) },
+    { label: state?.muted ? tr("Unmute Tab") : tr("Mute Tab"), run: () => ctx.mute(tab.id, !state?.muted) },
+    { label: tab.hideHeader ? tr("Show Address Bar") : tr("Hide Address Bar"), run: () => ctx.dispatch({ type: "header", id: tab.id, hidden: !tab.hideHeader }) },
+    { label: tr("Duplicate"), run: () => duplicate(ctx, tab) },
+    ...(hasShareableLink(tab) ? [{ label: tr("Copy Link"), run: () => copy(cleanLink(tab.url)) }] : []),
+    ...(spaces.length && !tab.everywhere ? [{ label: tr("Move to Space"), submenu: spaces.map((s) => moveToSpace(ctx, tab.id, s)) }] : []),
     null,
-    { label: "Close Tab", run: () => close(ctx, tab.id) },
-    { label: "Remove from Sidebar", destructive: true, run: () => close(ctx, tab.id, true) },
-    { label: "Close Other Tabs", run: () => closeOthers(ctx, tab) },
+    { label: tr("Close Tab"), run: () => close(ctx, tab.id) },
+    { label: tr("Remove from Sidebar"), destructive: true, run: () => close(ctx, tab.id, true) },
+    { label: tr("Close Other Tabs"), run: () => closeOthers(ctx, tab) },
     ...sleepRows(ctx, tab),
   ];
 }
@@ -307,18 +308,18 @@ export function favoriteMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {
 export function folderMenu(ctx: MenuContext, folder: string): MenuEntry[] {
   return [
     {
-      label: "New Tab in Folder",
+      label: tr("New Tab in Folder"),
       run: () => {
         const id = crypto.randomUUID();
         ctx.dispatch({ type: "open", id, url: "melon://start" });
-        ctx.dispatch({ type: "update", id, title: "New Tab" });
+        ctx.dispatch({ type: "update", id, title: tr("New Tab") });
         ctx.dispatch({ type: "folder.set", id, folder });
       },
     },
-    { label: "New Folder Inside", run: () => ctx.newFolder({ parent: folder }) },
-    { label: "Rename…", run: () => ctx.renameFolder(folder) },
+    { label: tr("New Folder Inside"), run: () => ctx.newFolder({ parent: folder }) },
+    { label: tr("Rename…"), run: () => ctx.renameFolder(folder) },
     null,
-    { label: "Delete Folder", run: () => ctx.dispatch({ type: "folder.delete", id: folder }) },
+    { label: tr("Delete Folder"), run: () => ctx.dispatch({ type: "folder.delete", id: folder }) },
   ];
 }
 
@@ -329,10 +330,10 @@ export function sidebarMenu(ctx: MenuContext, space: Space | undefined, connecti
   const live = st === "connected" || st === "connecting" || st === "reconnecting";
   const activeId = ctx.tabs.active[ctx.tabs.space];
   return [
-    { label: "New Tab", run: ctx.newTab },
-    { label: "New Folder", run: () => ctx.newFolder() },
+    { label: tr("New Tab"), run: ctx.newTab },
+    { label: tr("New Folder"), run: () => ctx.newFolder() },
     {
-      label: "New Split View",
+      label: tr("New Split View"),
       disabled: !activeId,
       run: () => {
         const shown = onScreen(ctx.tabs);
@@ -343,49 +344,49 @@ export function sidebarMenu(ctx: MenuContext, space: Space | undefined, connecti
     null,
     ...(space
       ? [
-          { label: "Edit Space…", run: () => ctx.editSpace(space.id) },
-          { label: "Rename Space", run: ctx.renameSpace },
+          { label: tr("Edit Space…"), run: () => ctx.editSpace(space.id) },
+          { label: tr("Rename Space"), run: ctx.renameSpace },
           ...(remote
             ? [
                 null,
                 live
-                  ? { label: st === "connected" ? "Disconnect from Server" : "Stop Connecting", run: () => ctx.setConnected(space.id, false) }
-                  : { label: "Connect to Server", run: () => ctx.setConnected(space.id, true) },
+                  ? { label: st === "connected" ? tr("Disconnect from Server") : tr("Stop Connecting"), run: () => ctx.setConnected(space.id, false) }
+                  : { label: tr("Connect to Server"), run: () => ctx.setConnected(space.id, true) },
               ]
             : []),
         ]
       : []),
-    { label: "New Space…", run: ctx.newSpace },
+    { label: tr("New Space…"), run: ctx.newSpace },
     null,
-    { label: "Archived Tabs…", run: ctx.showArchive },
+    { label: tr("Archived Tabs…"), run: ctx.showArchive },
     null,
-    { label: "Hide Sidebar", run: ctx.hideSidebar },
+    { label: tr("Hide Sidebar"), run: ctx.hideSidebar },
   ];
 }
 
 /** A Space's tile in the switcher (UI/SidebarView.swift:1643-1656). */
 export function spaceMenu(ctx: MenuContext, space: Space, disconnected: boolean): MenuEntry[] {
   return [
-    { label: "Edit Space…", run: () => ctx.editSpace(space.id) },
+    { label: tr("Edit Space…"), run: () => ctx.editSpace(space.id) },
     {
-      label: "Rename…",
+      label: tr("Rename…"),
       run: () => {
         ctx.dispatch({ type: "space", space: space.id });
         ctx.renameSpace();
       },
     },
     ...(space.folder?.environmentId
-      ? [null, disconnected ? { label: "Connect", run: () => ctx.setConnected(space.id, true) } : { label: "Disconnect", run: () => ctx.setConnected(space.id, false) }]
+      ? [null, disconnected ? { label: tr("Connect"), run: () => ctx.setConnected(space.id, true) } : { label: tr("Disconnect"), run: () => ctx.setConnected(space.id, false) }]
       : []),
     null,
-    { label: "Archived Tabs…", run: ctx.showArchive },
+    { label: tr("Archived Tabs…"), run: ctx.showArchive },
     null,
-    { label: "Delete Space", destructive: true, disabled: ctx.spaces.length <= 1, run: () => ctx.deleteSpace(space.id) },
+    { label: tr("Delete Space"), destructive: true, disabled: ctx.spaces.length <= 1, run: () => ctx.deleteSpace(space.id) },
   ];
 }
 
 /** The New Space "+" button (UI/SidebarView.swift:1693). */
-export const newSpaceMenu = (ctx: MenuContext): MenuEntry[] => [{ label: "Archived Tabs…", run: ctx.showArchive }];
+export const newSpaceMenu = (ctx: MenuContext): MenuEntry[] => [{ label: tr("Archived Tabs…"), run: ctx.showArchive }];
 
 /**
  * The connection pill of a Space on a server: its click menu (UI/SidebarView.swift:3902-3911) or, with `rightClick`,
@@ -401,12 +402,12 @@ export function connectionMenu(
   const busy = st === "connecting" || st === "reconnecting";
   const connect = { run: () => ctx.setConnected(space, true) };
   const first = rightClick
-    ? { label: st === "connected" ? "Reconnect Now" : busy ? "Retry Now" : "Connect", ...connect }
-    : { label: st === "connected" ? "Reconnect Now" : conn?.stopped ? "Try Again" : busy ? "Retry Now" : "Connect", ...connect };
+    ? { label: st === "connected" ? tr("Reconnect Now") : busy ? tr("Retry Now") : tr("Connect"), ...connect }
+    : { label: st === "connected" ? tr("Reconnect Now") : conn?.stopped ? tr("Try Again") : busy ? tr("Retry Now") : tr("Connect"), ...connect };
   const showDetail = rightClick ? st === "offline" : st !== "connected";
   return [
     first,
-    ...(st !== "disconnected" ? [{ label: busy ? "Stop Connecting" : "Disconnect", run: () => ctx.setConnected(space, false) }] : []),
+    ...(st !== "disconnected" ? [{ label: busy ? tr("Stop Connecting") : tr("Disconnect"), run: () => ctx.setConnected(space, false) }] : []),
     ...(conn?.detail && showDetail ? [null, { label: conn.detail, disabled: true }] : []),
   ];
 }
@@ -417,9 +418,9 @@ export function addressMenu(ctx: MenuContext): MenuEntry[] {
   const tab = ctx.tabs.tabs.find((t) => t.id === id);
   if (!id || !tab) return [];
   return [
-    { label: "Reload", run: () => ctx.reload(id) },
-    ...(!isToolURL(tab.url) && hasShareableLink(tab) ? [{ label: "Copy Link", run: () => copy(cleanLink(tab.url)) }] : []),
-    ...(splitHolding(ctx.tabs, id) ? [{ label: "Separate Tab", run: () => ctx.dispatch({ type: "unsplit", id }) }] : []),
+    { label: tr("Reload"), run: () => ctx.reload(id) },
+    ...(!isToolURL(tab.url) && hasShareableLink(tab) ? [{ label: tr("Copy Link"), run: () => copy(cleanLink(tab.url)) }] : []),
+    ...(splitHolding(ctx.tabs, id) ? [{ label: tr("Separate Tab"), run: () => ctx.dispatch({ type: "unsplit", id }) }] : []),
   ];
 }
 
@@ -428,14 +429,14 @@ export function directionalSplits(ctx: MenuContext, id: string): MenuEntry[] {
   const add = (edge: PaneEdge) => () => {
     const tab = crypto.randomUUID();
     ctx.dispatch({ type: "open", id: tab, url: "melon://start", background: true });
-    ctx.dispatch({ type: "update", id: tab, title: "New Tab" });
+    ctx.dispatch({ type: "update", id: tab, title: tr("New Tab") });
     ctx.dispatch({ type: "split", id: tab, target: id, edge });
   };
   const rows: [string, PaneEdge, string][] = [
-    ["Split Left", "left", "rectangle.lefthalf.inset.filled"],
-    ["Split Right", "right", "rectangle.righthalf.inset.filled"],
-    ["Split Up", "top", "rectangle.tophalf.inset.filled"],
-    ["Split Down", "bottom", "rectangle.bottomhalf.inset.filled"],
+    [tr("Split Left"), "left", "rectangle.lefthalf.inset.filled"],
+    [tr("Split Right"), "right", "rectangle.righthalf.inset.filled"],
+    [tr("Split Up"), "top", "rectangle.tophalf.inset.filled"],
+    [tr("Split Down"), "bottom", "rectangle.bottomhalf.inset.filled"],
   ];
   return rows.map(([label, edge, icon]) => ({ label, icon, disabled: !canSplitPane(ctx.tabs, id, edge), run: add(edge) }));
 }
@@ -444,9 +445,9 @@ export function directionalSplits(ctx: MenuContext, id: string): MenuEntry[] {
 export const paneMenu = (ctx: MenuContext, id: string): MenuEntry[] => [
   ...directionalSplits(ctx, id),
   null,
-  ...ctx.tabs.tabs.filter((t) => t.id === id).map((t): MenuEntry => ({ label: t.hideHeader ? "Show Address Bar" : "Hide Address Bar", icon: t.hideHeader ? "eye" : "eye.slash", run: () => ctx.dispatch({ type: "header", id: t.id, hidden: !t.hideHeader }) })),
-  { label: "Separate Tab", icon: "rectangle.badge.minus", run: () => ctx.dispatch({ type: "unsplit", id }) },
-  { label: "Close Pane", icon: "xmark", destructive: true, run: () => close(ctx, id) },
+  ...ctx.tabs.tabs.filter((t) => t.id === id).map((t): MenuEntry => ({ label: t.hideHeader ? tr("Show Address Bar") : tr("Hide Address Bar"), icon: t.hideHeader ? "eye" : "eye.slash", run: () => ctx.dispatch({ type: "header", id: t.id, hidden: !t.hideHeader }) })),
+  { label: tr("Separate Tab"), icon: "rectangle.badge.minus", run: () => ctx.dispatch({ type: "unsplit", id }) },
+  { label: tr("Close Pane"), icon: "xmark", destructive: true, run: () => close(ctx, id) },
 ];
 
 /** One tab of a split, in the split's menu (UI/SidebarView.swift:1046-1072). */
@@ -454,26 +455,26 @@ function splitTabMenu(ctx: MenuContext, t: Tab): MenuEntry[] {
   const state = ctx.pages[t.id];
   const link = hasShareableLink(t);
   return [
-    { label: "Separate from Split View", icon: "rectangle.badge.minus", run: () => ctx.dispatch({ type: "unsplit", id: t.id }) },
+    { label: tr("Separate from Split View"), icon: "rectangle.badge.minus", run: () => ctx.dispatch({ type: "unsplit", id: t.id }) },
     null,
     // macOS lists the Mac's sharing services; Windows has its share sheet.
-    { label: "Share…", icon: "square.and.arrow.up", disabled: !link || !ctx.pages[t.id], run: () => ctx.command({ type: "page.share", page: t.id }) },
+    { label: tr("Share…"), icon: "square.and.arrow.up", disabled: !link || !ctx.pages[t.id], run: () => ctx.command({ type: "page.share", page: t.id }) },
     {
-      label: state?.muted ? "Unmute" : "Mute",
+      label: state?.muted ? tr("Unmute") : tr("Mute"),
       icon: state?.muted ? "speaker.wave.2" : "speaker.slash",
       disabled: !state?.audible && !state?.muted,
       run: () => ctx.mute(t.id, !state?.muted),
     },
     ...(link
       ? [
-          { label: "Copy Link", icon: "link", run: () => copy(cleanLink(t.url)) },
-          { label: "Copy Link as Markdown", icon: "text.badge.plus", run: () => copy(`[${titleOf(t).replace(/[[\]]/g, "\\$&")}](${cleanLink(t.url).replace(/\(/g, "%28").replace(/\)/g, "%29")})`) },
+          { label: tr("Copy Link"), icon: "link", run: () => copy(cleanLink(t.url)) },
+          { label: tr("Copy Link as Markdown"), icon: "text.badge.plus", run: () => copy(`[${titleOf(t).replace(/[[\]]/g, "\\$&")}](${cleanLink(t.url).replace(/\(/g, "%28").replace(/\)/g, "%29")})`) },
         ]
       : []),
-    { label: t.hideHeader ? "Show Address Bar" : "Hide Address Bar", icon: t.hideHeader ? "eye" : "eye.slash", run: () => ctx.dispatch({ type: "header", id: t.id, hidden: !t.hideHeader }) },
+    { label: t.hideHeader ? tr("Show Address Bar") : tr("Hide Address Bar"), icon: t.hideHeader ? "eye" : "eye.slash", run: () => ctx.dispatch({ type: "header", id: t.id, hidden: !t.hideHeader }) },
     null,
     {
-      label: "Archive Item",
+      label: tr("Archive Item"),
       icon: "archivebox",
       disabled: !/^https?:/.test(t.url),
       run: () => ctx.dispatch({ type: "archive", id: t.id, at: Date.now() }),
@@ -497,38 +498,38 @@ export function splitMenu(ctx: MenuContext, member: string): MenuEntry[] {
   const below = today.slice(lastHere + 1).filter((t) => !splitHolding(ctx.tabs, t.id) && /^https?:/.test(t.url));
   const spaces = ctx.spaces.filter((s) => s.id !== first.space);
   return [
-    { label: "Separate All Tabs", icon: "rectangle.split.2x1.slash", run: () => ids.forEach((id) => ctx.dispatch({ type: "unsplit", id })) },
+    { label: tr("Separate All Tabs"), icon: "rectangle.split.2x1.slash", run: () => ids.forEach((id) => ctx.dispatch({ type: "unsplit", id })) },
     {
-      label: "Add Tab…",
+      label: tr("Add Tab…"),
       icon: "plus.rectangle.on.rectangle",
       disabled: !room,
       run: () => {
         const last = ids[ids.length - 1]!;
         const tab = crypto.randomUUID();
         ctx.dispatch({ type: "open", id: tab, url: "melon://start" });
-        ctx.dispatch({ type: "update", id: tab, title: "New Tab" });
+        ctx.dispatch({ type: "update", id: tab, title: tr("New Tab") });
         ctx.dispatch({ type: "split", id: tab, target: last, edge: sideBySide ? "right" : "bottom" });
         ctx.openLocation();
       },
     },
     {
-      label: sideBySide ? "Convert to Horizontal Split View" : "Convert to Vertical Split View",
+      label: sideBySide ? tr("Convert to Horizontal Split View") : tr("Convert to Vertical Split View"),
       icon: sideBySide ? "rectangle.split.1x2" : "rectangle.split.2x1",
       run: () => ctx.dispatch({ type: "split.transpose", id: member }),
     },
     null,
-    { label: "Tab Options", disabled: true },
+    { label: tr("Tab Options"), disabled: true },
     ...order.map((t): MenuEntry => ({
       label: titleOf(t),
       icon: t.icon ?? (toolFor(t.url)?.icon || "globe"),
       submenu: splitTabMenu(ctx, t),
     })),
     null,
-    { label: "Change Icon…", icon: "face.smiling", disabled: !ctx.splitIcon, run: () => ctx.splitIcon?.(member) },
-    { label: "Rename…", icon: "pencil", disabled: !ctx.renameSplit, run: () => ctx.renameSplit?.(member) },
+    { label: tr("Change Icon…"), icon: "face.smiling", disabled: !ctx.splitIcon, run: () => ctx.splitIcon?.(member) },
+    { label: tr("Rename…"), icon: "pencil", disabled: !ctx.renameSplit, run: () => ctx.renameSplit?.(member) },
     null,
     {
-      label: "Duplicate",
+      label: tr("Duplicate"),
       icon: "plus.square.on.square",
       run: () => {
         const map = new Map(order.map((t) => [t.id, duplicate(ctx, t)]));
@@ -538,7 +539,7 @@ export function splitMenu(ctx: MenuContext, member: string): MenuEntry[] {
     },
     spaces.length
       ? {
-          label: "Move to",
+          label: tr("Move to"),
           icon: "arrow.right.square",
           submenu: spaces.map((s): MenuEntry => ({
             label: s.name,
@@ -549,30 +550,30 @@ export function splitMenu(ctx: MenuContext, member: string): MenuEntry[] {
             },
           })),
         }
-      : { label: "Move to", icon: "arrow.right.square", disabled: true },
+      : { label: tr("Move to"), icon: "arrow.right.square", disabled: true },
     null,
-    { label: "Archive Item", icon: "archivebox", run: () => order.forEach((t) => ctx.dispatch({ type: "archive", id: t.id, at: Date.now() })) },
+    { label: tr("Archive Item"), icon: "archivebox", run: () => order.forEach((t) => ctx.dispatch({ type: "archive", id: t.id, at: Date.now() })) },
     {
-      label: "Archive Tabs Below",
+      label: tr("Archive Tabs Below"),
       icon: "arrow.down.to.line",
       disabled: inPinned || below.length === 0,
       run: () => below.forEach((t) => ctx.dispatch({ type: "archive", id: t.id, at: Date.now() })),
     },
     null,
-    { label: "Close Split", icon: "xmark", destructive: true, run: () => ids.forEach((id) => close(ctx, id, true)) },
+    { label: tr("Close Split"), icon: "xmark", destructive: true, run: () => ids.forEach((id) => close(ctx, id, true)) },
   ];
 }
 
 /** The page controls' "⋯" (UI/BrowserControls.swift:160-166). */
 export function pageControlsMore(ctx: MenuContext, extensions: { loadUnpacked?(): void; installFromId?(): void }): MenuEntry[] {
   return [
-    { label: "Open Web Store", run: () => ctx.openTab("https://chromewebstore.google.com", "tab") },
-    { label: "Load Unpacked Extension…", disabled: !extensions.loadUnpacked, run: extensions.loadUnpacked },
-    { label: "Install from ID / URL…", disabled: !extensions.installFromId, run: extensions.installFromId },
+    { label: tr("Open Web Store"), run: () => ctx.openTab("https://chromewebstore.google.com", "tab") },
+    { label: tr("Load Unpacked Extension…"), disabled: !extensions.loadUnpacked, run: extensions.loadUnpacked },
+    { label: tr("Install from ID / URL…"), disabled: !extensions.installFromId, run: extensions.installFromId },
     null,
-    { label: "Show History", run: () => ctx.openTab("melon://history", "tab") },
+    { label: tr("Show History"), run: () => ctx.openTab("melon://history", "tab") },
     {
-      label: "Clear Browsing History",
+      label: tr("Clear Browsing History"),
       destructive: true,
       run: () => {
         const space = ctx.spaces.find((s) => s.id === ctx.tabs.space);
@@ -594,9 +595,9 @@ export function extensionMenu(
   return [
     ...(grid
       ? [
-          { label: isPinned(extension.id) ? "Unpin from Toolbar" : "Pin to Toolbar", run: () => togglePinned(extension.id) },
+          { label: isPinned(extension.id) ? tr("Unpin from Toolbar") : tr("Pin to Toolbar"), run: () => togglePinned(extension.id) },
           {
-            label: "Enabled",
+            label: tr("Enabled"),
             checked: enabled,
             run: () => {
               ctx.command({ type: "extension.manage", page, id: extension.id, action: enabled ? "disable" : "enable" });
@@ -605,13 +606,13 @@ export function extensionMenu(
             },
           },
         ]
-      : [{ label: "Unpin from Toolbar", run: () => togglePinned(extension.id) }]),
+      : [{ label: tr("Unpin from Toolbar"), run: () => togglePinned(extension.id) }]),
     ...(extension.hasSidePanel && enabled
-      ? [{ label: extension.panelOpen ? "Close Side Panel" : "Open Side Panel", run: () => ctx.command({ type: "extension.sidepanel", page, id: extension.id }) }]
+      ? [{ label: extension.panelOpen ? tr("Close Side Panel") : tr("Open Side Panel"), run: () => ctx.command({ type: "extension.sidepanel", page, id: extension.id }) }]
       : []),
     ...(extension.hasOptions !== false && enabled
-      ? [{ label: "Options", run: () => ctx.command({ type: "extension.manage", page, id: extension.id, action: "options" }) }]
+      ? [{ label: tr("Options"), run: () => ctx.command({ type: "extension.manage", page, id: extension.id, action: "options" }) }]
       : []),
-    { label: "Remove", destructive: true, run: () => ctx.command({ type: "extension.manage", page, id: extension.id, action: "remove" }) },
+    { label: tr("Remove"), destructive: true, run: () => ctx.command({ type: "extension.manage", page, id: extension.id, action: "remove" }) },
   ];
 }

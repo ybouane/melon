@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { DownloadState } from "@melon/bridge";
+import { t } from "@melon/i18n";
 
 /** Bytes received over bytes expected for the running downloads; null when nothing is running or no size is known. */
 export function combinedProgress(downloads: readonly DownloadState[]): number | null {
@@ -69,8 +70,8 @@ export function DownloadsToggle(props: { downloads: readonly DownloadState[]; sh
   return (
     <button
       key={arrived}
-      aria-label="Downloads"
-      title="Downloads"
+      aria-label={t("Downloads")}
+      title={t("Downloads")}
       className={`toggle downloads-button${props.own ? " own" : ""}${busy ? " busy" : ""}${arrived ? " arrived" : ""}`}
       onClick={props.show}
     >

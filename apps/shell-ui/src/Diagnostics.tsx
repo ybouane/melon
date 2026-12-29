@@ -15,6 +15,7 @@ import { Icon, type IconName } from "./icons.js";
 import { autoSendCrashes, track } from "./telemetry.js";
 import "./diagnostics.css";
 import { onLinux } from "./os";
+import { t as tr } from "@melon/i18n";
 
 // MARK: - Core status
 
@@ -66,18 +67,16 @@ export function CoreStatusBanner({ status, retry }: { status: CoreStatus; retry(
   const failed = status.state === "failed";
   const text =
     status.state === "starting"
-      ? "Starting Core…"
+      ? tr("Starting Core…")
       : status.state === "restarting"
-        ? `Core stopped — restarting (try ${status.attempt ?? 1}, ${(status.delay ?? 0).toFixed(1)}s)…`
-        : (status.message ?? "The Core stopped.");
+        ? tr("Core stopped — restarting (try {value}, {value2}s)…", { value: status.attempt ?? 1, value2: (status.delay ?? 0).toFixed(1) })
+        : (status.message ?? tr("The Core stopped."));
   return (
     <div className="core-banner sb-glass" role={failed ? "alert" : "status"}>
       <Icon className={failed ? "core-banner-icon failed" : "core-banner-icon"} name={failed ? "exclamationmark.triangle.fill" : "arrow.triangle.2.circlepath"} size={14} />
       <span className="core-banner-text">{text}</span>
       {failed && (
-        <button className="core-banner-retry" onClick={retry}>
-          Retry
-        </button>
+        <button className="core-banner-retry" onClick={retry}>{tr("Retry")}</button>
       )}
     </div>
   );
@@ -138,13 +137,13 @@ export function useCrashNotice(host: Host) {
 /** "Melon quit unexpectedly · Send Report · ✕" above the update row. */
 export function CrashNoticeRow({ sending, send, dismiss }: { sending: boolean; send(): void; dismiss(): void }) {
   return (
-    <div className="crash-row sb-glass" role="group" aria-label="Melon quit unexpectedly">
+    <div className="crash-row sb-glass" role="group" aria-label={tr("Melon quit unexpectedly")}>
       <Icon name="exclamationmark.bubble" size={14} />
-      <span className="crash-row-text">Melon quit unexpectedly</span>
-      <button className="crash-row-send" disabled={sending} title="Send the crash report to Melon, without your pages, tabs or files" onClick={send}>
-        {sending ? "Sending…" : "Send Report"}
+      <span className="crash-row-text">{tr("Melon quit unexpectedly")}</span>
+      <button className="crash-row-send" disabled={sending} title={tr("Send the crash report to Melon, without your pages, tabs or files")} onClick={send}>
+        {sending ? tr("Sending…") : tr("Send Report")}
       </button>
-      <button className="crash-row-x" title="Don't send" aria-label="Don't send" onClick={dismiss}>
+      <button className="crash-row-x" title={tr("Don't send")} aria-label={tr("Don't send")} onClick={dismiss}>
         <Icon name="xmark" size={12} weight="semibold" />
       </button>
     </div>
@@ -293,7 +292,7 @@ export const CloudMessageDialog = forwardRef<HTMLDivElement, { message: CloudMes
         <p key={i}>{p}</p>
       ))}
       <div className="ssh-alert-buttons">
-        {cta && <button onClick={close}>Not Now</button>}
+        {cta && <button onClick={close}>{tr("Not Now")}</button>}
         <button
           className="default"
           autoFocus
@@ -302,7 +301,7 @@ export const CloudMessageDialog = forwardRef<HTMLDivElement, { message: CloudMes
             close();
           }}
         >
-          {cta ? cta.label : "OK"}
+          {cta ? cta.label : tr("OK")}
         </button>
       </div>
     </div>
@@ -321,7 +320,7 @@ export function CloudNoticeCard({ message, dismiss, open }: { message: CloudMess
       key={message.id}
       className={`cloud-notice sb-glass${loud ? " loud" : ""}${leaving ? " leaving" : ""}`}
       style={{ "--tone": tone } as React.CSSProperties}
-      aria-label={`Announcement: ${message.title}`}
+      aria-label={tr("Announcement: {title}", { title: message.title })}
       onAnimationEnd={() => leaving && dismiss()}
     >
       <div className="cn-top">
@@ -335,7 +334,7 @@ export function CloudNoticeCard({ message, dismiss, open }: { message: CloudMess
           ))}
         </div>
         {message.dismissible !== false && (
-          <button className="cn-x" title="Dismiss" aria-label="Dismiss" onClick={() => setLeaving(true)}>
+          <button className="cn-x" title={tr("Dismiss")} aria-label={tr("Dismiss")} onClick={() => setLeaving(true)}>
             <Icon name="xmark" size={11} weight="bold" />
           </button>
         )}
@@ -367,16 +366,14 @@ function Thanks({ title, text, children, done }: { title: string; text: string; 
       <b>{title}</b>
       <p>{text}</p>
       {children}
-      <button className="dg-button primary" autoFocus onClick={done}>
-        Done
-      </button>
+      <button className="dg-button primary" autoFocus onClick={done}>{tr("Done")}</button>
     </div>
   );
 }
 
 function DialogClose({ close }: { close(): void }) {
   return (
-    <button className="dg-close" title="Close" aria-label="Close" onClick={close}>
+    <button className="dg-close" title={tr("Close")} aria-label={tr("Close")} onClick={close}>
       <Icon name="xmark" size={12} weight="semibold" />
     </button>
   );
@@ -395,9 +392,9 @@ function useAccountEmail(host: Host, set: (email: string) => void) {
 
 export type FeedbackKind = "bug" | "feature" | "feedback";
 const KINDS: { kind: FeedbackKind; tab: string; headline: string; icon: IconName }[] = [
-  { kind: "bug", tab: "Problem", headline: "Report a Problem", icon: "ladybug.fill" },
-  { kind: "feature", tab: "Feature Request", headline: "Request a Feature", icon: "sparkles" },
-  { kind: "feedback", tab: "Feedback", headline: "Send Feedback", icon: "bubble.left.and.bubble.right.fill" },
+  { kind: "bug", tab: tr("Problem"), headline: tr("Report a Problem"), icon: "ladybug.fill" },
+  { kind: "feature", tab: tr("Feature Request"), headline: tr("Request a Feature"), icon: "sparkles" },
+  { kind: "feedback", tab: tr("Feedback"), headline: tr("Send Feedback"), icon: "bubble.left.and.bubble.right.fill" },
 ];
 
 /**
@@ -411,7 +408,7 @@ export const FeedbackDialog = forwardRef<
 >(function FeedbackDialog({ host, kind: initial, picture, close, demo }, ref) {
   const [kind, setKind] = useState(initial);
   useEffect(() => setKind(initial), [initial]);
-  const [comment, setComment] = useState(demo ? "I switched to another Space and back, and typing went to the other pane." : "");
+  const [comment, setComment] = useState(demo ? tr("I switched to another Space and back, and typing went to the other pane.") : "");
   const [email, setEmail] = useState("");
   const [withPicture, setWithPicture] = useState(true);
   const [withLog, setWithLog] = useState(true);
@@ -465,7 +462,7 @@ export const FeedbackDialog = forwardRef<
       ref={ref}
       className={`dg-dialog feedback${bug && dumpBytes ? " with-dump" : ""}`}
       role="dialog"
-      aria-label="Send to Melon"
+      aria-label={tr("Send to Melon")}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -476,14 +473,14 @@ export const FeedbackDialog = forwardRef<
       <DialogClose close={close} />
       {sentId !== undefined ? (
         <Thanks
-          title="Thanks, it's in."
-          text={bug ? "We'll look into it. If you left an email, we'll write back." : "We read every one. If you left an email, we'll write back."}
+          title={tr("Thanks, it's in.")}
+          text={bug ? tr("We'll look into it. If you left an email, we'll write back.") : tr("We read every one. If you left an email, we'll write back.")}
           done={close}
         >
           {sentId && (
             <button
               className="dg-copy"
-              title="Copy the report's number"
+              title={tr("Copy the report's number")}
               onClick={() => {
                 void navigator.clipboard.writeText(sentId);
                 setCopied(true);
@@ -502,7 +499,7 @@ export const FeedbackDialog = forwardRef<
             </span>
             <div>
               <b>{k.headline}</b>
-              <p>It goes straight to the people who make Melon.</p>
+              <p>{tr("It goes straight to the people who make Melon.")}</p>
             </div>
           </header>
           <div className="dg-kinds" role="tablist">
@@ -514,40 +511,40 @@ export const FeedbackDialog = forwardRef<
           </div>
           <div className="dg-fields">
             <label className="dg-field">
-              <span className="dg-label">{bug ? "What happened?" : "Tell us more"}</span>
+              <span className="dg-label">{bug ? tr("What happened?") : tr("Tell us more")}</span>
               <textarea
                 autoFocus
                 style={{ height: bug ? 116 : 190 }}
-                placeholder={bug ? "Steps, what you saw…" : "Your idea or thoughts…"}
+                placeholder={bug ? tr("Steps, what you saw…") : tr("Your idea or thoughts…")}
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
               />
-              {bug && <span className="dg-hint">What you did, what you expected, and what Melon did instead.</span>}
+              {bug && <span className="dg-hint">{tr("What you did, what you expected, and what Melon did instead.")}</span>}
             </label>
             <label className="dg-field">
-              <span className="dg-label">Email</span>
-              <input placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-              <span className="dg-hint">Optional, so we can follow up.</span>
+              <span className="dg-label">{tr("Email")}</span>
+              <input placeholder={tr("you@example.com")} value={email} onChange={(e) => setEmail(e.target.value)} />
+              <span className="dg-hint">{tr("Optional, so we can follow up.")}</span>
             </label>
             {bug && (
               <div className="dg-card">
                 <div className="dg-attach">
                   <span className={withPicture && picture ? "dg-thumb" : "dg-thumb off"}>{picture && <img src={picture} alt="" />}</span>
                   <div>
-                    <b>Picture of the browser window</b>
-                    <small>{picture ? "As it looked when you opened this" : "Not available"}</small>
+                    <b>{tr("Picture of the browser window")}</b>
+                    <small>{picture ? tr("As it looked when you opened this") : tr("Not available")}</small>
                   </div>
-                  <Switch on={withPicture && !!picture} set={setWithPicture} disabled={!picture} label="Picture of the browser window" />
+                  <Switch on={withPicture && !!picture} set={setWithPicture} disabled={!picture} label={tr("Picture of the browser window")} />
                 </div>
                 <div className="dg-attach">
                   <span className="dg-thumb icon">
                     <Icon name="doc.text.magnifyingglass" size={19} />
                   </span>
                   <div>
-                    <b>Recent log and last crash report</b>
-                    <small>Web addresses, emails and your name are removed</small>
+                    <b>{tr("Recent log and last crash report")}</b>
+                    <small>{tr("Web addresses, emails and your name are removed")}</small>
                   </div>
-                  <Switch on={withLog} set={setWithLog} label="Recent log and last crash report" />
+                  <Switch on={withLog} set={setWithLog} label={tr("Recent log and last crash report")} />
                 </div>
                 {dumpBytes ? (
                   <div className="dg-attach">
@@ -555,10 +552,10 @@ export const FeedbackDialog = forwardRef<
                       <Icon name="memorychip" size={19} />
                     </span>
                     <div>
-                      <b>Crash dump of the last quit</b>
-                      <small>{`${Math.max(1, Math.round(dumpBytes / 1024))} KB snapshot of Melon's memory. It can hold fragments of what was open, so it is only sent if you turn this on`}</small>
+                      <b>{tr("Crash dump of the last quit")}</b>
+                      <small>{tr("{Math} KB snapshot of Melon's memory. It can hold fragments of what was open, so it is only sent if you turn this on", { Math: Math.max(1, Math.round(dumpBytes / 1024)) })}</small>
                     </div>
-                    <Switch on={withDump} set={setWithDump} label="Crash dump of the last quit" />
+                    <Switch on={withDump} set={setWithDump} label={tr("Crash dump of the last quit")} />
                   </div>
                 ) : null}
               </div>
@@ -568,7 +565,7 @@ export const FeedbackDialog = forwardRef<
             {sending ? (
               <div className="dg-upload">
                 <span>
-                  {progress === undefined ? "Putting the report together…" : progress < 1 ? "Uploading…" : "Filing the report…"}
+                  {progress === undefined ? tr("Putting the report together…") : progress < 1 ? tr("Uploading…") : tr("Filing the report…")}
                   {progress !== undefined && progress < 1 && <em>{Math.round(progress * 100)}%</em>}
                 </span>
                 <i className="dg-track">{progress === undefined || progress >= 1 ? <b className="sweep" /> : <b style={{ width: `max(6px, ${progress * 100}%)` }} />}</i>
@@ -578,11 +575,9 @@ export const FeedbackDialog = forwardRef<
             ) : (
               <span />
             )}
-            <button className="dg-button" onClick={close}>
-              Cancel
-            </button>
+            <button className="dg-button" onClick={close}>{tr("Cancel")}</button>
             <button className="dg-button primary" disabled={sending || !comment.trim()} onClick={send}>
-              {sending ? "Sending…" : error ? "Try Again" : "Send"}
+              {sending ? tr("Sending…") : error ? tr("Try Again") : tr("Send")}
             </button>
           </footer>
         </div>
@@ -684,7 +679,7 @@ export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): v
       className="dg-dialog checkin"
       style={{ height: one ? 420 : 530 }}
       role="dialog"
-      aria-label="A day with Melon"
+      aria-label={tr("A day with Melon")}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -694,14 +689,14 @@ export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): v
     >
       <DialogClose close={close} />
       {sent ? (
-        <Thanks title="Thank you" text="We read every one. If you left an email, we'll write back." done={close} />
+        <Thanks title={tr("Thank you")} text={tr("We read every one. If you left an email, we'll write back.")} done={close} />
       ) : (
         <div className="dg-form">
           <header className="dg-head">
             <img src="appicon.png" alt="" width={52} height={52} draggable={false} />
             <div>
-              <b>A day with Melon</b>
-              <p>{one ? "Thanks for making it your browser. One quick question, if you have a moment." : "Thanks for trying it. Two quick things, both optional."}</p>
+              <b>{tr("A day with Melon")}</b>
+              <p>{one ? tr("Thanks for making it your browser. One quick question, if you have a moment.") : tr("Thanks for trying it. Two quick things, both optional.")}</p>
             </div>
           </header>
           <div className="dg-fields wide">
@@ -711,8 +706,8 @@ export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): v
                   <Icon name={isDefault ? "checkmark" : "link"} size={17} weight="semibold" />
                 </span>
                 <div>
-                  <b>{isDefault ? "Melon is your default browser" : "Make Melon your default browser"}</b>
-                  <small>{isDefault ? "Links from other apps open in Melon." : `Links from other apps open in ${current ?? "another browser"} now. ${onLinux ? "Your desktop may ask you to confirm." : "Windows asks you to confirm."}`}</small>
+                  <b>{isDefault ? tr("Melon is your default browser") : tr("Make Melon your default browser")}</b>
+                  <small>{isDefault ? tr("Links from other apps open in Melon.") : `${current ? tr("Links from other apps open in {browser} now.", { browser: current }) : tr("Links from other apps open in another browser now.")} ${onLinux ? tr("Your desktop may ask you to confirm.") : tr("Windows asks you to confirm.")}`}</small>
                 </div>
                 {!isDefault && (
                   <button
@@ -722,34 +717,34 @@ export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): v
                       host.send({ type: "browser.makeDefault" });
                     }}
                   >
-                    {asking ? "Waiting…" : "Make Default"}
+                    {asking ? tr("Waiting…") : tr("Make Default")}
                   </button>
                 )}
               </div>
             )}
             <div className="dg-field">
-              <span className="dg-label">What would make Melon better?</span>
+              <span className="dg-label">{tr("What would make Melon better?")}</span>
               <textarea
                 className={focused ? "focused" : undefined}
                 style={{ height: 150 }}
                 autoFocus
-                placeholder="What you like, what gets in your way, what you miss from your old browser…"
+                placeholder={tr("What you like, what gets in your way, what you miss from your old browser…")}
                 value={comment}
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
                 onChange={(e) => setComment(e.target.value)}
               />
-              <input className="dg-email" placeholder="Email (optional, so we can write back)" value={email} onChange={(e) => setEmail(e.target.value)} />
-              <span className="dg-hint">It goes straight to the people who make Melon.</span>
+              <input className="dg-email" placeholder={tr("Email (optional, so we can write back)")} value={email} onChange={(e) => setEmail(e.target.value)} />
+              <span className="dg-hint">{tr("It goes straight to the people who make Melon.")}</span>
             </div>
           </div>
           <footer className="dg-foot">
             {error ? <span className="dg-error">{error}</span> : <span />}
             <button className="dg-button" onClick={close}>
-              {!comment.trim() && isDefault ? "Close" : "Not Now"}
+              {!comment.trim() && isDefault ? tr("Close") : tr("Not Now")}
             </button>
             <button className="dg-button primary" disabled={sending || !comment.trim()} onClick={send}>
-              {sending ? "Sending…" : error ? "Try Again" : "Send"}
+              {sending ? tr("Sending…") : error ? tr("Try Again") : tr("Send")}
             </button>
           </footer>
         </div>

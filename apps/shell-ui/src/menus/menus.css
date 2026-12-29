@@ -1,10 +1,10 @@
 /* The menu button: at the left end of the top strip, drawn like the sidebar toggle (styles.css .toggle). It shows the Melon
    mark, which turns into the three lines under the pointer. */
 .toggle.menu-button {
-  left: 8px;
+  inset-inline-start: 8px;
 }
 .shell.wb-left .toggle.menu-button {
-  left: calc(8px + var(--wb-left-w, 100px));
+  inset-inline-start: calc(8px + var(--wb-left-w, 100px));
 }
 .toggle.menu-button > img,
 .toggle.menu-button > svg {
@@ -31,7 +31,7 @@
   z-index: 5;
 }
 .shell.collapsed .toggle:not(.menu-button) {
-  left: 40px;
+  inset-inline-start: 40px;
 }
 
 /* "Hold Ctrl+Shift+Q to Quit" (macOS QuitConfirm's HUD). */

@@ -19,18 +19,19 @@ import { backgroundString, DEFAULT_BACKGROUND, grainImage, parseBackground, surf
 import type { Space, SpaceInput, SpaceSync } from "./spaces.js";
 import { imageIconURL, storeImageIcon } from "./spaceIcons.js";
 import "./space-editor.css";
+import { t as tr } from "@melon/i18n";
 
 const EMOJIS = ["🍉", "🚀", "💼", "🎨", "🧪", "📚", "🛠️", "🌐", "🔬", "🎯", "⚡️", "🌙", "🔥", "🧠", "📦", "🎵", "🐙", "🌸", "💡", "🏗️"];
 /** The macOS palette: soft, low-saturation (Arc-like) accents. */
 export const COLORS = ["#F2A6A6", "#F5C39B", "#F3E1A0", "#BFE3A8", "#A8DCD1", "#A6CFE8", "#AEB8F0", "#C9AEE8", "#EEA9D2", "#C3CAD2", "#9DD9C4", "#E8B89B"];
 const DEFAULT_ACCENT = "#A6CFE8";
 const STYLES: readonly { id: BackgroundStyle; title: string }[] = [
-  { id: "flat", title: "Flat" },
-  { id: "glass", title: "Glass" },
+  { id: "flat", title: tr("Flat") },
+  { id: "glass", title: tr("Glass") },
 ];
 const TONES: readonly { id: BackgroundTone; title: string }[] = [
-  { id: "dark", title: "Dark" },
-  { id: "light", title: "Light" },
+  { id: "dark", title: tr("Dark") },
+  { id: "light", title: tr("Light") },
 ];
 
 /** What the window wears while the editor is open. */
@@ -120,7 +121,7 @@ const sameLocation = (a: Location, b: Location) =>
     (a.kind === "server" && b.kind === "server" && a.environmentId === b.environmentId && a.path === b.path && (a.environmentId || a.ssh === b.ssh)));
 
 const lastPart = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
-const folderName = (p: string) => (p === "~" || p === "" ? "Home" : lastPart(p));
+const folderName = (p: string) => (p === "~" || p === "" ? tr("Home") : lastPart(p));
 
 
 // MARK: - Editor
@@ -239,7 +240,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   const otherProfiles = useMemo(() => profiles.filter((p) => p.id !== defaultProfileId).map((p) => ({ id: p.id, title: p.name })), [profiles, defaultProfileId]);
   /** Only a scoped (non-Default) profile has its own extensions to fill from the Default's. */
   const profileIsScoped = profileId === "__own__" || (profileId !== "" && profileId !== defaultProfileId);
-  const profileName = profileId === "__own__" ? "Own profile" : isDefault ? "Default" : (otherProfiles.find((p) => p.id === profileId)?.title ?? "Shared profile");
+  const profileName = profileId === "__own__" ? tr("Own profile") : isDefault ? tr("Default") : (otherProfiles.find((p) => p.id === profileId)?.title ?? tr("Shared profile"));
 
   // MARK: Sync
 
@@ -255,14 +256,14 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   }
 
   function syncFootnote() {
-    if (!syncOn && !(wasSynced && space)) return "This Space stays on this computer: its name, tabs, folder and tools are never sent to Melon Cloud or your other devices.";
-    if (!signedIn) return "Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only.";
+    if (!syncOn && !(wasSynced && space)) return tr("This Space stays on this computer: its name, tabs, folder and tools are never sent to Melon Cloud or your other devices.");
+    if (!signedIn) return tr("Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only.");
     if (wasSynced && !syncOn) {
-      if (stopMode === "removeEverywhere") return "When you save, this Space stops syncing and is removed from your other devices. Their access to its environment is revoked.";
-      if (stopMode === "detachHere") return "When you save, this copy stops syncing and stays on this computer as it is.";
-      return "When you save, this Space stops syncing. Copies on other devices are kept, and access they were given isn't revoked.";
+      if (stopMode === "removeEverywhere") return tr("When you save, this Space stops syncing and is removed from your other devices. Their access to its environment is revoked.");
+      if (stopMode === "detachHere") return tr("When you save, this copy stops syncing and stays on this computer as it is.");
+      return tr("When you save, this Space stops syncing. Copies on other devices are kept, and access they were given isn't revoked.");
     }
-    return "This Space, its tabs and its connected environment are available on your other Melon devices, like every Space. Turn this on to keep it on this computer only.";
+    return tr("This Space, its tabs and its connected environment are available on your other Melon devices, like every Space. Turn this on to keep it on this computer only.");
   }
 
   function setOptOut(optOut: boolean) {
@@ -281,7 +282,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
     const n = name.trim();
     const changed = !sameLocation(location, initialLocation);
     props.save({
-      name: n || "Untitled",
+      name: n || tr("Untitled"),
       icon,
       accent: accentHex,
       accent2: hex2,
@@ -309,10 +310,10 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   const locationGlyph: LineName = location.kind === "none" ? "square.dashed" : location.kind === "local" ? "laptopcomputer" : "server.rack";
   const locationTitle =
     location.kind === "none"
-      ? "No project folder"
+      ? tr("No project folder")
       : location.kind === "local"
-        ? `This PC — ${folderName(location.path)}`
-        : `Remote server — ${server?.name ?? location.name ?? location.ssh?.replace(/^ssh:\/\//, "") ?? "Melon Server"}`;
+        ? tr("This PC — {value}", { value: folderName(location.path) })
+        : tr("Remote server — {value}", { value: server?.name ?? location.name ?? location.ssh?.replace(/^ssh:\/\//, "") ?? "Melon Server" });
   // Hosted by another of the account's computers: its name, and whether it is reachable now (SpaceEditor.swift `deviceOnline`).
   const onDevice = ((): { name: string; online?: boolean } | undefined => {
     if (location.kind !== "server") return undefined;
@@ -331,8 +332,8 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   const locationDetail =
     location.kind === "none"
       ? syncsToOtherDevices
-        ? "Tools open in your home folder on each device"
-        : "Tools open in your home folder. Optional: a folder on this PC or a server"
+        ? tr("Tools open in your home folder on each device")
+        : tr("Tools open in your home folder. Optional: a folder on this PC or a server")
       : location.kind === "local"
         ? location.path
         : onDevice
@@ -378,14 +379,14 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
           ref={nameField}
           className="se-name"
           value={name}
-          placeholder={space ? "Space name" : "Name your space"}
+          placeholder={space ? tr("Space name") : tr("Name your space")}
           spellCheck={false}
           onChange={(e) => setName(e.target.value)}
         />
       </div>
 
       <div className="se-scroll">
-        <Section title="Style">
+        <Section title={tr("Style")}>
           <div className="se-styles">
             {STYLES.map((s) => (
               <StyleCard
@@ -409,23 +410,21 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
           </div>
         </Section>
 
-        <Section title="Color">
+        <Section title={tr("Color")}>
           {!showPicker ? (
             <div className="se-swatches">
               {COLORS.map((c) => (
                 <button key={c} type="button" aria-label={c} className={same(c, accentHex) ? "se-swatch on" : "se-swatch"} style={{ background: c }} onClick={() => setColor(hexToHSB(c))} />
               ))}
               <span className="se-grow" />
-              <button type="button" className="se-textbtn" title="Pick any colour" onClick={() => setShowPicker(true)}>
-                Custom <Chevron dir="right" />
+              <button type="button" className="se-textbtn" title={tr("Pick any colour")} onClick={() => setShowPicker(true)}>{tr("Custom")}{" "}<Chevron dir="right" />
               </button>
             </div>
           ) : (
             <div className="se-picker">
               <div className="se-picker-head">
                 <button type="button" className="se-textbtn" onClick={() => setShowPicker(false)}>
-                  <Chevron dir="left" /> Presets
-                </button>
+                  <Chevron dir="left" />{" "}{tr("Presets")}</button>
                 <span className="se-grow" />
                 <span className="se-well" style={{ background: accentCSS }} />
                 <span className="se-hex">{accentHex}</span>
@@ -438,22 +437,22 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
 
         {bg.style === "flat" ? (
           <>
-            <Section title="Second color">
+            <Section title={tr("Second color")}>
               <div className="se-swatches">
-                <button type="button" className={hex2 === null ? "se-swatch none on" : "se-swatch none"} title="One color" aria-label="No second color" onClick={() => setHex2(null)}>
+                <button type="button" className={hex2 === null ? "se-swatch none on" : "se-swatch none"} title={tr("One color")} aria-label={tr("No second color")} onClick={() => setHex2(null)}>
                   <NoSignGlyph />
                 </button>
                 {COLORS.map((c) => (
                   <button key={c} type="button" aria-label={c} className={same(c, hex2) ? "se-swatch on" : "se-swatch"} style={{ background: c }} onClick={() => setHex2(c)} />
                 ))}
                 <span className="se-grow" />
-                <label className="se-colorwell" title="Pick any color" style={{ background: hex2 ?? accentHex }}>
-                  <input type="color" aria-label="Pick any color" value={(hex2 ?? accentHex).toLowerCase()} onChange={(e) => setHex2(hex6(e.target.value) ?? null)} />
+                <label className="se-colorwell" title={tr("Pick any color")} style={{ background: hex2 ?? accentHex }}>
+                  <input type="color" aria-label={tr("Pick any color")} value={(hex2 ?? accentHex).toLowerCase()} onChange={(e) => setHex2(hex6(e.target.value) ?? null)} />
                 </label>
               </div>
             </Section>
-            <Section title="Grain" reset={() => setBg({ ...bg, noise: DEFAULT_BACKGROUND.noise })}>
-              <Amount value={bg.noise} set={(noise) => setBg({ ...bg, noise })} label="Grain" />
+            <Section title={tr("Grain")} reset={() => setBg({ ...bg, noise: DEFAULT_BACKGROUND.noise })}>
+              <Amount value={bg.noise} set={(noise) => setBg({ ...bg, noise })} label={tr("Grain")} />
             </Section>
           </>
         ) : (
@@ -462,7 +461,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
           </Section>
         )}
 
-        <Section title="Icon">
+        <Section title={tr("Icon")}>
           <div className="se-emojis">
             {EMOJIS.map((e) => (
               <button key={e} type="button" className={e === icon ? "se-emoji on" : "se-emoji"} onClick={() => setIcon(e)}>
@@ -472,13 +471,12 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
           </div>
           <div className="se-pills">
             <button type="button" className="se-pill" onClick={() => setEmojiField(!emojiField)}>
-              <SmileGlyph /> More Emoji
-            </button>
+              <SmileGlyph />{" "}{tr("More Emoji")}</button>
             {emojiField && (
               <input
                 autoFocus
                 className="se-emoji-capture"
-                placeholder="Press Win + . or paste an emoji"
+                placeholder={tr("Press Win + . or paste an emoji")}
                 onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
                 onChange={(e) => {
                   const picked = lastGrapheme(e.target.value.trim());
@@ -488,8 +486,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
               />
             )}
             <button type="button" className="se-pill" onClick={() => iconFile.current?.click()}>
-              <Line name="photo" size={13} /> Upload Image
-            </button>
+              <Line name="photo" size={13} />{" "}{tr("Upload Image")}</button>
             <input
               ref={iconFile}
               type="file"
@@ -502,11 +499,11 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
                 if (token) setIcon(token);
               }}
             />
-            {imageIconURL(icon) && <span className="se-note">custom image</span>}
+            {imageIconURL(icon) && <span className="se-note">{tr("custom image")}</span>}
           </div>
         </Section>
 
-        <Section title="Location">
+        <Section title={tr("Location")}>
           <div className="se-location">
             <span className="se-location-icon">
               <Line name={locationGlyph} size={15} />
@@ -518,32 +515,32 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
             <button
               type="button"
               className="se-change"
-              aria-label="Change location"
+              aria-label={tr("Change location")}
               onClick={(e) =>
                 menuAt(e.currentTarget, [
-                  { label: "Folder on This PC…", run: () => setSub("local") },
-                  { label: "Remote Server (SSH)…", run: () => setSub("remote") },
-                  ...(location.kind !== "none" ? [null, { label: "Remove Location", run: () => setLocation({ kind: "none" }) }] : []),
+                  { label: tr("Folder on This PC…"), run: () => setSub("local") },
+                  { label: tr("Remote Server (SSH)…"), run: () => setSub("remote") },
+                  ...(location.kind !== "none" ? [null, { label: tr("Remove Location"), run: () => setLocation({ kind: "none" }) }] : []),
                 ])
               }
             >
-              {location.kind !== "none" ? "Change…" : "Choose…"}
+              {location.kind !== "none" ? tr("Change…") : tr("Choose…")}
             </button>
           </div>
         </Section>
 
-        <Section title="Profile">
+        <Section title={tr("Profile")}>
           <button
             type="button"
             className="se-profile"
             onClick={(e) =>
               menuAt(e.currentTarget, [
-                { label: `${isDefault && profileId !== "__own__" ? "✓  " : ""}Default`, run: () => setProfileId("") },
+                { label: `${isDefault && profileId !== "__own__" ? "✓  " : ""}${tr("Default")}`, run: () => setProfileId("") },
                 ...(otherProfiles.length ? [null] : []),
                 ...otherProfiles.map((p) => ({ label: `${profileId === p.id ? "✓  " : ""}${p.title}`, run: () => setProfileId(p.id) })),
                 null,
-                { label: `${profileId === "__own__" ? "✓  " : ""}Own profile (isolated)`, run: () => setProfileId("__own__") },
-                { label: "New Profile…", run: () => setNewProfile(true) },
+                { label: `${profileId === "__own__" ? "✓  " : ""}${tr("Own profile (isolated)")}`, run: () => setProfileId("__own__") },
+                { label: tr("New Profile…"), run: () => setNewProfile(true) },
               ])
             }
           >
@@ -552,24 +549,24 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
             <span className="se-grow" />
             <UpDownGlyph />
           </button>
-          <p className="se-hint">Spaces on the same profile share cookies, logins, history &amp; extensions.</p>
+          <p className="se-hint">{tr("Spaces on the same profile share cookies, logins, history & extensions.")}</p>
           {profileIsScoped && (
             <label className="se-check">
               <input type="checkbox" checked={importExt} onChange={(e) => setImportExt(e.target.checked)} />
-              <span>Import extensions from the Default profile</span>
+              <span>{tr("Import extensions from the Default profile")}</span>
             </label>
           )}
         </Section>
 
         {status?.configured !== false && (
-          <Section title="Synchronization">
+          <Section title={tr("Synchronization")}>
             <div className="se-card">
               <div className="se-sync-row">
                 <span className="se-sync-icon">
                   <Line name="arrow.triangle.2.circlepath" size={14} />
                 </span>
-                <span className="se-sync-title">Don't sync this Space</span>
-                <Switch on={!syncOn} set={setOptOut} label="Don't sync this Space" />
+                <span className="se-sync-title">{tr("Don't sync this Space")}</span>
+                <Switch on={!syncOn} set={setOptOut} label={tr("Don't sync this Space")} />
               </div>
             </div>
             <p className="se-footnote">{syncFootnote()}</p>
@@ -581,14 +578,12 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
                     <DevicesGlyph />
                   </span>
                   <span className="se-sync-titles">
-                    <span className="se-sync-title">Available on all my devices</span>
+                    <span className="se-sync-title">{tr("Available on all my devices")}</span>
                     <small>
-                      {sharedByHostOnly
-                        ? `Only ${onDevice!.name} can share its folder: turn this on there, in this Space's settings.`
-                        : "Any device signed in to your Melon account can open its terminals, agents and files."}
+                      {sharedByHostOnly ? tr("Only {name} can share its folder: turn this on there, in this Space's settings.", { name: onDevice!.name }) : tr("Any device signed in to your Melon account can open its terminals, agents and files.")}
                     </small>
                   </span>
-                  <Switch on={accountOn} set={setAccountOverride} disabled={sharedByHostOnly} label="Available on all my devices" />
+                  <Switch on={accountOn} set={setAccountOverride} disabled={sharedByHostOnly} label={tr("Available on all my devices")} />
                 </div>
               </div>
             )}
@@ -599,26 +594,20 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       <div className="se-footer">
         {/* No Delete here, as on macOS: Delete Space is in the Space's menu and Settings ▸ Spaces, and asks first. */}
         <span className="se-grow" />
-        <button type="button" className="se-button" style={{ minWidth: 96 }} onClick={props.cancel}>
-          Cancel
-        </button>
+        <button type="button" className="se-button" style={{ minWidth: 96 }} onClick={props.cancel}>{tr("Cancel")}</button>
         <button type="submit" className="se-button prominent" style={{ minWidth: 128 }}>
-          {space ? "Save" : "Create Space"}
+          {space ? tr("Save") : tr("Create Space")}
         </button>
       </div>
 
       {confirmingStop && (
         <div className="se-confirm">
-          <div className="se-confirm-card" role="alertdialog" aria-label={`Stop syncing ${space?.name ?? "this Space"}?`}>
-            <h3>Stop syncing {space?.name ?? "this Space"}?</h3>
-            <p>
-              This Space will stop syncing from this computer.
-              <br />
-              What should happen to copies already on other devices?
-            </p>
+          <div className="se-confirm-card" role="alertdialog" aria-label={tr("Stop syncing {value}?", { value: space?.name ?? tr("this Space") })}>
+            <h3>{tr("Stop syncing {value}?", { value: space?.name ?? tr("this Space") })}</h3>
+            <p>{tr("This Space will stop syncing from this computer.")}<br />{tr("What should happen to copies already on other devices?")}</p>
             <StopChoice
-              title="Keep existing copies"
-              detail="They become independent. Access already given to them isn't revoked."
+              title={tr("Keep existing copies")}
+              detail={tr("They become independent. Access already given to them isn't revoked.")}
               pick={() => {
                 setStopMode("keepCopies");
                 setSyncOn(false);
@@ -626,8 +615,8 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
               }}
             />
             <StopChoice
-              title="Remove from all devices"
-              detail="Revokes their access to its environment now, and deletes the copies as each device connects. The Space stays here."
+              title={tr("Remove from all devices")}
+              detail={tr("Revokes their access to its environment now, and deletes the copies as each device connects. The Space stays here.")}
               destructive
               pick={() => {
                 setStopMode("removeEverywhere");
@@ -635,9 +624,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
                 setConfirmingStop(false);
               }}
             />
-            <button type="button" className="se-plain" onClick={() => setConfirmingStop(false)}>
-              Cancel
-            </button>
+            <button type="button" className="se-plain" onClick={() => setConfirmingStop(false)}>{tr("Cancel")}</button>
           </div>
         </div>
       )}
@@ -701,7 +688,7 @@ function Section({ title, reset, children }: { title: string; reset?: () => void
     <section className="se-section">
       <h5
         className={`${reset ? "resets" : ""}${flash ? " flash" : ""}`}
-        title={reset ? "Double-click to reset to the default" : undefined}
+        title={reset ? tr("Double-click to reset to the default") : undefined}
         onDoubleClick={
           reset
             ? () => {
@@ -830,7 +817,7 @@ function BackgroundPreview({ bg, hex, hex2 }: { bg: SpaceBackground; hex: string
 
 function StyleCard(p: { title: string; bg: SpaceBackground; hex: string; hex2: string | null; selected: boolean; pick(): void }) {
   return (
-    <button type="button" className={p.selected ? "se-style on" : "se-style"} aria-label={`${p.title} style`} aria-pressed={p.selected} onClick={p.pick}>
+    <button type="button" className={p.selected ? "se-style on" : "se-style"} aria-label={tr("{title} style", { title: p.title })} aria-pressed={p.selected} onClick={p.pick}>
       <span className="se-style-ring">
         <span className="se-style-frame">
           <BackgroundPreview bg={p.bg} hex={p.hex} hex2={p.hex2} />
@@ -923,7 +910,7 @@ function BrightnessSlider({ color, set }: { color: HSB; set(b: number): void }) 
     <div
       className="se-bright"
       role="slider"
-      aria-label="Brightness"
+      aria-label={tr("Brightness")}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(color.b * 100)}
@@ -972,7 +959,7 @@ function DialogFrame(p: { title: string; subtitle: string; glyph: LineName; heig
           <strong>{p.title}</strong>
           <small>{p.subtitle}</small>
         </span>
-        <button type="button" className="se-close" title="Cancel" aria-label="Cancel" onClick={p.cancel}>
+        <button type="button" className="se-close" title={tr("Cancel")} aria-label={tr("Cancel")} onClick={p.cancel}>
           <Line name="xmark" size={10} />
         </button>
       </div>
@@ -1015,26 +1002,22 @@ function LocalFolderDialog({ host, initial, recents, done, cancel }: { host: Hos
     asked.current = crypto.randomUUID();
     host.send({ type: "dialog.pickFolder", token: asked.current, initial: p });
   };
-  const name = !p ? "" : p === at?.home ? "Home" : lastPart(p) || p;
+  const name = !p ? "" : p === at?.home ? tr("Home") : lastPart(p) || p;
   return (
     <DialogFrame
-      title="Project Folder"
-      subtitle="Terminals, agents and files in this Space open in this folder on this PC."
+      title={tr("Project Folder")}
+      subtitle={tr("Terminals, agents and files in this Space open in this folder on this PC.")}
       glyph="folder"
       height={470}
       cancel={cancel}
       submit={() => p && done(p)}
       footer={
         <>
-          <button type="button" className="se-button" onClick={choose}>
-            Choose in {FILE_MANAGER}…
-          </button>
+          <button type="button" className="se-button" onClick={choose}>{tr("Choose in {FILE_MANAGER}…", { FILE_MANAGER })}</button>
           <span className="se-grow" />
-          <button type="button" className="se-button" style={{ minWidth: 96 }} onClick={cancel}>
-            Cancel
-          </button>
+          <button type="button" className="se-button" style={{ minWidth: 96 }} onClick={cancel}>{tr("Cancel")}</button>
           <button type="button" className="se-button prominent" style={{ minWidth: 128, maxWidth: 252 }} disabled={!p} onClick={() => done(p)}>
-            <span className="se-ellipsis">Use “{name}”</span>
+            <span className="se-ellipsis">{tr("Use “{name}”", { name })}</span>
           </button>
         </>
       }
@@ -1049,7 +1032,7 @@ function LocalFolderDialog({ host, initial, recents, done, cancel }: { host: Hos
           list={(dir) => callCore<LocalListing>(host, "local.listDir", { path: dir }, 10_000).catch(() => null)}
         />
       ) : (
-        <p className="se-footnote">{failed ? `This PC's folders couldn't be read. Use “Choose in ${FILE_MANAGER}”.` : "Reading…"}</p>
+        <p className="se-footnote">{failed ? tr("This PC's folders couldn't be read. Use “Choose in {FILE_MANAGER}”.", { FILE_MANAGER }) : tr("Reading…")}</p>
       )}
     </DialogFrame>
   );
@@ -1061,24 +1044,18 @@ function RemoteServerDialog(p: { host: Host; spaces: readonly Space[]; initial?:
   const [path, setPath] = useState(p.initial?.path && p.initial.path !== "~" ? p.initial.path : "");
   return (
     <DialogFrame
-      title="Remote Server"
-      subtitle="Terminals, agents and files in this Space run on the server, over SSH."
+      title={tr("Remote Server")}
+      subtitle={tr("Terminals, agents and files in this Space run on the server, over SSH.")}
       glyph="server.rack"
       height={600}
       cancel={p.cancel}
       submit={() => ssh && p.done(ssh, path)}
       footer={
         <>
-          <button type="button" className="se-button" title="Open ~/.ssh/config in your text editor. Hosts you add there show up in the list." onClick={() => editSshConfig(p.host)}>
-            Edit SSH Config…
-          </button>
+          <button type="button" className="se-button" title={tr("Open ~/.ssh/config in your text editor. Hosts you add there show up in the list.")} onClick={() => editSshConfig(p.host)}>{tr("Edit SSH Config…")}</button>
           <span className="se-grow" />
-          <button type="button" className="se-button" style={{ minWidth: 88 }} onClick={p.cancel}>
-            Cancel
-          </button>
-          <button type="button" className="se-button prominent" style={{ minWidth: 120 }} disabled={!ssh} onClick={() => p.done(ssh, path)}>
-            Use This Server
-          </button>
+          <button type="button" className="se-button" style={{ minWidth: 88 }} onClick={p.cancel}>{tr("Cancel")}</button>
+          <button type="button" className="se-button prominent" style={{ minWidth: 120 }} disabled={!ssh} onClick={() => p.done(ssh, path)}>{tr("Use This Server")}</button>
         </>
       }
     >
@@ -1141,13 +1118,13 @@ function NewProfileDialog({ create, cancel }: { create(name: string): void; canc
   const ok = nm.trim().length > 0;
   return (
     <div className="se-alert-wrap" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), cancel())}>
-      <div className="se-alert" role="alertdialog" aria-label="New Profile">
-        <strong>New Profile</strong>
-        <p>Spaces assigned to this profile share cookies, logins, and extensions.</p>
+      <div className="se-alert" role="alertdialog" aria-label={tr("New Profile")}>
+        <strong>{tr("New Profile")}</strong>
+        <p>{tr("Spaces assigned to this profile share cookies, logins, and extensions.")}</p>
         <input
           autoFocus
           value={nm}
-          placeholder="Profile name (e.g. Work)"
+          placeholder={tr("Profile name (e.g. Work)")}
           onChange={(e) => setNm(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -1158,12 +1135,8 @@ function NewProfileDialog({ create, cancel }: { create(name: string): void; canc
           }}
         />
         <div className="se-alert-buttons">
-          <button type="button" className="se-plain" onClick={cancel}>
-            Cancel
-          </button>
-          <button type="button" className="se-plain primary" disabled={!ok} onClick={() => ok && create(nm.trim())}>
-            Create
-          </button>
+          <button type="button" className="se-plain" onClick={cancel}>{tr("Cancel")}</button>
+          <button type="button" className="se-plain primary" disabled={!ok} onClick={() => ok && create(nm.trim())}>{tr("Create")}</button>
         </div>
       </div>
     </div>

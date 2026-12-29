@@ -7,6 +7,7 @@ import type { MenuContext } from "./menus/contextMenus.js";
 import { usePinnedExtensions } from "./pinnedExtensions.js";
 import { isShellURL, isStartURL, isToolURL, toolFor } from "./tools.js";
 import { AddressSite } from "./Sidebar.js";
+import { t as tr } from "@melon/i18n";
 
 /** What the toolbar needs from the window beyond the sidebar's props. */
 export interface ToolbarExtras {
@@ -157,23 +158,23 @@ export function Toolbar(props: Props) {
     return { clientX: r.left, clientY: r.bottom + 4 };
   };
   const edges: { edge: PaneEdge; label: string }[] = [
-    { edge: "left", label: "Split Left" },
-    { edge: "right", label: "Split Right" },
-    { edge: "top", label: "Split Up" },
-    { edge: "bottom", label: "Split Down" },
+    { edge: "left", label: tr("Split Left") },
+    { edge: "right", label: tr("Split Right") },
+    { edge: "top", label: tr("Split Up") },
+    { edge: "bottom", label: tr("Split Down") },
   ];
   return (
     <>
       <div className="controls">
-        <button aria-label="Back" title="Back" disabled={!page?.canGoBack} onClick={() => props.navigate("page.back")} {...historyMenu("back")}>
+        <button aria-label={tr("Back")} title={tr("Back")} disabled={!page?.canGoBack} onClick={() => props.navigate("page.back")} {...historyMenu("back")}>
           <Icon name="chevron.backward" size={13} weight="medium" />
         </button>
-        <button aria-label="Forward" title="Forward" disabled={!page?.canGoForward} onClick={() => props.navigate("page.forward")} {...historyMenu("forward")}>
+        <button aria-label={tr("Forward")} title={tr("Forward")} disabled={!page?.canGoForward} onClick={() => props.navigate("page.forward")} {...historyMenu("forward")}>
           <Icon name="chevron.forward" size={13} weight="medium" />
         </button>
         <button
-          aria-label={page?.loading ? "Stop Loading" : "Reload"}
-          title={page?.loading ? "Stop Loading" : "Reload"}
+          aria-label={page?.loading ? tr("Stop Loading") : tr("Reload")}
+          title={page?.loading ? tr("Stop Loading") : tr("Reload")}
           disabled={!activeId}
           onClick={() => props.navigate(page?.loading ? "page.stop" : "page.reload")}
         >
@@ -184,7 +185,7 @@ export function Toolbar(props: Props) {
         className="address"
         role="button"
         tabIndex={0}
-        aria-label={parts ? `Address bar, ${parts.site}${parts.path}` : "Address bar"}
+        aria-label={parts ? tr("Address bar, {site}{path}", { site: parts.site, path: parts.path }) : tr("Address bar")}
         onClick={props.editAddress}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && props.editAddress()}
       >
@@ -200,7 +201,7 @@ export function Toolbar(props: Props) {
           ) : !active || isStartURL(url) || !url ? (
             <Icon name="magnifyingglass" size={10} />
           ) : insecure ? (
-            <span title="Not secure" aria-label="Not secure">
+            <span title={tr("Not secure")} aria-label={tr("Not secure")}>
               <Icon name="exclamationmark.triangle.fill" size={10} />
             </span>
           ) : extras.inSidebar ? (
@@ -211,15 +212,15 @@ export function Toolbar(props: Props) {
           {web && (
             <button
               className={copied ? "copy copied" : "copy"}
-              aria-label={copied ? "Link copied" : "Copy Link"}
-              title="Copy Link"
+              aria-label={copied ? tr("Link copied") : tr("Copy Link")}
+              title={tr("Copy Link")}
               onClick={(e) => {
                 e.stopPropagation();
                 copy(url);
               }}
             >
               <Icon name={copied ? "checkmark" : "link"} size={11} weight={copied ? "bold" : "medium"} />
-              {copied && <span className="copied-tag">Copied</span>}
+              {copied && <span className="copied-tag">{tr("Copied")}</span>}
             </button>
           )}
           {parts ? (
@@ -229,7 +230,7 @@ export function Toolbar(props: Props) {
             </span>
           ) : (
             <span className={tool ? "text" : "text empty"}>
-              {tool ? (active?.title && active.title !== "Melon" ? active.title : tool.name) : "Search or enter address"}
+              {tool ? (active?.title && active.title !== "Melon" ? active.title : tool.name) : tr("Search or enter address")}
             </span>
           )}
           {web && <span className="gap" />}
@@ -239,8 +240,8 @@ export function Toolbar(props: Props) {
       {/* In a split the sidebar's field shows its mini map instead, and splits are made from the pane labels. */}
       {!extras.split && (
         <button
-          aria-label="Split View"
-          title="Split View"
+          aria-label={tr("Split View")}
+          title={tr("Split View")}
           disabled={!activeId}
           onClick={(e) =>
             props.menu(
@@ -262,8 +263,8 @@ export function Toolbar(props: Props) {
         </div>
       )}
       <button
-        aria-label="Controls and Extensions"
-        title="Controls & Extensions"
+        aria-label={tr("Controls and Extensions")}
+        title={tr("Controls & Extensions")}
         className={extras.asking ? "page-controls asking" : "page-controls"}
         onClick={props.showControls}
       >
@@ -284,7 +285,7 @@ function SplitFocusGlyph({ node, focused }: { node: PaneNode; focused?: string }
       </span>
     );
   return (
-    <span className="split-glyph" role="img" aria-label="Split view, showing the focused pane">
+    <span className="split-glyph" role="img" aria-label={tr("Split view, showing the focused pane")}>
       {cell(node, 0)}
     </span>
   );

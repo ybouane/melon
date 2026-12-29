@@ -1,12 +1,11 @@
-import { createRoot } from "react-dom/client";
-import { App } from "./App.js";
-import { installDialogAccess } from "./dialogAccess.js";
-import { createHost } from "./host.js";
+import { languageChoice } from "./languageChoice.js";
+import { startLanguage } from "./startLanguage.js";
 import "./tokens.css";
 import "./styles.css";
 import "./chrome.css";
 import "./floating.css";
 import "./forced-colors.css";
+import "./rtl.css";
 
-createRoot(document.getElementById("root")!).render(<App host={createHost()} />);
-installDialogAccess();
+// Events from the shell wait for the app to ask for them, so loading it a moment later loses nothing.
+void startLanguage(languageChoice()).then(() => import("./start.js"));

@@ -2,6 +2,7 @@ import type { Host } from "@melon/bridge";
 import { useCallback, useEffect, useState } from "react";
 import { callCore } from "./core.js";
 import { Card, Field, Line, Popup, Row, Section, SoftButton } from "./settingsKit.js";
+import { t } from "@melon/i18n";
 
 /**
  * Settings ▸ Agents, as on macOS (AgentsSettings.swift): Melon's MCP server. How to connect Claude Code / Codex to it,
@@ -32,18 +33,18 @@ interface McpConnectInfo {
 
 /** The access levels, lowest first (core/src/capabilities.ts MCP_ACCESS_LEVELS). */
 const ACCESS = [
-  { id: "read-only", title: "Read only", detail: "Lists, reads and waits on sessions. Changes nothing." },
-  { id: "approval-required", title: "Ask first", detail: "Also starts and messages sessions that ask you before they act." },
-  { id: "auto-accept-edits", title: "Accept edits", detail: "Also sessions that edit files without asking." },
-  { id: "auto", title: "Auto", detail: "Also sessions in Auto mode." },
-  { id: "full-access", title: "Full access", detail: "Any session, including Full access ones." },
+  { id: "read-only", title: t("Read only"), detail: t("Lists, reads and waits on sessions. Changes nothing.") },
+  { id: "approval-required", title: t("Ask first"), detail: t("Also starts and messages sessions that ask you before they act.") },
+  { id: "auto-accept-edits", title: t("Accept edits"), detail: t("Also sessions that edit files without asking.") },
+  { id: "auto", title: t("Auto"), detail: t("Also sessions in Auto mode.") },
+  { id: "full-access", title: t("Full access"), detail: t("Any session, including Full access ones.") },
 ] as const;
 type Access = (typeof ACCESS)[number]["id"];
 const accessTitle = (id: string) => ACCESS.find((a) => a.id === id)?.title ?? id;
 
 const ago = (ms: number) => {
   const m = Math.round((Date.now() - ms) / 60_000);
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+  return m < 1 ? t("just now") : m < 60 ? t("{m} min ago", { m }) : m < 1440 ? t("{value} h ago", { value: Math.round(m / 60) }) : t("{value} d ago", { value: Math.round(m / 1440) });
 };
 
 async function copyText(text: string) {
@@ -118,19 +119,16 @@ export function AgentsPane({ host }: { host: Host }) {
 
   const external = clients.filter((c) => c.kind === "external" && !c.revokedAt);
   const command = (title: string, key: string, icon: "terminal" | "chevron.left.forwardslash.chevron.right", text: string | null | undefined) => (
-    <Row icon={icon} title={title} detail={text ? <span className="sd-command">{text}</span> : "Melon couldn't find its MCP bridge in this build."}>
-      {text && <SoftButton onClick={() => copy(text, key)}>{copied === key ? "Copied" : "Copy"}</SoftButton>}
+    <Row icon={icon} title={title} detail={text ? <span className="sd-command">{text}</span> : t("Melon couldn't find its MCP bridge in this build.")}>
+      {text && <SoftButton onClick={() => copy(text, key)}>{copied === key ? t("Copied") : t("Copy")}</SoftButton>}
     </Row>
   );
   return (
     <>
-      <p className="sd-lead">
-        Agents can manage Melon's agent sessions over MCP: list and read them, start one, send it a message, wait for it. Melon's own agents can already;
-        connect Claude Code or Codex in a terminal with the command below.
-      </p>
+      <p className="sd-lead">{t("Agents can manage Melon's agent sessions over MCP: list and read them, start one, send it a message, wait for it. Melon's own agents can already; connect Claude Code or Codex in a terminal with the command below.")}</p>
       <Section
-        title="Connect Claude Code or Codex"
-        footer="The first time it runs, Melon asks you which access to give it. Codex: add the block to ~/.codex/config.toml."
+        title={t("Connect Claude Code or Codex")}
+        footer={t("The first time it runs, Melon asks you which access to give it. Codex: add the block to ~/.codex/config.toml.")}
       >
         <Card>
           {command("Claude Code", "claude", "terminal", info?.claudeCode)}
@@ -138,8 +136,8 @@ export function AgentsPane({ host }: { host: Host }) {
         </Card>
       </Section>
       <Section
-        title="MCP clients"
-        footer="Any program running as you can reach Melon's socket: an access level says what a client may do, it isn't a wall against your own programs. Approvals are never answered over MCP; they always wait for you."
+        title={t("MCP clients")}
+        footer={t("Any program running as you can reach Melon's socket: an access level says what a client may do, it isn't a wall against your own programs. Approvals are never answered over MCP; they always wait for you.")}
       >
         <Card>
           {pairings.map((p) => {
@@ -149,47 +147,41 @@ export function AgentsPane({ host }: { host: Host }) {
                 key={p.pairingId}
                 icon="sparkles"
                 iconColor="#C7A0F0"
-                title={`${p.label} wants to manage Melon's agents`}
-                detail={`${p.cwd ? `${p.cwd} · ` : ""}${ACCESS.find((a) => a.id === access)!.detail} If you didn't just start an agent that uses Melon, decline.`}
+                title={t("{label} wants to manage Melon's agents", { label: p.label })}
+                detail={`${p.cwd ? `${p.cwd} · ` : ""}${ACCESS.find((a) => a.id === access)!.detail} ${t("If you didn't just start an agent that uses Melon, decline.")}`}
               >
                 <span className="sd-inlinefields">
-                  <Popup<Access> label="Access" options={ACCESS} value={access} set={(a) => setPairAccess((now) => ({ ...now, [p.pairingId]: a }))} />
-                  <SoftButton onClick={() => void call("agentMcp.answerPairing", { pairingId: p.pairingId, approve: false })}>Decline</SoftButton>
-                  <SoftButton prominent onClick={() => void call("agentMcp.answerPairing", { pairingId: p.pairingId, approve: true, access })}>
-                    Allow
-                  </SoftButton>
+                  <Popup<Access> label={t("Access")} options={ACCESS} value={access} set={(a) => setPairAccess((now) => ({ ...now, [p.pairingId]: a }))} />
+                  <SoftButton onClick={() => void call("agentMcp.answerPairing", { pairingId: p.pairingId, approve: false })}>{t("Decline")}</SoftButton>
+                  <SoftButton prominent onClick={() => void call("agentMcp.answerPairing", { pairingId: p.pairingId, approve: true, access })}>{t("Allow")}</SoftButton>
                 </span>
               </Row>
             );
           })}
-          {external.length === 0 && pairings.length === 0 && <Row icon="person.badge.key" title="No clients yet" detail="Clients you allow or add appear here." />}
+          {external.length === 0 && pairings.length === 0 && <Row icon="person.badge.key" title={t("No clients yet")} detail={t("Clients you allow or add appear here.")} />}
           {external.map((c) => (
-            <Row key={c.clientId} icon="person.badge.key" title={c.label} detail={`${accessTitle(c.access)} · ${c.lastUsedAt ? `last used ${ago(c.lastUsedAt)}` : "not used yet"}`}>
-              <SoftButton destructive onClick={() => void call("agentMcp.revoke", { clientId: c.clientId })}>
-                Remove
-              </SoftButton>
+            <Row key={c.clientId} icon="person.badge.key" title={c.label} detail={`${accessTitle(c.access)} · ${c.lastUsedAt ? t("last used {ago}", { ago: ago(c.lastUsedAt) }) : t("not used yet")}`}>
+              <SoftButton destructive onClick={() => void call("agentMcp.revoke", { clientId: c.clientId })}>{t("Remove")}</SoftButton>
             </Row>
           ))}
-          <Row icon="plus" title="Add a client" detail={ACCESS.find((a) => a.id === newAccess)!.detail}>
+          <Row icon="plus" title={t("Add a client")} detail={ACCESS.find((a) => a.id === newAccess)!.detail}>
             <span className="sd-inlinefields">
-              <Field value={newLabel} set={setNewLabel} placeholder="Name" width={140} />
-              <Popup<Access> label="Access" options={ACCESS} value={newAccess} set={setNewAccess} />
-              <SoftButton prominent disabled={!newLabel.trim()} onClick={() => void add()}>
-                Add
-              </SoftButton>
+              <Field value={newLabel} set={setNewLabel} placeholder={t("Name")} width={140} />
+              <Popup<Access> label={t("Access")} options={ACCESS} value={newAccess} set={setNewAccess} />
+              <SoftButton prominent disabled={!newLabel.trim()} onClick={() => void add()}>{t("Add")}</SoftButton>
             </span>
           </Row>
         </Card>
         {issued && (
           <div className="sd-token">
             <header>
-              <span>Token for {issued.label}</span>
+              <span>{t("Token for {label}", { label: issued.label })}</span>
               <span className="sd-grow" />
-              <SoftButton onClick={() => copy(issued.token, "token")}>{copied === "token" ? "Copied" : "Copy"}</SoftButton>
-              <SoftButton onClick={() => setIssued(null)}>Done</SoftButton>
+              <SoftButton onClick={() => copy(issued.token, "token")}>{copied === "token" ? t("Copied") : t("Copy")}</SoftButton>
+              <SoftButton onClick={() => setIssued(null)}>{t("Done")}</SoftButton>
             </header>
             <code>{issued.token}</code>
-            <p>Shown once. Give it to the client as MELON_MCP_TOKEN in the environment of melon-mcp.</p>
+            <p>{t("Shown once. Give it to the client as MELON_MCP_TOKEN in the environment of melon-mcp.")}</p>
           </div>
         )}
         {error && (

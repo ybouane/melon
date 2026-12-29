@@ -2,6 +2,7 @@ import type { MenuEntry } from "../menu.js";
 import { keysFor } from "../shortcuts.js";
 import { canRun, runCommand, type CommandContext } from "./commands.js";
 import { onLinux } from "../os";
+import { t } from "@melon/i18n";
 
 /**
  * macOS's menu bar (AppDelegate.installMenu, macos/Sources/Melon/AppDelegate.swift:198-341, with
@@ -45,158 +46,158 @@ export function mainMenu(ctx: CommandContext, state: MainMenuState): MenuEntry[]
   });
 
   const melon: MenuEntry[] = [
-    row("About Melon", "about"),
-    ...(state.canUpdate ? [row("Check for Updates…", "checkUpdates")] : []),
+    row(t("About Melon"), "about"),
+    ...(state.canUpdate ? [row(t("Check for Updates…"), "checkUpdates")] : []),
     null,
-    row("Settings…", "settings"),
-    row("Passwords…", "passwords"),
+    row(t("Settings…"), "settings"),
+    row(t("Passwords…"), "passwords"),
     null,
     {
-      label: `Warn Before Quitting (${keysFor("quit")})`,
+      label: t("Warn Before Quitting ({value})", { value: keysFor("quit") ?? "" }),
       checked: state.warnBeforeQuitting,
       run: () => state.setWarnBeforeQuitting(!state.warnBeforeQuitting),
     },
     // A click quits at once; the key is held when the warning is on (QuitConfirm).
-    { label: "Quit Melon", keys: keysFor("quit"), run: () => ctx.command({ type: "app.quit" }) },
+    { label: t("Quit Melon"), keys: keysFor("quit"), run: () => ctx.command({ type: "app.quit" }) },
   ];
 
   const file: MenuEntry[] = [
-    row("New Tab", "newTab"),
-    row("New Window", "newWindow"),
-    row("New Private Window", "newPrivateWindow"),
-    row("New Space", "newSpace"),
+    row(t("New Tab"), "newTab"),
+    row(t("New Window"), "newWindow"),
+    row(t("New Private Window"), "newPrivateWindow"),
+    row(t("New Space"), "newSpace"),
     null,
-    row("Open Location…", "openLocation"),
-    row("Open File…", "openFile"),
+    row(t("Open Location…"), "openLocation"),
+    row(t("Open File…"), "openFile"),
     null,
-    row("Save", "save"),
+    row(t("Save"), "save"),
     null,
-    row("Import From Browser…", "importBrowser"),
+    row(t("Import From Browser…"), "importBrowser"),
     null,
-    row("Install Page as App…", "installApp"),
+    row(t("Install Page as App…"), "installApp"),
     {
-      label: "Web Apps",
+      label: t("Web Apps"),
       submenu: state.webApps.length
         ? state.webApps.map((app): MenuEntry => ({
             label: app.name,
             submenu: [
-              { label: "Open", run: () => ctx.openTab(app.url, "tab") },
-              { label: "Uninstall", run: () => state.uninstallWebApp(app.id) },
+              { label: t("Open"), run: () => ctx.openTab(app.url, "tab") },
+              { label: t("Uninstall"), run: () => state.uninstallWebApp(app.id) },
             ],
           }))
-        : [{ label: "No apps installed in this Space", disabled: true }],
+        : [{ label: t("No apps installed in this Space"), disabled: true }],
     },
     null,
-    row("Print…", "print"),
+    row(t("Print…"), "print"),
     null,
-    row("Reopen Closed Tab", "reopenTab"),
-    row("Pin or Unpin Tab", "pinTab"),
-    row("Close Tab", "closeTab"),
-    row("Close Window", "closeWindow"),
+    row(t("Reopen Closed Tab"), "reopenTab"),
+    row(t("Pin or Unpin Tab"), "pinTab"),
+    row(t("Close Tab"), "closeTab"),
+    row(t("Close Window"), "closeWindow"),
   ];
 
   const editMenu: MenuEntry[] = [
-    edit("Undo", "undo", "Ctrl+Z"),
-    edit("Redo", "redo", "Ctrl+Y"),
+    edit(t("Undo"), "undo", "Ctrl+Z"),
+    edit(t("Redo"), "redo", "Ctrl+Y"),
     null,
-    edit("Cut", "cut", "Ctrl+X"),
-    edit("Copy", "copy", "Ctrl+C"),
-    edit("Paste", "paste", "Ctrl+V"),
-    edit("Paste and Match Style", "pasteAndMatchStyle", "Ctrl+Shift+V"),
-    edit("Select All", "selectAll", "Ctrl+A"),
+    edit(t("Cut"), "cut", "Ctrl+X"),
+    edit(t("Copy"), "copy", "Ctrl+C"),
+    edit(t("Paste"), "paste", "Ctrl+V"),
+    edit(t("Paste and Match Style"), "pasteAndMatchStyle", "Ctrl+Shift+V"),
+    edit(t("Select All"), "selectAll", "Ctrl+A"),
     null,
     {
-      label: "Find",
-      submenu: [row("Find…", "find"), row("Find Next", "findNext"), row("Find Previous", "findPrevious")],
+      label: t("Find"),
+      submenu: [row(t("Find…"), "find"), row(t("Find Next"), "findNext"), row(t("Find Previous"), "findPrevious")],
     },
   ];
 
   const view: MenuEntry[] = [
-    row("Reload Page", "reload"),
-    row("Force Reload", "forceReload"),
-    row("Stop", "stop"),
+    row(t("Reload Page"), "reload"),
+    row(t("Force Reload"), "forceReload"),
+    row(t("Stop"), "stop"),
     null,
-    row("Actual Size", "zoomReset"),
-    row("Zoom In", "zoomIn"),
-    row("Zoom Out", "zoomOut"),
+    row(t("Actual Size"), "zoomReset"),
+    row(t("Zoom In"), "zoomIn"),
+    row(t("Zoom Out"), "zoomOut"),
     null,
-    row("Reader Mode", "readerMode"),
-    row("Translate Page", "translatePage"),
-    row("Toggle Sidebar", "toggleSidebar"),
-    row("Toggle Split View", "toggleSplit"),
-    row("Enter Full Screen", "fullScreen"),
+    row(t("Reader Mode"), "readerMode"),
+    row(t("Translate Page"), "translatePage"),
+    row(t("Toggle Sidebar"), "toggleSidebar"),
+    row(t("Toggle Split View"), "toggleSplit"),
+    row(t("Enter Full Screen"), "fullScreen"),
     null,
-    row("Take Screenshot…", "screenshot"),
+    row(t("Take Screenshot…"), "screenshot"),
   ];
 
   const develop: MenuEntry[] = [
-    row("Toggle Developer Tools", "devTools"),
-    row("View Source", "viewSource"),
+    row(t("Toggle Developer Tools"), "devTools"),
+    row(t("View Source"), "viewSource"),
     null,
-    row("Experimental Features (chrome://flags)", "flags"),
+    row(t("Experimental Features (chrome://flags)"), "flags"),
     null,
-    { label: "Inspect Element — right-click any page (opens DevTools)", disabled: true },
+    { label: t("Inspect Element — right-click any page (opens DevTools)"), disabled: true },
   ];
 
   const history: MenuEntry[] = [
-    row("Back", "back"),
-    row("Forward", "forward"),
-    row("Home", "home"),
+    row(t("Back"), "back"),
+    row(t("Forward"), "forward"),
+    row(t("Home"), "home"),
     null,
-    row("Show All History", "history"),
-    row("Archived Tabs…", "archive"),
-    { label: "Clear History…", run: state.clearHistory },
+    row(t("Show All History"), "history"),
+    row(t("Archived Tabs…"), "archive"),
+    { label: t("Clear History…"), run: state.clearHistory },
     null,
     ...(state.history.length
       ? state.history.map((h): MenuEntry => ({ label: h.title || h.url, run: () => ctx.openTab(h.url, "tab") }))
-      : [{ label: "No history yet", disabled: true }]),
+      : [{ label: t("No history yet"), disabled: true }]),
   ];
 
   const numbered = (prefix: "tab" | "space", noun: string): MenuEntry[] =>
     Array.from({ length: 9 }, (_, i) => {
       const n = i + 1;
-      return row(n === 9 ? `Last ${noun}` : `${noun} ${n}`, `${prefix}${n}`);
+      return row(n === 9 ? t("Last {noun}", { noun }) : `${noun} ${n}`, `${prefix}${n}`);
     });
 
   const windowMenu: MenuEntry[] = [
-    row("Minimize", "minimize"),
-    row("Zoom", "zoomWindow"),
+    row(t("Minimize"), "minimize"),
+    row(t("Zoom"), "zoomWindow"),
     null,
-    row("Show Next Tab", "nextTab"),
-    row("Show Previous Tab", "previousTab"),
+    row(t("Show Next Tab"), "nextTab"),
+    row(t("Show Previous Tab"), "previousTab"),
     null,
-    row("Next Space", "nextSpace"),
-    row("Previous Space", "previousSpace"),
-    { label: "Go to Space", submenu: numbered("space", "Space") },
+    row(t("Next Space"), "nextSpace"),
+    row(t("Previous Space"), "previousSpace"),
+    { label: t("Go to Space"), submenu: numbered("space", t("Space")) },
     null,
-    row("Task Manager", "taskManager"),
+    row(t("Task Manager"), "taskManager"),
     // macOS has Bring All to Front here, then the Go to Tab rows (AccessibilityMenu).
     null,
-    { label: "Go to Tab", submenu: numbered("tab", "Tab") },
-    row("Move Tab Up", "moveTabUp"),
-    row("Move Tab Down", "moveTabDown"),
+    { label: t("Go to Tab"), submenu: numbered("tab", "Tab") },
+    row(t("Move Tab Up"), "moveTabUp"),
+    row(t("Move Tab Down"), "moveTabDown"),
   ];
 
   const help: MenuEntry[] = [
-    row("Keyboard Shortcuts", "help"),
+    row(t("Keyboard Shortcuts"), "help"),
     null,
     ...(state.canSendFeedback
       ? [
-          { label: "Report a Problem…", run: () => state.reportProblem?.("bug") },
-          { label: "Request a Feature…", run: () => state.reportProblem?.("feature") },
+          { label: t("Report a Problem…"), run: () => state.reportProblem?.("bug") },
+          { label: t("Request a Feature…"), run: () => state.reportProblem?.("feature") },
         ]
       : []),
-    { label: `Show Logs in ${onLinux ? "File Manager" : "Explorer"}`, disabled: !state.showLogs, run: state.showLogs },
+    { label: onLinux ? t("Show Logs in File Manager") : t("Show Logs in Explorer"), disabled: !state.showLogs, run: state.showLogs },
   ];
 
   return [
     { label: "Melon", submenu: melon },
-    { label: "File", submenu: file },
-    { label: "Edit", submenu: editMenu },
-    { label: "View", submenu: view },
-    { label: "Develop", submenu: develop },
-    { label: "History", submenu: history },
-    { label: "Window", submenu: windowMenu },
-    { label: "Help", submenu: help },
+    { label: t("File"), submenu: file },
+    { label: t("Edit"), submenu: editMenu },
+    { label: t("View"), submenu: view },
+    { label: t("Develop"), submenu: develop },
+    { label: t("History"), submenu: history },
+    { label: t("Window"), submenu: windowMenu },
+    { label: t("Help"), submenu: help },
   ];
 }

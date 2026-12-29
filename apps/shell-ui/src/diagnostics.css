@@ -55,7 +55,7 @@
   align-items: center;
   gap: 6px;
   margin: 6px 0 0;
-  padding: 0 7px 0 10px;
+  padding-block: 0 0; padding-inline: 10px 7px;
   border-radius: 9px;
   font: 500 11.5px var(--m-font-system);
 }
@@ -203,7 +203,7 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  margin-left: 33px;
+  margin-inline-start: 33px;
   padding: 0 10px;
   border: 0;
   border-radius: 12px;
@@ -246,7 +246,7 @@
 .dg-close {
   position: absolute;
   top: 10px;
-  right: 10px;
+  inset-inline-end: 10px;
   z-index: 1;
   width: 28px;
   height: 28px;
@@ -456,7 +456,7 @@
   content: "";
   position: absolute;
   top: 1.5px;
-  left: 1.5px;
+  inset-inline-start: 1.5px;
   width: 15px;
   height: 15px;
   border-radius: 50%;
@@ -569,10 +569,10 @@
 }
 @keyframes dg-sweep {
   from {
-    left: -40%;
+    inset-inline-start: -40%;
   }
   to {
-    left: 105%;
+    inset-inline-start: 105%;
   }
 }
 /* The thank-you view: concentric rings around a check, coming in with a spring. */

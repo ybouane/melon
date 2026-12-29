@@ -81,13 +81,13 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-left: 8px;
+  padding-inline-start: 8px;
   border-radius: 8px;
   font-size: 12px;
   color: var(--soft);
 }
 .sg-map.compact .sg-chip {
-  padding-left: 7px;
+  padding-inline-start: 7px;
   border-radius: 7px;
   font-size: 11.5px;
 }
@@ -103,7 +103,7 @@
   flex: 1;
 }
 .sg-chip:hover {
-  padding-right: 3px;
+  padding-inline-end: 3px;
 }
 .sg-chip:hover .sg-x {
   display: grid;
@@ -168,7 +168,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 4px 0 9px;
+  padding-block: 0 0; padding-inline: 9px 4px;
   border-radius: 8px;
   font-size: 12.5px;
   color: var(--soft);
@@ -198,7 +198,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 8px 0 4px;
+  padding-block: 0 0; padding-inline: 4px 8px;
 }
 .sg-card-grid {
   position: relative;
@@ -369,7 +369,7 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-  text-align: left;
+  text-align: start;
 }
 .sk i {
   display: block;
@@ -399,7 +399,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding-left: 5px;
+  padding-inline-start: 5px;
 }
 .sk-group {
   padding: 2px;
@@ -418,7 +418,7 @@
   display: flex;
   align-items: center;
   gap: 3px;
-  padding: 0 6px 0 4px;
+  padding-block: 0 0; padding-inline: 4px 6px;
   border-radius: 3.5px;
   background: rgb(255 255 255 / 7%);
 }
@@ -445,14 +445,14 @@
   display: flex;
   align-items: center;
   gap: 3px;
-  padding-left: 3px;
+  padding-inline-start: 3px;
 }
 .sk-prow {
   height: 10px;
   display: flex;
   align-items: center;
   gap: 3px;
-  padding-left: 3px;
+  padding-inline-start: 3px;
   border-radius: 3px;
 }
 .sk-prow.on {

@@ -135,10 +135,10 @@
   box-shadow: 0 0 4px rgb(0 0 0 / 25%);
 }
 .fav-cell:has(> .sb-drop-before)::after {
-  left: -1.5px;
+  inset-inline-start: -1.5px;
 }
 .fav-cell:has(> .sb-drop-after)::after {
-  right: -1.5px;
+  inset-inline-end: -1.5px;
 }
 .sidebar .tile {
   position: relative;
@@ -239,7 +239,7 @@
   min-height: 16px;
   margin: 0;
   /* In line with the tab icons: the list's 8-point margin plus a row's inset; 12 below so the first tab sits apart. */
-  padding: 12px 16px 12px 17px;
+  padding-block: 12px 12px; padding-inline: 17px 16px;
   border: 0;
   font-size: var(--m-font-space-name-size);
   font-weight: var(--m-font-space-name-weight);
@@ -265,7 +265,7 @@
 }
 .sb-head .remote {
   --spring: var(--m-motion-spring-duration) var(--m-motion-spring-easing);
-  margin-left: auto;
+  margin-inline-start: auto;
   flex: none;
   display: flex;
   align-items: center;
@@ -308,7 +308,7 @@
   grid-template-columns: 1fr;
   max-width: 130px;
   transition: grid-template-columns var(--spring), opacity var(--spring), margin var(--spring);
-  margin-left: 5px;
+  margin-inline-start: 5px;
 }
 .sb-head .remote-label > span {
   min-width: 0;
@@ -322,7 +322,7 @@
 .sb-head .remote.quiet:not(:hover) .remote-label {
   grid-template-columns: 0fr;
   opacity: 0;
-  margin-left: 0;
+  margin-inline-start: 0;
 }
 
 /* MARK: The tab list */
@@ -371,7 +371,7 @@
   display: flex;
   align-items: center;
   gap: var(--m-metric-tab-icon-gap);
-  padding: 0 8px 0 calc(var(--m-metric-tab-row-inset) + var(--depth, 0) * 14px);
+  padding-block: 0 0; padding-inline: calc(var(--m-metric-tab-row-inset) + var(--depth, 0) * 14px) 8px;
   border-radius: var(--m-radius-tab-pill);
   overflow: visible;
   background: none;
@@ -380,7 +380,7 @@
   font-size: var(--title);
   font-weight: var(--m-font-tab-title-weight);
   white-space: nowrap;
-  text-align: left;
+  text-align: start;
 }
 .sidebar .row:not(:disabled):hover {
   background: none;
@@ -410,8 +410,8 @@
 .sb-pill {
   position: absolute;
   top: 0;
-  left: calc(var(--depth, 0) * 14px);
-  right: 0;
+  inset-inline-start: calc(var(--depth, 0) * 14px);
+  inset-inline-end: 0;
   height: 100%;
   z-index: -1;
   border-radius: var(--m-radius-tab-pill);
@@ -576,7 +576,7 @@
 /* The close (or unload) button: only under the pointer, never just because the row is selected; not while renaming. */
 .sidebar .row .x {
   position: absolute;
-  right: 6px;
+  inset-inline-end: 6px;
   top: calc(50% - 10px);
   width: 20px;
   height: 20px;
@@ -635,7 +635,7 @@
   gap: 1px;
 }
 .sb-title .slash {
-  margin-right: 8px;
+  margin-inline-end: 8px;
   font-size: calc(var(--title) + 1px);
   font-weight: 200;
   color: var(--faint);
@@ -645,7 +645,7 @@
   padding: 0;
   font-size: calc(var(--title) - 1.5px);
   color: var(--faint);
-  text-align: left;
+  text-align: start;
   overflow: hidden;
   text-overflow: ellipsis;
   border-radius: 0;
@@ -727,8 +727,8 @@
 /* The insertion bar: a white dot and capsule, indented to where the item lands. */
 .sb-dropbar {
   position: absolute;
-  left: calc(6px + var(--depth, 0) * 14px);
-  right: 6px;
+  inset-inline-start: calc(6px + var(--depth, 0) * 14px);
+  inset-inline-end: 6px;
   height: 6px;
   display: flex;
   align-items: center;
@@ -789,7 +789,7 @@
   transition: left var(--m-motion-spring-drop-indicator-duration) var(--m-motion-spring-drop-indicator-easing);
 }
 .sb-splithint.leading::after {
-  left: 0;
+  inset-inline-start: 0;
 }
 .sidebar li.split-group {
   position: relative;
@@ -803,7 +803,7 @@
 .sb-scroller {
   position: absolute;
   top: 0;
-  right: 2px;
+  inset-inline-end: 2px;
   width: 3px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--text) 32%, transparent);
@@ -995,7 +995,7 @@
 /* New Space: slides in at the right while the pointer is over the row. */
 .sidebar .sw-new {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   top: 1px;
   width: 26px;
   height: 38px;
@@ -1073,7 +1073,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  right: 0;
+  inset-inline-end: 0;
   width: 5px;
   z-index: 4;
   cursor: col-resize;
@@ -1115,7 +1115,7 @@
 /* 6pt at the window's left edge, the full height. */
 .sb-edge {
   position: fixed;
-  left: 0;
+  inset-inline-start: 0;
   top: 0;
   bottom: 0;
   width: 6px;
@@ -1124,7 +1124,7 @@
 /* Windows: the same pixels resize the window when pressed (App.tsx), above the floating sidebar too. */
 .sb-window-edge {
   position: fixed;
-  left: 0;
+  inset-inline-start: 0;
   top: 0;
   bottom: 0;
   width: 6px;
@@ -1133,11 +1133,11 @@
 }
 /* With the sidebar hidden the page keeps its margin on the left too, so the edge is the window's, not the page's. */
 .shell.collapsed main {
-  margin-left: var(--page-margin, 8px);
+  margin-inline-start: var(--page-margin, 8px);
 }
 .sidebar.floating {
   position: fixed;
-  left: 0;
+  inset-inline-start: 0;
   top: 0;
   bottom: 0;
   /* The docked sidebar's width: dragging either's edge sets both (.sb-resize). */
@@ -1170,21 +1170,21 @@
 }
 .shell.collapsed.peek .sidebar .toggle.own {
   position: absolute;
-  left: auto;
+  inset-inline-start: auto;
   top: 11px;
-  right: 6px;
+  inset-inline-end: 6px;
   z-index: 2;
 }
 .shell.collapsed.peek .sidebar .toggle.own.downloads-button {
-  left: auto;
-  right: 38px;
+  inset-inline-start: auto;
+  inset-inline-end: 38px;
 }
 .shell.collapsed.peek .sidebar .toggle.own.menu-button {
-  left: 8px;
-  right: auto;
+  inset-inline-start: 8px;
+  inset-inline-end: auto;
 }
 .shell.collapsed.peek.wb-left .sidebar .toggle.own.menu-button {
-  left: calc(8px + var(--wb-left-w, 100px));
+  inset-inline-start: calc(8px + var(--wb-left-w, 100px));
 }
 
 /* Camera / microphone / screen in use (SidebarView.swift:2525-2531): 9pt red in a 16pt box, also under the pointer. */
@@ -1197,7 +1197,7 @@
   color: #ff3b30;
 }
 .sidebar .row:hover .sb-capture {
-  margin-right: 24px;
+  margin-inline-end: 24px;
 }
 
 /* A named split's header (SidebarView.swift:937-947): 16pt icon column, 12pt medium name, muted, 20 high. */
@@ -1207,7 +1207,7 @@
   gap: 8px;
   height: 20px;
   margin-bottom: 2px;
-  padding-left: 6px;
+  padding-inline-start: 6px;
   font-size: 12px;
   font-weight: 500;
   color: var(--soft);
@@ -1328,12 +1328,12 @@
 
 /* The Spaces as a column down the sidebar's left edge (Settings ▸ Appearance ▸ Switcher position), under the top strip. */
 .sidebar.rail {
-  padding-left: calc(var(--page-margin, 8px) + 42px);
+  padding-inline-start: calc(var(--page-margin, 8px) + 42px);
 }
 .sidebar .sw-rail {
   position: absolute;
   /* As far from the window's edge as from the page beside it (ChromeMetrics.railInset). */
-  left: var(--page-margin, 8px);
+  inset-inline-start: var(--page-margin, 8px);
   top: 52px;
   bottom: 8px;
   width: 42px;
@@ -1411,19 +1411,19 @@
 }
 .shell.collapsed.rail-only main {
   grid-column: 2;
-  margin-left: var(--page-margin, 8px);
+  margin-inline-start: var(--page-margin, 8px);
 }
 /* The menu and sidebar buttons (8..70) reach past the column: the toolbar starts after them, as with nothing there. */
 .shell.collapsed.rail-only .titlebar {
   grid-column: 2;
-  padding-left: 16px;
+  padding-inline-start: 16px;
 }
 .shell.collapsed.rail-only.dl .titlebar {
-  padding-left: 48px;
+  padding-inline-start: 48px;
 }
 .shell.collapsed.rail-only.wb-left .titlebar {
-  padding-left: calc(16px + var(--wb-left-w, 100px));
+  padding-inline-start: calc(16px + var(--wb-left-w, 100px));
 }
 .shell.collapsed.rail-only.wb-left.dl .titlebar {
-  padding-left: calc(48px + var(--wb-left-w, 100px));
+  padding-inline-start: calc(48px + var(--wb-left-w, 100px));
 }

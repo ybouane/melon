@@ -3,6 +3,7 @@ import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Icon, type IconName } from "./icons.js";
 import { Toggle } from "./settingsKit.js";
 import "./capture.css";
+import { t as tr } from "@melon/i18n";
 
 /**
  * Screenshots and screen recordings, as macOS's capture flow: the "Take Screenshot" and "Record Screen" choosers
@@ -62,7 +63,7 @@ function Head({ title, cancel }: { title: string; cancel(): void }) {
   return (
     <div className="capture-head">
       <span>{title}</span>
-      <button aria-label="Close" onClick={cancel}>
+      <button aria-label={tr("Close")} onClick={cancel}>
         <Icon name="xmark" size={10} weight="bold" />
       </button>
     </div>
@@ -70,18 +71,18 @@ function Head({ title, cancel }: { title: string; cancel(): void }) {
 }
 
 const SHOTS: { mode: CaptureMode; icon: IconName; title: string; sub: string }[] = [
-  { mode: "viewport", icon: "rectangle.inset.filled", title: "Visible", sub: "Current view" },
-  { mode: "window", icon: "macwindow", title: "Window", sub: "Whole window" },
-  { mode: "screen", icon: "display", title: "Full Screen", sub: "The whole display" },
-  { mode: "fullPage", icon: "doc.plaintext", title: "Full Page", sub: "Top → bottom" },
-  { mode: "region", icon: "crop", title: "Region", sub: "Drag to select" },
-  { mode: "element", icon: "square.dashed.inset.filled", title: "Element", sub: "Pick on page" },
+  { mode: "viewport", icon: "rectangle.inset.filled", title: tr("Visible"), sub: tr("Current view") },
+  { mode: "window", icon: "macwindow", title: tr("Window"), sub: tr("Whole window") },
+  { mode: "screen", icon: "display", title: tr("Full Screen"), sub: tr("The whole display") },
+  { mode: "fullPage", icon: "doc.plaintext", title: tr("Full Page"), sub: tr("Top → bottom") },
+  { mode: "region", icon: "crop", title: tr("Region"), sub: tr("Drag to select") },
+  { mode: "element", icon: "square.dashed.inset.filled", title: tr("Element"), sub: tr("Pick on page") },
 ];
 
 const SCOPES: { scope: RecordScope; icon: IconName; title: string; sub: string }[] = [
-  { scope: "tab", icon: "rectangle.inset.filled", title: "Tab", sub: "Follows the active tab" },
-  { scope: "window", icon: "macwindow", title: "Window", sub: "The Melon window" },
-  { scope: "display", icon: "display", title: "Full Screen", sub: "The whole display" },
+  { scope: "tab", icon: "rectangle.inset.filled", title: "Tab", sub: tr("Follows the active tab") },
+  { scope: "window", icon: "macwindow", title: tr("Window"), sub: tr("The Melon window") },
+  { scope: "display", icon: "display", title: tr("Full Screen"), sub: tr("The whole display") },
 ];
 
 /** "Take Screenshot" (660 wide) or "Record Screen" (380 wide), floating over the window; Esc or a click outside closes it. */
@@ -102,8 +103,8 @@ export const CaptureChooser = forwardRef<
   return (
     <>
       <div className="scrim" onPointerDown={cancel} />
-      <div ref={ref} className={`capture-chooser panel-glass ${step}`} role="dialog" aria-label={step === "shot" ? "Take Screenshot" : "Record Screen"}>
-        <Head title={step === "shot" ? "Take Screenshot" : "Record Screen"} cancel={cancel} />
+      <div ref={ref} className={`capture-chooser panel-glass ${step}`} role="dialog" aria-label={step === "shot" ? tr("Take Screenshot") : tr("Record Screen")}>
+        <Head title={step === "shot" ? tr("Take Screenshot") : tr("Record Screen")} cancel={cancel} />
         <div className="capture-cards">
           {step === "shot"
             ? SHOTS.map((c) => <Card key={c.mode} icon={c.icon} title={c.title} sub={c.sub} run={() => shot(c.mode)} />)
@@ -121,11 +122,9 @@ function SystemAudioRow() {
   const [on, setOn] = useState(systemAudioChoice);
   return (
     <label className="capture-camera">
-      <Icon name="speaker.wave.2" size={13} />
-      Record system audio
-      <Toggle
+      <Icon name="speaker.wave.2" size={13} />{tr("Record system audio")}<Toggle
         on={on}
-        label="Record system audio"
+        label={tr("Record system audio")}
         set={(v) => {
           setOn(v);
           localStorage.setItem("melon.record.systemAudio", v ? "1" : "0");
@@ -154,7 +153,7 @@ function DevicePicker({
     <div className="capture-device">
       <Icon name={icon} size={13} />
       <span className="capture-popup">
-        <span>{current?.title ?? "None"}</span>
+        <span>{current?.title ?? tr("None")}</span>
         <Icon name="chevron.up.chevron.down" size={10} weight="semibold" />
         <select aria-label={label} value={current?.id ?? ""} onChange={(e) => set(e.target.value)}>
           {options.map((o) => (
@@ -271,8 +270,8 @@ function CameraRow() {
   }, [on, camera]);
 
   const name = (d: MediaDeviceInfo, i: number, what: string) => d.label || `${what} ${i + 1}`;
-  const cams = devices.filter((d) => d.kind === "videoinput" && realDevice(d)).map((d, i) => name(d, i, "Camera"));
-  const mics = devices.filter((d) => d.kind === "audioinput" && realDevice(d)).map((d, i) => name(d, i, "Microphone"));
+  const cams = devices.filter((d) => d.kind === "videoinput" && realDevice(d)).map((d, i) => name(d, i, tr("Camera")));
+  const mics = devices.filter((d) => d.kind === "audioinput" && realDevice(d)).map((d, i) => name(d, i, tr("Microphone")));
   // The system's microphone when none was picked (the Mac's default device).
   const systemMic = devices.find((d) => d.kind === "audioinput" && d.deviceId === "default");
   const defaultMic = mics.find((m) => systemMic?.label.endsWith(m)) ?? mics[0] ?? NO_MIC;
@@ -283,11 +282,9 @@ function CameraRow() {
   return (
     <>
       <label className="capture-camera">
-        <Icon name="web.camera" size={13} />
-        Include camera
-        <Toggle
+        <Icon name="web.camera" size={13} />{tr("Include camera")}<Toggle
           on={on}
-          label="Include camera"
+          label={tr("Include camera")}
           set={(v) => {
             setOn(v);
             remember(PREF.on, v ? "1" : "0");
@@ -296,14 +293,14 @@ function CameraRow() {
       </label>
       {on && (
         <div className="capture-camera-row">
-          <div className="capture-preview" aria-label="Camera preview">
+          <div className="capture-preview" aria-label={tr("Camera preview")}>
             <video ref={video} autoPlay muted playsInline />
             {!live && <Icon name="video.slash" size={17} />}
           </div>
           <div className="capture-devices">
             <DevicePicker
               icon="web.camera"
-              label="Camera"
+              label={tr("Camera")}
               value={cams.includes(camera) ? camera : (cams[0] ?? "")}
               options={cams.map((c) => ({ id: c, title: c }))}
               set={(c) => {
@@ -313,19 +310,19 @@ function CameraRow() {
             />
             <DevicePicker
               icon="mic"
-              label="Microphone"
+              label={tr("Microphone")}
               value={mic === NO_MIC || mics.includes(mic) ? mic : defaultMic}
-              options={[{ id: NO_MIC, title: "No microphone" }, ...mics.map((m) => ({ id: m, title: m }))]}
+              options={[{ id: NO_MIC, title: tr("No microphone") }, ...mics.map((m) => ({ id: m, title: m }))]}
               set={(m) => {
                 setMic(m);
                 remember(PREF.mic, m);
               }}
             />
             {micName !== NO_MIC && (
-              <div className="capture-meter" role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(meter.level * 100)}>
+              <div className="capture-meter" role="meter" aria-label={tr("Microphone level")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(meter.level * 100)}>
                 <span className="capture-meter-bar" style={{ width: `${Math.max(2, meter.level * 100)}%`, opacity: meter.level > 0.02 ? 1 : 0 }} />
                 {(meter.silent || meter.blocked) && (
-                  <span className="capture-meter-note">{meter.blocked ? "Microphone access is off" : "No sound detected"}</span>
+                  <span className="capture-meter-note">{meter.blocked ? tr("Microphone access is off") : tr("No sound detected")}</span>
                 )}
               </div>
             )}
@@ -382,7 +379,7 @@ export function RegionSelect({
     g.lineWidth = 1;
     g.strokeRect(page.x + 0.5, page.y + 0.5, page.width - 1, page.height - 1);
     if (!drag) {
-      const hint = "Drag to select a region   ·   Esc to cancel";
+      const hint = tr("Drag to select a region   ·   Esc to cancel");
       g.font = '500 13px "Segoe UI", system-ui, sans-serif';
       const w = g.measureText(hint).width;
       const bx = page.x + page.width / 2 - w / 2 - 14;

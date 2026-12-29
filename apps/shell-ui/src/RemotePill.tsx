@@ -11,6 +11,7 @@ import type { MenuEntry } from "./menu.js";
 import { Line, type LineName } from "./settingsKit.js";
 import { bareHost, connectionLabel, stateColor, type ActiveRoute, type SpaceConnection } from "./remoteStatus.js";
 import "./remote-pill.css";
+import { t as tr } from "@melon/i18n";
 
 /** The tip's id for the shell's overlay (App puts the UI over the page under it while it shows). */
 export const CONNECTION_TIP = "conn-tip";
@@ -40,22 +41,22 @@ export function RemotePill(props: {
   const text = state === "connected" && host ? host : connectionLabel(c, now);
   const menu = (e: { clientX: number; clientY: number }) => {
     setTip(false);
-    const first = state === "connected" ? "Reconnect Now" : c?.failure === "not-shared" ? "Check Again" : c?.stopped ? "Try Again" : busy ? "Retry Now" : "Connect";
+    const first = state === "connected" ? tr("Reconnect Now") : c?.failure === "not-shared" ? tr("Check Again") : c?.stopped ? tr("Try Again") : busy ? tr("Retry Now") : tr("Connect");
     const entries: MenuEntry[] = [{ label: first, run: props.connect }];
-    if (state !== "disconnected") entries.push({ label: busy ? "Stop Connecting" : "Disconnect", run: props.disconnect });
+    if (state !== "disconnected") entries.push({ label: busy ? tr("Stop Connecting") : tr("Disconnect"), run: props.disconnect });
     if (c?.detail && state !== "connected") entries.push(null, { label: c.detail, disabled: true });
     props.popMenu(e, entries);
   };
   const label =
     state === "connected"
-      ? `Connected to ${host || "the server"}${c?.route ? `, ${routeName(c.route)}` : ""}`
+      ? `${tr("Connected to {host}", { host: host || tr("the server") })}${c?.route ? `, ${routeName(c.route)}` : ""}`
       : connectionLabel(c, now);
   return (
     <>
       <button
         ref={pill}
         className={`remote ${state ?? "none"}${state === "connected" ? " quiet" : ""}`}
-        aria-label={`Connection: ${label}`}
+        aria-label={tr("Connection: {label}", { label })}
         onClick={(e) => {
           e.stopPropagation();
           menu(e);
@@ -107,30 +108,30 @@ export function ConnectionTip({ conn, anchor, now, leaving }: { conn?: SpaceConn
   }, [anchor, conn]);
   const color = stateColor(conn?.state) ?? "var(--m-color-text-muted)";
   const stateText = !conn
-    ? "Checking…"
+    ? tr("Checking…")
     : conn.state === "connected"
-      ? "Connected"
+      ? tr("Connected")
       : conn.state === "connecting"
-        ? "Connecting…"
+        ? tr("Connecting…")
         : conn.state === "reconnecting"
-          ? "Reconnecting…"
+          ? tr("Reconnecting…")
           : conn.state === "offline"
             ? conn.failure === "not-shared"
-              ? "Not shared"
+              ? tr("Not shared")
               : conn.stopped
               ? "Couldn't connect"
-              : "Offline"
-            : "Disconnected";
+              : tr("Offline")
+            : tr("Disconnected");
   const env = conn?.via === "environment";
-  const host = bareHost(conn?.host) || "Server";
+  const host = bareHost(conn?.host) || tr("Server");
   const detail = conn?.detail?.trim();
   const retry =
     conn?.retryAt != null
       ? (() => {
           const s = Math.ceil((conn.retryAt - now) / 1000);
-          return s > 0 ? `Trying again in ${s}s, by itself` : "Trying again, by itself";
+          return s > 0 ? tr("Trying again in {s}s, by itself", { s }) : tr("Trying again, by itself");
         })()
-      : "Melon keeps trying by itself";
+      : tr("Melon keeps trying by itself");
   return (
     <div id={CONNECTION_TIP} ref={card} className={leaving ? "conn-tip leaving" : "conn-tip"} role="tooltip" style={at ?? { visibility: "hidden" }}>
       <div className="ct-head">
@@ -142,7 +143,7 @@ export function ConnectionTip({ conn, anchor, now, leaving }: { conn?: SpaceConn
           <span>
             <i style={{ background: color, boxShadow: `0 0 2.5px color-mix(in srgb, ${color} 70%, transparent)` }} />
             <b style={{ color }}>{stateText}</b>
-            <em>· {env ? "Melon Server" : "SSH host"}</em>
+            <em>· {env ? tr("Melon Server") : tr("SSH host")}</em>
           </span>
         </span>
       </div>
@@ -151,13 +152,13 @@ export function ConnectionTip({ conn, anchor, now, leaving }: { conn?: SpaceConn
           conn.route ? (
             <RouteBlock r={conn.route} host={conn.host} />
           ) : !env ? (
-            <Row glyph="terminal" text="Each command runs over SSH" />
+            <Row glyph="terminal" text={tr("Each command runs over SSH")} />
           ) : null
         ) : (
           <>
             {detail && <p className="ct-detail">{detail}</p>}
             {conn.failure === "not-shared" ? null : conn.stopped ? (
-              <Row glyph="exclamationmark.triangle" text="Melon stopped retrying. Fix the problem, then choose Connect." />
+              <Row glyph="exclamationmark.triangle" text={tr("Melon stopped retrying. Fix the problem, then choose Connect.")} />
             ) : conn.state === "reconnecting" || conn.state === "offline" || conn.state === "connecting" ? (
               <Row glyph="arrow.triangle.2.circlepath" text={retry} />
             ) : null}
@@ -168,11 +169,11 @@ export function ConnectionTip({ conn, anchor, now, leaving }: { conn?: SpaceConn
         {conn?.state === "connected" && (
           <>
             <Line name="lock.fill" size={9} weight="semibold" />
-            <span>End-to-end encrypted</span>
+            <span>{tr("End-to-end encrypted")}</span>
           </>
         )}
         <span className="ct-grow" />
-        <span>Click for options</span>
+        <span>{tr("Click for options")}</span>
       </div>
     </div>
   );
@@ -236,25 +237,25 @@ function routeGlyph(r: ActiveRoute): LineName {
 function routeName(r: ActiveRoute): string {
   switch (r.kind) {
     case "tunnel":
-      return "Cloudflare tunnel";
+      return tr("Cloudflare tunnel");
     case "ssh":
       return "SSH";
     case "local":
-      return "This computer";
+      return tr("This computer");
     default:
-      return r.via === "tailnet" ? "Tailscale" : r.via === "ipv6" ? "IPv6" : r.via === "mapped" ? "Router port mapping" : "Local network";
+      return r.via === "tailnet" ? "Tailscale" : r.via === "ipv6" ? "IPv6" : r.via === "mapped" ? tr("Router port mapping") : tr("Local network");
   }
 }
 function routeHow(r: ActiveRoute): string {
   switch (r.kind) {
     case "tunnel":
-      return "Through Cloudflare";
+      return tr("Through Cloudflare");
     case "ssh":
-      return "Through an SSH connection";
+      return tr("Through an SSH connection");
     case "local":
-      return "On this PC";
+      return tr("On this PC");
     default:
-      return r.source === "bonjour" ? "Direct · found nearby" : "Direct connection";
+      return r.source === "bonjour" ? tr("Direct · found nearby") : tr("Direct connection");
   }
 }
 
@@ -268,7 +269,7 @@ export function ConnectionBadgeView({ state, size = 10, style }: { state: "recon
     <span
       className="agent-badge ringed conn-badge"
       style={{ width: size, height: size, background: offline ? "#FF453A" : "#FF9F0A", color: offline ? "#fff" : "rgb(0 0 0 / 85%)", ...style }}
-      title={offline ? "Its computer is offline: Melon keeps trying" : "Reconnecting to its computer"}
+      title={offline ? tr("Its computer is offline: Melon keeps trying") : tr("Reconnecting to its computer")}
       aria-hidden="true"
     >
       <Line name="network" size={size * 0.6} weight="bold" />

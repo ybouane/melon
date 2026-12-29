@@ -4,6 +4,7 @@ import type { Host } from "@melon/bridge";
 import type { Archived, Tab } from "@melon/shell-model";
 import { useEffect, useState } from "react";
 import { IS_PRIVATE } from "./windowRole.js";
+import { locale, t as tr } from "@melon/i18n";
 
 /** As many rows as the Mac's history keeps (HistoryStore.cap). */
 const MAX = 2000;
@@ -31,10 +32,10 @@ const hostOf = (url: string) => {
 const dayLabel = (time: number) => {
   const today = new Date();
   const day = new Date(time);
-  if (today.toDateString() === day.toDateString()) return "Today";
+  if (today.toDateString() === day.toDateString()) return tr("Today");
   today.setDate(today.getDate() - 1);
-  if (today.toDateString() === day.toDateString()) return "Yesterday";
-  return day.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  if (today.toDateString() === day.toDateString()) return tr("Yesterday");
+  return day.toLocaleDateString(locale(), { weekday: "long", month: "short", day: "numeric" });
 };
 
 export function HistoryPage({ host, profile, tabs, archive, open, frame }: Props) {
@@ -69,15 +70,13 @@ export function HistoryPage({ host, profile, tabs, archive, open, frame }: Props
   }
 
   return (
-    <div className="history-page" style={frame}>
+    <div className="history-page" style={{ right: "auto", ...frame }}>
       <div className="wrap">
         <div className="hd">
-          <h1>History</h1>
-          <input className="search" aria-label="Search history" placeholder="Search history…" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} />
+          <h1>{tr("History")}</h1>
+          <input className="search" aria-label={tr("Search history")} placeholder={tr("Search history…")} autoFocus value={query} onChange={(e) => setQuery(e.target.value)} />
           {asking ? (
-            <span className="confirm">
-              Clear all history?
-              <button
+            <span className="confirm">{tr("Clear all history?")}<button
                 type="button"
                 className="clearbtn danger"
                 onClick={() => {
@@ -85,20 +84,14 @@ export function HistoryPage({ host, profile, tabs, archive, open, frame }: Props
                   setItems([]);
                   setAsking(false);
                 }}
-              >
-                Clear
-              </button>
-              <button type="button" className="clearbtn" onClick={() => setAsking(false)}>
-                Cancel
-              </button>
+              >{tr("Clear")}</button>
+              <button type="button" className="clearbtn" onClick={() => setAsking(false)}>{tr("Cancel")}</button>
             </span>
           ) : (
-            <button type="button" className="clearbtn" disabled={!items?.length} onClick={() => setAsking(true)}>
-              Clear all
-            </button>
+            <button type="button" className="clearbtn" disabled={!items?.length} onClick={() => setAsking(true)}>{tr("Clear all")}</button>
           )}
         </div>
-        {IS_PRIVATE && <p className="none">Private windows keep no history.</p>}
+        {IS_PRIVATE && <p className="none">{tr("Private windows keep no history.")}</p>}
         {days.map((day) => (
           <section key={day.label} aria-label={day.label}>
             <h2>{day.label}</h2>
@@ -118,12 +111,12 @@ export function HistoryPage({ host, profile, tabs, archive, open, frame }: Props
                     {row.title || row.url}
                   </a>
                   <span className="u">{row.url}</span>
-                  <span className="tm">{new Date(row.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                  <span className="tm">{new Date(row.time).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })}</span>
                   <button
                     type="button"
                     className="del"
-                    title="Remove"
-                    aria-label={`Remove ${row.title || row.url}`}
+                    title={tr("Remove")}
+                    aria-label={tr("Remove {value}", { value: row.title || row.url })}
                     onClick={() => {
                       host.send({ type: "history.delete", profile, url: row.url });
                       setItems((now) => now?.filter((r) => r.url !== row.url));
@@ -136,7 +129,7 @@ export function HistoryPage({ host, profile, tabs, archive, open, frame }: Props
             })}
           </section>
         ))}
-        {items && !shown.length && <p className="none">{q ? "No matches." : "No history yet."}</p>}
+        {items && !shown.length && <p className="none">{q ? tr("No matches.") : tr("No history yet.")}</p>}
       </div>
     </div>
   );

@@ -1,0 +1,27 @@
+/* Arabic: the window is mirrored, the sidebar on the right (docs/I18N.md). Logical properties in the other sheets do
+   most of it; these are the parts they can't say. */
+[dir="rtl"] .sidebar.hidden { transform: translateX(100%); }
+[dir="rtl"] .sidebar.hidden.rail.rail-only { transform: translateX(calc(var(--page-margin, 8px) + 42px)); }
+[dir="rtl"] .sidebar.rail:not(.floating) { clip-path: inset(0 0 0 -8px); }
+[dir="rtl"] .sidebar.rail.rail-only:not(.floating) { clip-path: inset(0 0 0 calc(var(--sidebar-w, 240px) - var(--page-margin, 8px) - 42px)); }
+[dir="rtl"] .sidebar .sw-new { transform: translateX(-8px); }
+[dir="rtl"] .sb-title { mask-image: linear-gradient(to right, transparent var(--sb-clear), #000 calc(var(--sb-clear) + var(--sb-ramp))); }
+
+/* Switch knobs travel the other way. */
+[dir="rtl"] .capture-camera .sd-switch.on i, [dir="rtl"] .controls-pop .sd-switch.on i { translate: -11px 0; }
+[dir="rtl"] .cw .cw-switch.on::after { translate: -10px 0; }
+[dir="rtl"] .dg-switch.on::after, [dir="rtl"] .sd .sd-switch.on i, [dir="rtl"] .se-switch.on i { translate: -14px 0; }
+[dir="rtl"] .ob-switch.on i { translate: -16px 0; }
+[dir="rtl"] .se-bright-track, [dir="rtl"] .cw input[type="range"] { direction: ltr; }
+
+/* Key caps read by their own text. `direction` would also flip where their logical offsets put them. */
+[dir="rtl"] :is(kbd, .key) { unicode-bidi: plaintext; }
+
+/* Addresses, paths, code and pictures of the layout read left to right. */
+[dir="rtl"] :is(code, pre, .mono, .cw-mono, .se-knob, .se-bright-knob, .sg-map) { direction: ltr; unicode-bidi: isolate; }
+[dir="rtl"] input[type="url"], [dir="rtl"] .address input, [dir="rtl"] .hover-pill { direction: ltr; text-align: end; }
+
+/* Arrows that point along the reading direction. `scale` goes after a `transform` rotation but before `rotate`. */
+[dir="rtl"] .dir-icon { scale: -1 1; }
+[dir="rtl"] .controls-pop .chev.open, [dir="rtl"] .cw .cw-disclosure[aria-expanded="true"] svg { rotate: -90deg; }
+[dir="rtl"] :is(.ob-count, .findbar .count) { direction: ltr; unicode-bidi: isolate; }

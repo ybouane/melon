@@ -67,7 +67,7 @@
 .sd button {
   font: inherit;
   color: inherit;
-  text-align: left;
+  text-align: start;
 }
 .sd button:not(:disabled):hover {
   background: none;
@@ -93,7 +93,7 @@
   padding: 0 10px;
   overflow-y: auto;
   background: rgb(0 0 0 / 18%);
-  border-right: 1px solid var(--sd-stroke);
+  border-inline-end: 1px solid var(--sd-stroke);
 }
 .sd .sd-brand {
   display: flex;
@@ -208,7 +208,7 @@
 }
 .sd .sd-section > h5 {
   margin: 0;
-  padding-left: 2px;
+  padding-inline-start: 2px;
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.7px;
@@ -261,8 +261,8 @@
   content: "";
   position: absolute;
   top: -1px;
-  left: 14px;
-  right: 0;
+  inset-inline-start: 14px;
+  inset-inline-end: 0;
   height: 1px;
   background: var(--sd-stroke);
   pointer-events: none;
@@ -385,7 +385,7 @@
   position: absolute;
   top: 2px;
   bottom: 2px;
-  left: calc(2px + var(--at) * ((100% - 4px + 2px) / var(--n)));
+  inset-inline-start: calc(2px + var(--at) * ((100% - 4px + 2px) / var(--n)));
   width: calc((100% - 4px - (var(--n) - 1) * 2px) / var(--n));
   border-radius: 7px;
   background: rgb(255 255 255 / 90%);
@@ -435,7 +435,7 @@
 .sd .sd-switch i {
   position: absolute;
   top: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   width: 16px;
   height: 16px;
   border-radius: 50%;
@@ -510,7 +510,7 @@
   width: 1px;
   height: 10px;
   /* Where the knob's centre is for this value: Chromium moves the 8-wide knob over the track minus its width. */
-  left: calc(4px + (100% - 8px) * var(--t) - 0.5px);
+  inset-inline-start: calc(4px + (100% - 8px) * var(--t) - 0.5px);
   background: #4d4d50;
 }
 .sd .sd-track input {
@@ -545,7 +545,7 @@
 .sd .sd-value {
   width: 38px;
   flex: none;
-  text-align: right;
+  text-align: end;
   font: 11px "Cascadia Mono", Consolas, ui-monospace, monospace;
   color: var(--sd-label);
 }
@@ -646,7 +646,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 12px 0 14px;
+  padding-block: 0 0; padding-inline: 14px 12px;
   cursor: default;
 }
 .sd .sd-spacerow:hover {
@@ -889,7 +889,7 @@
 }
 .sd .sd-legacy h4 {
   margin: 13px 0 0;
-  padding-left: 2px;
+  padding-inline-start: 2px;
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.7px;
@@ -990,7 +990,7 @@
 /* Its checkboxes as the dialog's switches. */
 .sd .sd-legacy .check input {
   order: 2;
-  margin: 0 0 0 auto;
+  margin-block: 0 0; margin-inline: auto 0;
   flex: none;
   width: 34px;
   height: 20px;

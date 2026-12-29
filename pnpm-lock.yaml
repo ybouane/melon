@@ -50,6 +50,9 @@ importers:
       '@melon/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@melon/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@melon/layout':
         specifier: workspace:*
         version: link:../../packages/layout
@@ -204,6 +207,9 @@ importers:
       '@melon/bridge':
         specifier: workspace:*
         version: link:../../packages/bridge
+      '@melon/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@melon/shell-model':
         specifier: workspace:*
         version: link:../../packages/shell-model

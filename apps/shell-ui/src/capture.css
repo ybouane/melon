@@ -101,7 +101,7 @@
   flex: none;
   width: 26px;
   height: 15px;
-  margin-left: 4px;
+  margin-inline-start: 4px;
   border-radius: 8px;
   /* The off track reads light on the glass, as the Mac's. */
   background: rgb(255 255 255 / 22%);
@@ -120,7 +120,7 @@
 .capture-camera .sd-switch i {
   position: absolute;
   top: 1.5px;
-  left: 1.5px;
+  inset-inline-start: 1.5px;
   width: 12px;
   height: 12px;
   border-radius: 50%;
@@ -189,7 +189,7 @@
   align-items: center;
   gap: 5px;
   height: 16px;
-  padding: 0 2px 0 6px;
+  padding-block: 0 0; padding-inline: 6px 2px;
   border-radius: 5px;
   font-size: 11px;
   color: var(--m-color-text);
@@ -256,6 +256,6 @@
   background: #ff453a;
 }
 
-.capture-meter{position:relative;height:5px;border-radius:3px;background:var(--bg-elevated,rgba(128,128,128,.2));margin:2px 0 0 22px}
-.capture-meter-bar{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#34c759;transition:width 60ms linear}
-.capture-meter-note{position:absolute;left:0;top:8px;font-size:11px;white-space:nowrap;color:var(--text-muted,#888)}
+.capture-meter{position:relative;height:5px;border-radius:3px;background:var(--bg-elevated,rgba(128,128,128,.2));margin-block: 2px 0; margin-inline: 22px 0}
+.capture-meter-bar{position:absolute;inset-inline-start:0;top:0;bottom:0;border-radius:3px;background:#34c759;transition:width 60ms linear}
+.capture-meter-note{position:absolute;inset-inline-start:0;top:8px;font-size:11px;white-space:nowrap;color:var(--text-muted,#888)}

@@ -1,6 +1,7 @@
 import type { DownloadState } from "@melon/bridge";
 import { forwardRef, useEffect, useRef } from "react";
 import { FileTile, ProgressBar, bytes } from "./Downloads.js";
+import { t as tr } from "@melon/i18n";
 
 /** macOS's DownloadArrival: the file's icon arcs from the middle of the window into the Downloads button over 0.58 s
  * (growing, then shrinking and fading as it lands), then a card under the button shows that download for three
@@ -60,25 +61,25 @@ export const DownloadToast = forwardRef<
         ? `${bytes(item.received)} of ${bytes(item.total)}`
         : bytes(item.received)
       : item.state === "paused"
-        ? "Paused"
+        ? tr("Paused")
         : item.state === "failed"
-          ? "Failed"
+          ? tr("Failed")
           : bytes(item.total > 0 ? item.total : item.received);
   return (
     <div
       ref={ref}
       role="button"
       aria-label={`${item.name}, ${status}`}
-      title="Shows all downloads"
+      title={tr("Shows all downloads")}
       className={`dl-pop dl-toast panel-glass${leaving ? " leaving" : ""}`}
-      style={{ left, top: under.bottom + 6 }}
+      style={{ right: "auto", left, top: under.bottom + 6 }}
       onPointerEnter={() => hover(true)}
       onPointerLeave={() => hover(false)}
       onClick={open}
     >
       <FileTile name={item.name} state="done" progress={1} />
       <div className="what">
-        <strong>{item.name || "Download"}</strong>
+        <strong>{item.name || tr("Download")}</strong>
         {going && <ProgressBar d={item} />}
         <small>{status}</small>
       </div>

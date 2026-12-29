@@ -450,6 +450,9 @@ export type IconName = keyof typeof GLYPHS;
 
 export const ICON_NAMES = Object.keys(GLYPHS) as IconName[];
 
+// Point along the reading direction, so they turn around in Arabic (rtl.css).
+const DIRECTIONAL = /^(chevron\.(backward|forward|right)|arrow\.(right|uturn\.backward)|sidebar\.left)/;
+
 export function Icon({
   name,
   size = 16,
@@ -472,7 +475,7 @@ export function Icon({
   const cut = g.c || g.cf;
   const mask = `m${id.replace(/:/g, "")}`;
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className} style={style}>
+    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={DIRECTIONAL.test(name) ? `dir-icon ${className ?? ""}` : className} style={style}>
       {cut && (
         <mask id={mask} maskUnits="userSpaceOnUse" x="-1" y="-1" width="18" height="18">
           <rect x="-1" y="-1" width="18" height="18" fill="#fff" />

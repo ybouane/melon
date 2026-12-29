@@ -5,6 +5,7 @@ import { DEFAULT_BACKGROUND, parseBackground } from "./spaceBackground.js";
 import type { Space } from "./spaces.js";
 import { track, useTelemetryHost } from "./telemetry.js";
 import { WINDOW_ROLE } from "./windowRole.js";
+import { t } from "@melon/i18n";
 
 /** Settings ▸ General ▸ Search engine, in the macOS order with its default first (SettingsDialog.swift GeneralPane). */
 export const ENGINES = [
@@ -95,20 +96,20 @@ export const isQuestion = (q: string) => q.trim().split(/\s+/).length >= 5 || q.
 /** How a split draws in the sidebar (Settings ▸ Appearance ▸ Split tabs), as on macOS. */
 export type SplitTabStyle = "hybrid" | "map" | "rows" | "card";
 export const SPLIT_TAB_STYLES: { id: SplitTabStyle; title: string; summary: string }[] = [
-  { id: "hybrid", title: "Hybrid", summary: "Chips with titles for two columns or two rows, and the grid card once there are three panes or a mix." },
-  { id: "map", title: "Mini-map", summary: "The split's real shape: every pane is a chip in its place, and a pane that spans two rows is drawn two rows tall." },
-  { id: "rows", title: "Rows", summary: "Like a folder: each pane is a full tab row with its title, marked with where it sits in the split." },
-  { id: "card", title: "Grid card", summary: "One two-line row for any layout: the panes' icons in their positions, the focused pane's title, and the others' names." },
+  { id: "hybrid", title: t("Hybrid"), summary: t("Chips with titles for two columns or two rows, and the grid card once there are three panes or a mix.") },
+  { id: "map", title: "Mini-map", summary: t("The split's real shape: every pane is a chip in its place, and a pane that spans two rows is drawn two rows tall.") },
+  { id: "rows", title: t("Rows"), summary: t("Like a folder: each pane is a full tab row with its title, marked with where it sits in the split.") },
+  { id: "card", title: t("Grid card"), summary: t("One two-line row for any layout: the panes' icons in their positions, the focused pane's title, and the others' names.") },
 ];
 
 export type Look = "flat" | "gradient" | "aurora" | "glass" | "midnight" | "paper";
 export const LOOKS: { id: Look; name: string }[] = [
-  { id: "flat", name: "Flat" },
-  { id: "gradient", name: "Gradient" },
-  { id: "aurora", name: "Aurora" },
-  { id: "glass", name: "Glass" },
-  { id: "midnight", name: "Midnight" },
-  { id: "paper", name: "Paper" },
+  { id: "flat", name: t("Flat") },
+  { id: "gradient", name: t("Gradient") },
+  { id: "aurora", name: t("Aurora") },
+  { id: "glass", name: t("Glass") },
+  { id: "midnight", name: t("Midnight") },
+  { id: "paper", name: t("Paper") },
 ];
 
 const KEY = "melon.shell.settings";

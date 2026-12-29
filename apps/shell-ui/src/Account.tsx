@@ -11,6 +11,7 @@ import { Icon, type IconName } from "./icons.js";
 import { Card, Row, Section, SoftButton, Toggle } from "./settingsKit.js";
 import { accentOf, type Space, type SpaceSync } from "./spaces.js";
 import "./account.css";
+import { locale, t } from "@melon/i18n";
 
 /** DialogTheme.accent (DialogStyle.swift:15): the vault rows' main actions. */
 const ACCENT = "var(--m-color-dialog-accent)";
@@ -100,19 +101,19 @@ function platformName(platform?: string): string {
       return "Windows";
     case undefined:
     case "":
-      return "Unknown device";
+      return t("Unknown device");
     default:
       return platform!;
   }
 }
 /** CloudAccount.Device.lastSeenText: whole days, as macOS says it. */
 function lastSeen(d: CloudDevice): string {
-  if (d.current) return "Active now";
-  if (d.lastSeenAt <= 0) return "Not seen yet";
+  if (d.current) return t("Active now");
+  if (d.lastSeenAt <= 0) return t("Not seen yet");
   const days = Math.floor(Date.now() / 86_400_000) - Math.floor(d.lastSeenAt / 86_400_000);
-  return days < 1 ? "Active today" : days === 1 ? "Last seen yesterday" : `Last seen ${days} days ago`;
+  return days < 1 ? t("Active today") : days === 1 ? t("Last seen yesterday") : t("Last seen {days} days ago", { days });
 }
-const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
 function relative(ms: number): string {
   const s = (ms - Date.now()) / 1000;
   const a = Math.abs(s);
@@ -186,7 +187,7 @@ export function AccountSignInForm({
             <input
               type="email"
               value={email}
-              placeholder="you@example.com"
+              placeholder={t("you@example.com")}
               autoComplete="username"
               autoFocus
               spellCheck={false}
@@ -195,12 +196,12 @@ export function AccountSignInForm({
           </label>
           <button type="submit" className="acct-button prominent" disabled={busy === "send" || !email.includes("@")}>
             {busy === "send" && <span className="acct-spinner" />}
-            {busy === "send" ? "Sending…" : "Email Me a Code"}
+            {busy === "send" ? t("Sending…") : t("Email Me a Code")}
           </button>
         </form>
       ) : (
         <div key="code" className="acct-codestep from-trailing">
-          <span className="acct-secondary">Enter the 6-digit code sent to {pending}.</span>
+          <span className="acct-secondary">{t("Enter the 6-digit code sent to {pending}.", { pending })}</span>
           <form
             className="acct-line"
             onSubmit={(e) => {
@@ -225,9 +226,7 @@ export function AccountSignInForm({
               />
             </label>
             <button type="submit" className="acct-button prominent" disabled={code.length !== 6 || busy === "verify"}>
-              {busy === "verify" && <span className="acct-spinner" />}
-              Sign In
-            </button>
+              {busy === "verify" && <span className="acct-spinner" />}{t("Sign In")}</button>
             <span className="acct-grow" />
             <button
               type="button"
@@ -236,9 +235,7 @@ export function AccountSignInForm({
                 setCode("");
                 void call(null, "cloud.signIn.cancel", {});
               }}
-            >
-              Use another email
-            </button>
+            >{t("Use another email")}</button>
           </form>
         </div>
       )}
@@ -302,12 +299,12 @@ function SyncedSpaces({
   const on = spaces.filter(synced).length;
   const footer =
     on === spaces.length
-      ? "Every Space syncs to your other devices, including Melon on your phone. Turn one off to keep it on this computer only."
+      ? t("Every Space syncs to your other devices, including Melon on your phone. Turn one off to keep it on this computer only.")
       : on === 0
-        ? "No Space syncs: they all stay on this computer. Turn one on to see it, its tabs and its tools on your other devices."
-        : `${on} of ${spaces.length} Spaces sync to your other devices; the others stay on this computer. Turning one off keeps the copies they already have.`;
+        ? t("No Space syncs: they all stay on this computer. Turn one on to see it, its tabs and its tools on your other devices.")
+        : t("{on} of {count} Spaces sync to your other devices; the others stay on this computer. Turning one off keeps the copies they already have.", { on, count: spaces.length });
   return (
-    <Section title="Spaces" footer={footer}>
+    <Section title={t("Spaces")} footer={footer}>
       {spaces.length > 0 && (
         <Card>
           {spaces.map((s) => {
@@ -318,17 +315,17 @@ function SyncedSpaces({
             return (
               <div key={s.id} className="sd-row acct-spacerow">
                 <span className="acct-spaceicon" style={{ color: accentOf(s) }}>
-                  {s.icon || (s.name || "Space").slice(0, 1).toUpperCase()}
+                  {s.icon || (s.name || t("Space")).slice(0, 1).toUpperCase()}
                 </span>
                 <span className="sd-titles">
-                  <span className="sd-title">{s.name || "Space"}</span>
+                  <span className="sd-title">{s.name || t("Space")}</span>
                   {copy && (
                     <span className="sd-detail">
-                      {owner ? `Runs on ${owner}` : "Synced from another of your devices"}
+                      {owner ? t("Runs on {owner}", { owner }) : t("Synced from another of your devices")}
                     </span>
                   )}
                 </span>
-                <Toggle on={synced(s)} label={`Sync ${s.name}`} set={(v) => void set(s, v)} />
+                <Toggle on={synced(s)} label={t("Sync {name}", { name: s.name })} set={(v) => void set(s, v)} />
               </div>
             );
           })}
@@ -388,26 +385,23 @@ export function Account({
       <Card>
         <Row
           icon="icloud.slash"
-          title="Melon Cloud isn't part of this build"
-          detail="Sync and accounts come with the official Melon from melon.surf."
+          title={t("Melon Cloud isn't part of this build")}
+          detail={t("Sync and accounts come with the official Melon from melon.surf.")}
         />
       </Card>
     );
 
   if (!signedIn)
     return (
-      <Section title="Sync">
+      <Section title={t("Sync")}>
         <div className="sd-card sd-pad">
           <div className="sd-hero">
             <span className="sd-hero-icon">
               <Icon name="arrow.triangle.2.circlepath.icloud.fill" size={24} />
             </span>
             <div>
-              <strong>Your Spaces on every device</strong>
-              <p>
-                Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works
-                offline and catches up when you're back.
-              </p>
+              <strong>{t("Your Spaces on every device")}</strong>
+              <p>{t("Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.")}</p>
             </div>
           </div>
           <AccountSignInForm host={host} status={status} refresh={refresh} />
@@ -421,31 +415,31 @@ export function Account({
   const statusText = (() => {
     switch (sync?.state) {
       case "paused":
-        return "Sync is off";
+        return t("Sync is off");
       case "syncing":
-        return "Syncing…";
+        return t("Syncing…");
       case "synced":
-        return sync.lastSyncedAt ? `Synced ${relative(sync.lastSyncedAt)}` : "Synced";
+        return sync.lastSyncedAt ? t("Synced {value}", { value: relative(sync.lastSyncedAt) }) : t("Synced");
       case "offline":
-        return "Offline — changes are saved and will sync when you're back";
+        return t("Offline — changes are saved and will sync when you're back");
       case "failed":
         return `Couldn't sync: ${sync.message ?? "unknown error"}`;
       case "locked":
         switch (vault?.phase) {
           case "setup":
-            return "Sync starts once encryption is set up";
+            return t("Sync starts once encryption is set up");
           case "waiting":
           case "declined":
-            return "Waiting for one of your devices to approve this computer";
+            return t("Waiting for one of your devices to approve this computer");
           case "changed":
-            return "Sync was reset on another device";
+            return t("Sync was reset on another device");
           case "failed":
-            return "Sync is paused: this computer doesn't have your sync key";
+            return t("Sync is paused: this computer doesn't have your sync key");
           default:
-            return "Checking encryption…";
+            return t("Checking encryption…");
         }
       default:
-        return "Sync is starting";
+        return t("Sync is starting");
     }
   })();
 
@@ -465,7 +459,7 @@ export function Account({
           <Icon name="exclamationmark.triangle.fill" size={12} /> {error}
         </p>
       )}
-      <Section title="Account">
+      <Section title={t("Account")}>
         <Card>
           <div className="sd-account">
             <span className="sd-avatar">{(status.email ?? "?").slice(0, 1).toUpperCase()}</span>
@@ -473,14 +467,12 @@ export function Account({
               <strong>{status.email}</strong>
               <span className="sd-detail">{statusText}</span>
             </span>
-            <SoftButton disabled={!enabled || busy} onClick={() => void call("cloud.sync.now")}>
-              Sync Now
-            </SoftButton>
+            <SoftButton disabled={!enabled || busy} onClick={() => void call("cloud.sync.now")}>{t("Sync Now")}</SoftButton>
           </div>
-          <Row icon="arrow.triangle.2.circlepath" title="Sync Spaces, tabs, history, extensions and passwords">
+          <Row icon="arrow.triangle.2.circlepath" title={t("Sync Spaces, tabs, history, extensions and passwords")}>
             <Toggle
               on={enabled}
-              label="Sync"
+              label={t("Sync")}
               disabled={busy}
               set={(on) => void call("cloud.sync.pause", { paused: !on })}
             />
@@ -489,16 +481,12 @@ export function Account({
             <Row
               icon="exclamationmark.triangle.fill"
               iconColor={WARN}
-              title={`Another device deleted ${sync.heldDeletes} synced items`}
-              detail="Delete them here too, or keep them and put them back everywhere."
+              title={t("Another device deleted {heldDeletes} synced items", { heldDeletes: sync.heldDeletes })}
+              detail={t("Delete them here too, or keep them and put them back everywhere.")}
             >
               <span className="sd-buttons">
-                <SoftButton disabled={busy} onClick={() => void call("cloud.sync.heldDeletes", { apply: false })}>
-                  Keep
-                </SoftButton>
-                <SoftButton destructive disabled={busy} onClick={() => void call("cloud.sync.heldDeletes", { apply: true })}>
-                  Delete
-                </SoftButton>
+                <SoftButton disabled={busy} onClick={() => void call("cloud.sync.heldDeletes", { apply: false })}>{t("Keep")}</SoftButton>
+                <SoftButton destructive disabled={busy} onClick={() => void call("cloud.sync.heldDeletes", { apply: true })}>{t("Delete")}</SoftButton>
               </span>
             </Row>
           )}
@@ -526,13 +514,13 @@ export function Account({
         <SyncedSpaces host={host} spaces={spaces} deviceId={status.deviceId} devices={devices} reload={reloadSpaces} />
       )}
       {devices.length > 0 && (
-        <Section title="Devices">
+        <Section title={t("Devices")}>
           <Card>
             {devices.map((d) => (
               <Row
                 key={d.id}
                 icon={deviceGlyph(d.platform)}
-                title={d.name + (d.current ? " (this device)" : "")}
+                title={d.current ? t("{name} (this device)", { name: d.name }) : d.name}
                 detail={lastSeen(d)}
               >
                 {!d.current && (
@@ -543,9 +531,7 @@ export function Account({
                         (r) => r && setDevices(r.devices),
                       )
                     }
-                  >
-                    Sign Out
-                  </SoftButton>
+                  >{t("Sign Out")}</SoftButton>
                 )}
               </Row>
             ))}
@@ -553,13 +539,9 @@ export function Account({
         </Section>
       )}
       <div className="sd-actions">
-        <SoftButton disabled={busy} onClick={() => void call("cloud.signOut")}>
-          Sign Out of Melon
-        </SoftButton>
+        <SoftButton disabled={busy} onClick={() => void call("cloud.signOut")}>{t("Sign Out of Melon")}</SoftButton>
         <span className="sd-grow" />
-        <SoftButton destructive disabled={busy} onClick={() => setDialog({ kind: "delete" })}>
-          Delete Account…
-        </SoftButton>
+        <SoftButton destructive disabled={busy} onClick={() => setDialog({ kind: "delete" })}>{t("Delete Account…")}</SoftButton>
       </div>
 
       {dialog?.kind === "key" && (
@@ -597,9 +579,9 @@ export function Account({
       )}
       {dialog?.kind === "delete" && (
         <Confirm
-          title="Delete your Melon account?"
-          message="Synced Spaces and tabs are removed from Melon Cloud and every device is signed out. What's open on this device stays."
-          action="Delete Account and Synced Data"
+          title={t("Delete your Melon account?")}
+          message={t("Synced Spaces and tabs are removed from Melon Cloud and every device is signed out. What's open on this device stays.")}
+          action={t("Delete Account and Synced Data")}
           cancel={() => setDialog(null)}
           run={() => {
             setDialog(null);
@@ -653,48 +635,40 @@ function VaultRows({
         <Row
           icon="lock.fill"
           iconColor="var(--sd-accent)"
-          title="End-to-end encrypted"
-          detail="Only your devices can read what syncs. Melon Cloud can't."
+          title={t("End-to-end encrypted")}
+          detail={t("Only your devices can read what syncs. Melon Cloud can't.")}
         >
-          <SoftButton disabled={busy} onClick={newKey}>
-            New Recovery Key…
-          </SoftButton>
+          <SoftButton disabled={busy} onClick={newKey}>{t("New Recovery Key…")}</SoftButton>
         </Row>
         {vault.recoveryReminder && (
           <Row
             icon="exclamationmark.triangle.fill"
             iconColor={WARN}
-            title="Save your recovery key"
-            detail="You need it if you ever lose all your devices."
+            title={t("Save your recovery key")}
+            detail={t("You need it if you ever lose all your devices.")}
           >
-            <SoftButton prominent tint={ACCENT} disabled={busy} onClick={showPending}>
-              Show Key…
-            </SoftButton>
+            <SoftButton prominent tint={ACCENT} disabled={busy} onClick={showPending}>{t("Show Key…")}</SoftButton>
           </Row>
         )}
         {vault.requests?.map((r) => (
           <Row
             key={r.deviceId}
             icon={deviceGlyph(r.platform)}
-            title={`${r.name} wants to sync`}
-            detail={r.words ? `Approve only if it shows ${spaced(r.words)}.${r.unsigned ? " It runs an older Melon that doesn't sign its key: update it first if you can." : ""}` : undefined}
+            title={t("{name} wants to sync", { name: r.name })}
+            detail={r.words ? [t("Approve only if it shows {words}.", { words: spaced(r.words) }), r.unsigned ? t("It runs an older Melon that doesn't sign its key: update it first if you can.") : ""].filter(Boolean).join(" ") : undefined}
           >
             <span className="sd-buttons">
               <SoftButton
                 destructive
                 disabled={busy}
                 onClick={() => void call("cloud.vault.decline", { deviceId: r.deviceId })}
-              >
-                Decline
-              </SoftButton>
+              >{t("Decline")}</SoftButton>
               <SoftButton
                 prominent
                 tint={ACCENT}
                 disabled={busy}
                 onClick={() => void call("cloud.vault.approve", { deviceId: r.deviceId })}
-              >
-                Approve
-              </SoftButton>
+              >{t("Approve")}</SoftButton>
             </span>
           </Row>
         ))}
@@ -705,12 +679,10 @@ function VaultRows({
       <Row
         icon="exclamationmark.triangle.fill"
         iconColor={WARN}
-        title="Sync was reset on another device"
-        detail="Your account has a new sync key. Nothing syncs from this computer until you use it. If you didn't reset sync, check your devices and your email first."
+        title={t("Sync was reset on another device")}
+        detail={t("Your account has a new sync key. Nothing syncs from this computer until you use it. If you didn't reset sync, check your devices and your email first.")}
       >
-        <SoftButton prominent tint={ACCENT} disabled={busy} onClick={() => void call("cloud.vault.acceptNewKey")}>
-          Use New Key
-        </SoftButton>
+        <SoftButton prominent tint={ACCENT} disabled={busy} onClick={() => void call("cloud.vault.acceptNewKey")}>{t("Use New Key")}</SoftButton>
       </Row>
     );
   else if (phase === "setup")
@@ -718,12 +690,10 @@ function VaultRows({
       <Row
         icon="lock.open"
         iconColor={WARN}
-        title="Set up encrypted sync"
-        detail="Sync waits until you've seen your recovery key."
+        title={t("Set up encrypted sync")}
+        detail={t("Sync waits until you've seen your recovery key.")}
       >
-        <SoftButton prominent tint={ACCENT} disabled={busy} onClick={setUp}>
-          Set Up…
-        </SoftButton>
+        <SoftButton prominent tint={ACCENT} disabled={busy} onClick={setUp}>{t("Set Up…")}</SoftButton>
       </Row>
     );
   else if (phase === "waiting" || phase === "declined" || phase === "failed")
@@ -733,40 +703,28 @@ function VaultRows({
           icon="lock.shield"
           iconColor={WARN}
           title={
-            phase === "declined"
-              ? "This computer was declined"
-              : phase === "failed"
-                ? "This computer can't sync yet"
-                : "Approve this computer on another device"
+            phase === "declined" ? t("This computer was declined") : phase === "failed" ? t("This computer can't sync yet") : t("Approve this computer on another device")
           }
           detail={
-            phase === "declined"
-              ? "One of your devices declined this computer. Ask again, or use your recovery key."
-              : phase === "failed"
-                ? (vault.failure ?? "")
-                : "Your sync is end-to-end encrypted. Open Melon on a device signed in to your account and approve this computer."
+            phase === "declined" ? t("One of your devices declined this computer. Ask again, or use your recovery key.") : phase === "failed" ? (vault.failure ?? "") : t("Your sync is end-to-end encrypted. Open Melon on a device signed in to your account and approve this computer.")
           }
         >
           {phase === "declined" && (
-            <SoftButton prominent tint={ACCENT} disabled={busy} onClick={() => void call("cloud.vault.askAgain")}>
-              Ask Again
-            </SoftButton>
+            <SoftButton prominent tint={ACCENT} disabled={busy} onClick={() => void call("cloud.vault.askAgain")}>{t("Ask Again")}</SoftButton>
           )}
         </Row>
         {phase === "waiting" && vault.myWords && (
           <div className="acct-pad">
             <WordsBox
               words={spaced(vault.myWords)}
-              caption="The other device shows these words. Approve only if they match."
+              caption={t("The other device shows these words. Approve only if they match.")}
             />
           </div>
         )}
         <div className="acct-vaultbar">
-          <SoftButton onClick={entry}>Use Recovery Key…</SoftButton>
+          <SoftButton onClick={entry}>{t("Use Recovery Key…")}</SoftButton>
           <span className="sd-grow" />
-          <button type="button" className="sd-textlink" onClick={reset}>
-            Reset Sync…
-          </button>
+          <button type="button" className="sd-textlink" onClick={reset}>{t("Reset Sync…")}</button>
         </div>
       </>
     );
@@ -774,8 +732,8 @@ function VaultRows({
     <>
       {rows}
       {vault.notice && vault.notice !== dismissed && (
-        <Row icon="exclamationmark.triangle.fill" iconColor={WARN} title="Sync key" detail={vault.notice}>
-          <SoftButton onClick={() => setDismissed(vault.notice ?? null)}>Dismiss</SoftButton>
+        <Row icon="exclamationmark.triangle.fill" iconColor={WARN} title={t("Sync key")} detail={vault.notice}>
+          <SoftButton onClick={() => setDismissed(vault.notice ?? null)}>{t("Dismiss")}</SoftButton>
         </Row>
       )}
     </>
@@ -834,9 +792,9 @@ function Floating({
 }
 
 function recoveryText(words: string[]) {
-  const when = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+  const when = new Date().toLocaleDateString(locale(), { year: "numeric", month: "long", day: "numeric" });
   const list = words.map((w, i) => `${String(i + 1).padStart(2)}. ${w}`).join("\n");
-  return `Melon recovery key (${when})\n${list}\nThese 24 words restore your synced Melon data if you lose all your devices.\nKeep them somewhere safe and private: anyone with them can read your synced data.\n`;
+  return t("Melon recovery key ({when})\n{list}\nThese 24 words restore your synced Melon data if you lose all your devices.\nKeep them somewhere safe and private: anyone with them can read your synced data.\n", { when, list });
 }
 
 function RecoveryKeyDialog({
@@ -879,15 +837,13 @@ function RecoveryKeyDialog({
           <Icon name="key.fill" size={17} weight="medium" />
         </span>
         <div>
-          <b>{mode === "replace" ? "Your new recovery key" : "Your recovery key"}</b>
+          <b>{mode === "replace" ? t("Your new recovery key") : t("Your recovery key")}</b>
           <p>
-            {mode === "replace"
-              ? "Write these 24 words down. Once you continue, your old recovery key stops working."
-              : "Your synced data is encrypted so only your devices can read it. If you ever lose all of them, these 24 words get it back. Write them down and keep them somewhere safe."}
+            {mode === "replace" ? t("Write these 24 words down. Once you continue, your old recovery key stops working.") : t("Your synced data is encrypted so only your devices can read it. If you ever lose all of them, these 24 words get it back. Write them down and keep them somewhere safe.")}
           </p>
         </div>
       </div>
-      <div className="acct-wordgrid" aria-label={`Recovery key: ${words.join(" ")}`}>
+      <div className="acct-wordgrid" aria-label={t("Recovery key: {words}", { words: words.join(" ") })}>
         {words.map((w, i) => (
           <span key={i}>
             <i>{i + 1}</i>
@@ -904,38 +860,29 @@ function RecoveryKeyDialog({
           }}
         >
           <Icon name={copied ? "checkmark" : "doc.on.doc"} size={13} />
-          {copied ? "Copied" : "Copy"}
+          {copied ? t("Copied") : t("Copy")}
         </SoftButton>
         <SoftButton onClick={save}>
-          <Icon name="square.and.arrow.down" size={13} />
-          Save as Text…
-        </SoftButton>
+          <Icon name="square.and.arrow.down" size={13} />{t("Save as Text…")}</SoftButton>
       </div>
-      <p className="acct-fine">
-        Once you confirm, Melon won't show these words again and can't recover them for you. Anyone with them can read
-        your synced data.
-      </p>
+      <p className="acct-fine">{t("Once you confirm, Melon won't show these words again and can't recover them for you. Anyone with them can read your synced data.")}</p>
       <label className="acct-check">
         <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
-        <span className="acct-checkbox">{saved && <Icon name="checkmark" size={10} weight="bold" />}</span>I saved these
-        words
-      </label>
+        <span className="acct-checkbox">{saved && <Icon name="checkmark" size={10} weight="bold" />}</span>{t("I saved these words")}</label>
       {error && <p className="acct-red">{error}</p>}
       <span className="acct-grow" />
       <div className="acct-line end">
         {busy && <span className="acct-spinner" />}
         <span className="acct-grow" />
         {mode === "setup" ? (
-          <SoftButton disabled={busy} onClick={() => void act(false)}>
-            Remind Me Later
-          </SoftButton>
+          <SoftButton disabled={busy} onClick={() => void act(false)}>{t("Remind Me Later")}</SoftButton>
         ) : (
           <SoftButton disabled={busy} onClick={cancel}>
-            {mode === "reminder" ? "Later" : "Cancel"}
+            {mode === "reminder" ? t("Later") : t("Cancel")}
           </SoftButton>
         )}
         <button type="button" className="acct-button accent" disabled={!saved || busy} onClick={() => void act(true)}>
-          {mode === "replace" ? "Use New Key" : mode === "setup" ? "Continue" : "Done"}
+          {mode === "replace" ? t("Use New Key") : mode === "setup" ? t("Continue") : t("Done")}
         </button>
       </div>
     </Floating>
@@ -967,13 +914,11 @@ function RecoveryEntryDialog({
   };
   return (
     <Floating height={400} close={close}>
-      <b className="acct-dtitle">Use your recovery key</b>
-      <p className="acct-dsub">
-        Enter the 24 words you saved when you set up sync. The first four letters of each word are enough.
-      </p>
+      <b className="acct-dtitle">{t("Use your recovery key")}</b>
+      <p className="acct-dsub">{t("Enter the 24 words you saved when you set up sync. The first four letters of each word are enough.")}</p>
       <textarea
         className={error ? "acct-words bad" : "acct-words"}
-        aria-label="Recovery key words"
+        aria-label={t("Recovery key words")}
         value={text}
         autoFocus
         spellCheck={false}
@@ -982,7 +927,7 @@ function RecoveryEntryDialog({
           setError(null);
         }}
       />
-      <span className="acct-fine">{count} of 24 words</span>
+      <span className="acct-fine">{t("{count} of 24 words", { count })}</span>
       {error && (
         <span className="acct-error">
           <Icon name="exclamationmark.triangle.fill" size={11} />
@@ -991,17 +936,11 @@ function RecoveryEntryDialog({
       )}
       <span className="acct-grow" />
       <div className="acct-line">
-        <button type="button" className="sd-textlink" onClick={lost}>
-          Lost your key too?
-        </button>
+        <button type="button" className="sd-textlink" onClick={lost}>{t("Lost your key too?")}</button>
         <span className="acct-grow" />
         {busy && <span className="acct-spinner" />}
-        <SoftButton disabled={busy} onClick={close}>
-          Cancel
-        </SoftButton>
-        <button type="button" className="acct-button accent" disabled={count === 0 || busy} onClick={() => void go()}>
-          Continue
-        </button>
+        <SoftButton disabled={busy} onClick={close}>{t("Cancel")}</SoftButton>
+        <button type="button" className="acct-button accent" disabled={count === 0 || busy} onClick={() => void go()}>{t("Continue")}</button>
       </div>
     </Floating>
   );
@@ -1031,39 +970,31 @@ function ResetSyncDialog({
   };
   return (
     <Floating height={330} close={close}>
-      <b className="acct-dtitle">Reset sync?</b>
-      <p className="acct-dsub">
-        Only if you have no other device and no recovery key. Everything synced in Melon Cloud is deleted, your other
-        devices are asked to set up sync again, and this computer starts over with what it has. Nothing on this computer
-        is removed.
-      </p>
+      <b className="acct-dtitle">{t("Reset sync?")}</b>
+      <p className="acct-dsub">{t("Only if you have no other device and no recovery key. Everything synced in Melon Cloud is deleted, your other devices are asked to set up sync again, and this computer starts over with what it has. Nothing on this computer is removed.")}</p>
       <label className="acct-field">
         <input
-          aria-label="Type your account's email to confirm"
+          aria-label={t("Type your account's email to confirm")}
           value={email}
-          placeholder={account || "Your email"}
+          placeholder={account || t("Your email")}
           autoFocus
           spellCheck={false}
           onChange={(e) => setEmail(e.target.value)}
         />
       </label>
-      <span className="acct-fine">Type your account's email to confirm.</span>
+      <span className="acct-fine">{t("Type your account's email to confirm.")}</span>
       {error && <p className="acct-red">{error}</p>}
       <span className="acct-grow" />
       <div className="acct-line">
         <span className="acct-grow" />
         {busy && <span className="acct-spinner" />}
-        <SoftButton disabled={busy} onClick={close}>
-          Cancel
-        </SoftButton>
+        <SoftButton disabled={busy} onClick={close}>{t("Cancel")}</SoftButton>
         <button
           type="button"
           className="acct-button danger"
           disabled={busy || email.trim().toLowerCase() !== account.toLowerCase()}
           onClick={() => void go()}
-        >
-          Reset Sync
-        </button>
+        >{t("Reset Sync")}</button>
       </div>
     </Floating>
   );
@@ -1103,9 +1034,7 @@ function Confirm({
         <button type="button" className="acct-alertbtn danger" onClick={run}>
           {action}
         </button>
-        <button type="button" className="acct-alertbtn" autoFocus onClick={cancel}>
-          Cancel
-        </button>
+        <button type="button" className="acct-alertbtn" autoFocus onClick={cancel}>{t("Cancel")}</button>
       </div>
     </div>
   );

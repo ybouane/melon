@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@melon/bridge": "workspace:*",
+    "@melon/i18n": "workspace:*",
     "@melon/shell-model": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

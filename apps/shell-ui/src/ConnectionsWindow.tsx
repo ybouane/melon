@@ -12,6 +12,7 @@ import { callCore } from "./core.js";
 import { Icon, type IconName } from "./icons.js";
 import { revokeDevice } from "./revokeDevice.js";
 import "./connections-window.css";
+import { locale, t as tr } from "@melon/i18n";
 
 // MARK: - Wire types (ConnectionsModel.swift)
 
@@ -125,16 +126,16 @@ interface DiagLine {
 
 function routeName(kind?: string, via?: string): string {
   if (kind === "direct" || kind === "lan" || kind === "vpn")
-    return via === "tailnet" ? "Tailscale" : via === "ipv6" ? "IPv6" : via === "mapped" ? "Router port mapping" : "Local network";
+    return via === "tailnet" ? "Tailscale" : via === "ipv6" ? "IPv6" : via === "mapped" ? tr("Router port mapping") : tr("Local network");
   switch (kind) {
     case "tunnel":
-      return "Cloudflare tunnel";
+      return tr("Cloudflare tunnel");
     case "ssh":
       return "SSH";
     case "relay":
-      return "Relay (retired)";
+      return tr("Relay (retired)");
     case "local":
-      return "This computer";
+      return tr("This computer");
     case undefined:
       return "—";
     default:
@@ -143,21 +144,21 @@ function routeName(kind?: string, via?: string): string {
 }
 function describeRoute(a: ActiveRoute): string {
   let how: string;
-  if (a.kind === "tunnel") how = "Through the Cloudflare tunnel";
-  else if (a.kind === "ssh") how = "Through an SSH connection";
-  else if (a.kind === "local") how = "On this computer";
+  if (a.kind === "tunnel") how = tr("Through the Cloudflare tunnel");
+  else if (a.kind === "ssh") how = tr("Through an SSH connection");
+  else if (a.kind === "local") how = tr("On this computer");
   else if (a.via === "tailnet") how = "Directly, over Tailscale";
   else if (a.via === "ipv6") how = "Directly, over IPv6";
-  else if (a.via === "mapped") how = "Directly, through your router's port mapping";
-  else how = a.source === "bonjour" ? "Directly, on the local network (found nearby)" : "Directly, on the local network";
+  else if (a.via === "mapped") how = tr("Directly, through your router's port mapping");
+  else how = a.source === "bonjour" ? tr("Directly, on the local network (found nearby)") : tr("Directly, on the local network");
   return a.latencyMs != null ? `${how} · ${a.latencyMs} ms` : how;
 }
 const SOURCES: Record<string, string> = {
-  lease: "signed address lease",
+  lease: tr("signed address lease"),
   pairing: "pairing link",
-  manual: "entered by hand",
+  manual: tr("entered by hand"),
   ssh: "SSH",
-  bonjour: "found on the local network",
+  bonjour: tr("found on the local network"),
 };
 function deviceGlyph(platform?: string): IconName {
   switch (platform?.toLowerCase()) {
@@ -198,18 +199,18 @@ function platformName(platform?: string): string {
       return "Windows";
     case undefined:
     case "":
-      return "Unknown device";
+      return tr("Unknown device");
     default:
       return platform!;
   }
 }
 const SCOPES = [
-  { id: "pty", label: "Terminal" },
-  { id: "agents", label: "Agents" },
-  { id: "fs", label: "Files" },
+  { id: "pty", label: tr("Terminal") },
+  { id: "agents", label: tr("Agents") },
+  { id: "fs", label: tr("Files") },
 ] as const;
 
-const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
 /** "2 minutes ago" / "in 10 minutes", as `.formatted(.relative(presentation: .named))`. */
 function relative(ms: number): string {
   const s = (ms - Date.now()) / 1000;
@@ -316,7 +317,7 @@ function useConnections(host: Host) {
     run,
     async addSsh(h: string, install: boolean) {
       const env = await run<Environment>("addSsh", "remote.addSsh", { host: h.trim(), install: true, service: install }, 10 * 60_000);
-      if (env) setNotice(`Added ${env.name}.`);
+      if (env) setNotice(tr("Added {name}.", { name: env.name }));
     },
     async pair(link: string) {
       const url = link.trim();
@@ -330,7 +331,7 @@ function useConnections(host: Host) {
       setMyWords((await quiet<{ words?: string }>("remote.deviceIdentity"))?.words);
       const env = await run<Environment>("pair", "remote.pair", { url }, 11 * 60_000);
       setWaiting(null);
-      if (env) setNotice(`Paired with ${env.name}.`);
+      if (env) setNotice(tr("Paired with {name}.", { name: env.name }));
     },
     setRoutes(env: Environment, routes: RouteStatus[]) {
       const list = routes.map((r, i) => ({ id: r.id, kind: r.kind, priority: i * 10, enabled: r.enabled, url: r.url, sshHost: r.sshHost, source: r.source }));
@@ -425,9 +426,9 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
     if (check && !check.ok && check.kind === "host-key-unknown") {
       const keys = await callCore<{ type: string; fingerprint: string }[]>(host, "ssh.hostKeys" as never, { host: name }, 20_000).catch(() => []);
       setConfirm({
-        title: `Trust the host key of ${name}?`,
-        message: `${name} isn't in known_hosts yet.${keys.length ? ` It presents ${keys.map((k) => `${k.type} ${k.fingerprint}`).join(", ")}.` : ""} Only continue if that matches the server's own key (ssh-keygen -lf on the host).`,
-        action: "Trust and Connect",
+        title: tr("Trust the host key of {name}?", { name }),
+        message: [tr("{name} isn't in known_hosts yet.", { name }), keys.length ? tr("It presents {keys}.", { keys: keys.map((k) => `${k.type} ${k.fingerprint}`).join(", ") }) : "", tr("Only continue if that matches the server's own key (ssh-keygen -lf on the host).")].filter(Boolean).join(" "),
+        action: tr("Trust and Connect"),
         run: () =>
           void (async () => {
             // Only the keys shown above are trusted; anything else (or none shown) is refused.
@@ -458,8 +459,8 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
   return (
     <>
       <header className="cw-titlebar">
-        <span>Connections</span>
-        <button className="cw-close" aria-label="Close" title="Close" onClick={close}>
+        <span>{tr("Connections")}</span>
+        <button className="cw-close" aria-label={tr("Close")} title={tr("Close")} onClick={close}>
           <Icon name="xmark" size={11} weight="semibold" />
         </button>
       </header>
@@ -471,27 +472,23 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
             <div className="cw-banner waiting">
               <Spinner />
               <div>
-                <b>Waiting for approval on {m.waiting}…</b>
-                <small>Approve this computer on a device that already uses that server. It can take up to 10 minutes.</small>
+                <b>{tr("Waiting for approval on {waiting}…", { waiting: m.waiting })}</b>
+                <small>{tr("Approve this computer on a device that already uses that server. It can take up to 10 minutes.")}</small>
                 {m.myWords && (
-                  <small>
-                    The approving device should show <b className="cw-words cw-select">{m.myWords}</b>
+                  <small>{tr("The approving device should show")}{" "}<b className="cw-words cw-select">{m.myWords}</b>
                   </small>
                 )}
               </div>
             </div>
           )}
 
-          <Header title="Servers" icon="server.rack" sub="The computers your Spaces run on. Each keeps its own files, terminals and agents; Melon reaches it the fastest way it can." />
-          {m.environments.length === 0 && <p className="cw-callout">No servers yet. Add one over SSH below, or pair with a link from another device.</p>}
+          <Header title={tr("Servers")} icon="server.rack" sub={tr("The computers your Spaces run on. Each keeps its own files, terminals and agents; Melon reaches it the fastest way it can.")} />
+          {m.environments.length === 0 && <p className="cw-callout">{tr("No servers yet. Add one over SSH below, or pair with a link from another device.")}</p>}
           {used.map(card)}
           {unused.length > 0 && (
             <div className="cw-subhead">
-              <b>Not used by any Space</b>
-              <span>
-                Their Space was deleted or moved, or they were added for a Space that isn't here. Melon doesn't connect to them until something needs them; remove
-                the ones you don't need.
-              </span>
+              <b>{tr("Not used by any Space")}</b>
+              <span>{tr("Their Space was deleted or moved, or they were added for a Space that isn't here. Melon doesn't connect to them until something needs them; remove the ones you don't need.")}</span>
             </div>
           )}
           {unused.map(card)}
@@ -500,16 +497,14 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
             <div className="cw-group">
               <div className="cw-stack tight">
                 <b className="cw-label">
-                  <Icon name="clock.badge.exclamationmark" size={14} />
-                  Revocations waiting for a server
-                </b>
-                <small className="cw-sec">These servers were offline when access was revoked. Melon applies each revocation the next time it reaches the server.</small>
+                  <Icon name="clock.badge.exclamationmark" size={14} />{tr("Revocations waiting for a server")}</b>
+                <small className="cw-sec">{tr("These servers were offline when access was revoked. Melon applies each revocation the next time it reaches the server.")}</small>
                 {m.revocations.map((r) => (
                   <div key={`${r.environmentId}|${r.spaceId}|${r.edPub ?? "*"}|${r.at}`} className="cw-hrow">
                     <Icon name="nosign" size={14} style={{ color: ORANGE }} />
                     <span className="cw-medium">{r.name}</span>
-                    <small className="cw-sec">{r.edPub ? "one device" : "every device given this Space"}</small>
-                    <small className="cw-sec cw-mono">Space {r.spaceId.slice(0, 8)}…</small>
+                    <small className="cw-sec">{r.edPub ? tr("one device") : tr("every device given this Space")}</small>
+                    <small className="cw-sec cw-mono">{tr("Space {value}…", { value: r.spaceId.slice(0, 8) })}</small>
                     <span className="cw-grow" />
                     <small className="cw-sec">{relative(r.at)}</small>
                   </div>
@@ -518,19 +513,19 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
             </div>
           )}
 
-          <Header title="Add a server" icon="plus.circle" sub="SSH needs only inbound SSH on the host: Melon installs or reuses Melon Server there and tunnels to it." />
+          <Header title={tr("Add a server")} icon="plus.circle" sub={tr("SSH needs only inbound SSH on the host: Melon installs or reuses Melon Server there and tunnels to it.")} />
           <div className="cw-group">
             <div className="cw-stack">
               <div className="cw-hrow">
                 <span className="cw-menuwrap">
                   <button type="button" className="cw-menu" onClick={() => setSshMenu((v) => !v)}>
                     <Icon name="terminal" size={14} />
-                    {ssh || "Choose from ~/.ssh/config"}
+                    {ssh || tr("Choose from ~/.ssh/config")}
                     <Icon name="chevron.down" size={9} weight="bold" />
                   </button>
                   {sshMenu && (
                     <Popover close={() => setSshMenu(false)}>
-                      {m.sshHosts.length === 0 && <div className="cw-mi disabled">No hosts in ~/.ssh/config</div>}
+                      {m.sshHosts.length === 0 && <div className="cw-mi disabled">{tr("No hosts in ~/.ssh/config")}</div>}
                       {m.sshHosts.map((h) => (
                         <button
                           key={h}
@@ -546,7 +541,7 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
                     </Popover>
                   )}
                 </span>
-                <TextField value={ssh} set={setSsh} placeholder="alias or user@host" />
+                <TextField value={ssh} set={setSsh} placeholder={tr("alias or user@host")} />
                 <Btn
                   disabled={!ssh || m.busy.has("addSsh")}
                   onClick={() => {
@@ -554,17 +549,12 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
                     setSsh("");
                   }}
                 >
-                  {m.busy.has("addSsh") ? <Spinner /> : "Connect over SSH"}
+                  {m.busy.has("addSsh") ? <Spinner /> : tr("Connect over SSH")}
                 </Btn>
               </div>
-              <Check on={install} set={setInstall}>
-                Install as a background service (keeps agents and terminals running when you disconnect)
-              </Check>
+              <Check on={install} set={setInstall}>{tr("Install as a background service (keeps agents and terminals running when you disconnect)")}</Check>
               <hr className="cw-divider" />
-              <small className="cw-sec cw-note">
-                Pair with a link — for a server you set up yourself (no Melon account needed). Create the link on the server with “Pair a device”, or run{" "}
-                <code>melon-service pair</code> there.
-              </small>
+              <small className="cw-sec cw-note">{tr("Pair with a link — for a server you set up yourself (no Melon account needed). Create the link on the server with “Pair a device”, or run")}{" "}<code>melon-service pair</code>{" "}{tr("there.")}</small>
               <div className="cw-hrow">
                 <TextField value={pairLink} set={setPairLink} placeholder="melon://pair?v=2&…" mono />
                 <Btn
@@ -575,23 +565,23 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
                     void m.pair(l);
                   }}
                 >
-                  {m.busy.has("pair") ? <Spinner /> : "Pair"}
+                  {m.busy.has("pair") ? <Spinner /> : tr("Pair")}
                 </Btn>
               </div>
             </div>
           </div>
 
           <Header
-            title="This computer"
+            title={tr("This computer")}
             icon="laptopcomputer"
-            sub="Let your other devices use this computer as a Melon Server. Every connection is end-to-end encrypted and needs a device you approved; the route only carries it."
+            sub={tr("Let your other devices use this computer as a Melon Server. Every connection is end-to-end encrypted and needs a device you approved; the route only carries it.")}
           />
           <ThisComputer m={m} />
 
-          <Header title="Authorized devices" icon="checkmark.shield" sub="Devices that can use this computer as a server. Revoking cuts their connection immediately. A device with Terminal or Agents can reach everything on this computer, even if only some Spaces are shared with it." />
+          <Header title={tr("Authorized devices")} icon="checkmark.shield" sub={tr("Devices that can use this computer as a server. Revoking cuts their connection immediately. A device with Terminal or Agents can reach everything on this computer, even if only some Spaces are shared with it.")} />
           <div className="cw-group">
             <div className="cw-stack">
-              {m.devices.length === 0 && <p className="cw-callout">No devices have paired with this computer.</p>}
+              {m.devices.length === 0 && <p className="cw-callout">{tr("No devices have paired with this computer.")}</p>}
               {[...m.devices]
                 .sort((a, b) => Number(!!a.revokedAt) - Number(!!b.revokedAt) || b.lastSeenAt - a.lastSeenAt)
                 .map((d, i) => (
@@ -603,12 +593,10 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
                       rename={() => setSheet({ kind: "rename", device: d })}
                       revoke={() =>
                         setConfirm({
-                          title: `Revoke ${d.name}?`,
+                          title: tr("Revoke {name}?", { name: d.name }),
                           message:
-                            d.basis === "account"
-                              ? "Its open terminals and agent sessions on this computer close at once. It is also signed out of your Melon account, so it can't come back on its own."
-                              : "Its open terminals and agent sessions on this computer close at once. Pairing it again needs a new invitation and your approval.",
-                          action: "Revoke Access",
+                            d.basis === "account" ? tr("Its open terminals and agent sessions on this computer close at once. It is also signed out of your Melon account, so it can't come back on its own.") : tr("Its open terminals and agent sessions on this computer close at once. Pairing it again needs a new invitation and your approval."),
+                          action: tr("Revoke Access"),
                           run: () => void revokeDevice(<T,>(method: string, params: object) => m.run<T>(`dev:${d.deviceId}`, method, params), d),
                         })
                       }
@@ -619,9 +607,9 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
           </div>
 
           <Header
-            title="Background service on this computer"
+            title={tr("Background service on this computer")}
             icon="gearshape.arrow.triangle.2.circlepath"
-            sub="Runs Melon Server outside the app so your devices can reach this computer while Melon is closed."
+            sub={tr("Runs Melon Server outside the app so your devices can reach this computer while Melon is closed.")}
           />
           <div className="cw-group">
             <div className={m.busy.has("service") ? "cw-hrow busy" : "cw-hrow"}>
@@ -629,7 +617,7 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
                 <>
                   <Dot color={m.service.running ? GREEN : m.service.installed ? ORANGE : GRAY} size={8} />
                   <span className="cw-small">
-                    {m.service.manager} · {m.service.installed ? (m.service.running ? "running" : "installed, stopped") : "not installed"}
+                    {m.service.manager} · {m.service.installed ? (m.service.running ? tr("running") : tr("installed, stopped")) : tr("not installed")}
                   </span>
                 </>
               ) : (
@@ -638,14 +626,12 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
               <span className="cw-grow" />
               {m.service?.installed ? (
                 <>
-                  <Btn onClick={() => void m.service_("restart")}>Restart</Btn>
-                  <Btn onClick={() => void m.service_(m.service?.running ? "stop" : "start")}>{m.service.running ? "Stop" : "Start"}</Btn>
-                  <Btn destructive onClick={() => void m.service_("uninstall")}>
-                    Uninstall
-                  </Btn>
+                  <Btn onClick={() => void m.service_("restart")}>{tr("Restart")}</Btn>
+                  <Btn onClick={() => void m.service_(m.service?.running ? "stop" : "start")}>{m.service.running ? tr("Stop") : tr("Start")}</Btn>
+                  <Btn destructive onClick={() => void m.service_("uninstall")}>{tr("Uninstall")}</Btn>
                 </>
               ) : (
-                <Btn onClick={() => void m.service_("install")}>Install</Btn>
+                <Btn onClick={() => void m.service_("install")}>{tr("Install")}</Btn>
               )}
             </div>
             {m.service?.detail && <small className="cw-sec cw-detail">{m.service.detail}</small>}
@@ -672,9 +658,7 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
             >
               {confirm.action}
             </button>
-            <button className="cw-alertbtn" onClick={() => setConfirm(null)}>
-              Cancel
-            </button>
+            <button className="cw-alertbtn" onClick={() => setConfirm(null)}>{tr("Cancel")}</button>
           </div>
         </div>
       )}
@@ -687,7 +671,7 @@ function Banner({ text, icon, tint, close }: { text: string; icon: IconName; tin
     <div className="cw-banner" style={{ background: `color-mix(in srgb, ${tint} 12%, transparent)` }}>
       <Icon name={icon} size={14} style={{ color: tint }} />
       <span className="cw-grow cw-select">{text}</span>
-      <button className="cw-plain" aria-label="Dismiss" onClick={close}>
+      <button className="cw-plain" aria-label={tr("Dismiss")} onClick={close}>
         <Icon name="xmark" size={11} weight="semibold" />
       </button>
     </div>
@@ -739,45 +723,38 @@ function ThisComputer({ m }: { m: Model }) {
       <div className="cw-stack">
         {m.local?.fingerprint && (
           <div className="cw-hrow tight">
-            <small className="cw-sec">Server identity</small>
+            <small className="cw-sec">{tr("Server identity")}</small>
             <small className="cw-mono cw-select">{m.local.fingerprint}</small>
           </div>
         )}
-        <Check on={!!a?.settings.tunnel} disabled={off || m.busy.has("access")} set={(v) => void m.setAccess({ tunnel: v })}>
-          Reachable through a Cloudflare tunnel
-        </Check>
+        <Check on={!!a?.settings.tunnel} disabled={off || m.busy.has("access")} set={(v) => void m.setAccess({ tunnel: v })}>{tr("Reachable through a Cloudflare tunnel")}</Check>
         {a?.settings.tunnel && t && (
           <div className="cw-hrow tight cw-indent">
             <Dot color={t.state === "running" ? GREEN : t.state === "error" ? RED : ORANGE} />
             {t.state === "running" ? (
-              <small className="cw-mono cw-select">{t.url ?? "running"}</small>
+              <small className="cw-mono cw-select">{t.url ?? tr("running")}</small>
             ) : t.state === "error" ? (
-              <small style={{ color: RED }}>{t.error ?? "The tunnel failed"}</small>
+              <small style={{ color: RED }}>{t.error ?? tr("The tunnel failed")}</small>
             ) : (
               <small className="cw-sec">
-                {t.state === "restarting" ? `Restarting the tunnel…${t.restarts > 0 ? ` (${t.restarts} restarts)` : ""}` : t.state === "starting" ? "Starting the tunnel…" : "Stopped"}
+                {t.state === "restarting" ? t.restarts > 0 ? tr("Restarting the tunnel… ({count} restarts)", { count: t.restarts }) : tr("Restarting the tunnel…") : t.state === "starting" ? tr("Starting the tunnel…") : tr("Stopped")}
                 {t.error && (t.state === "starting" || t.state === "restarting") ? <span style={{ color: ORANGE }}> {t.error}</span> : null}
               </small>
             )}
             {t.state === "running" && t.url && (
-              <button className="cw-plain" title="Copy the tunnel address" onClick={() => void navigator.clipboard?.writeText(t.url!)}>
+              <button className="cw-plain" title={tr("Copy the tunnel address")} onClick={() => void navigator.clipboard?.writeText(t.url!)}>
                 <Icon name="doc.on.doc" size={12} />
               </button>
             )}
           </div>
         )}
-        <Check on={!!a?.settings.direct} disabled={off || m.busy.has("access")} set={(v) => void m.setAccess({ direct: v })}>
-          Direct access (local network, Tailscale, IPv6)
-        </Check>
+        <Check on={!!a?.settings.direct} disabled={off || m.busy.has("access")} set={(v) => void m.setAccess({ direct: v })}>{tr("Direct access (local network, Tailscale, IPv6)")}</Check>
         {a?.settings.directChoice == null && (
-          <small className="cw-sec cw-fine cw-indent">
-            On whenever the tunnel is: your devices on the same network (or tailnet) connect straight to this computer, and the tunnel is the fallback. Connections
-            are end-to-end encrypted and only your devices are let in.
-          </small>
+          <small className="cw-sec cw-fine cw-indent">{tr("On whenever the tunnel is: your devices on the same network (or tailnet) connect straight to this computer, and the tunnel is the fallback. Connections are end-to-end encrypted and only your devices are let in.")}</small>
         )}
         {a?.settings.direct && (
           <>
-            {directUrls.length === 0 && <small className="cw-sec">{a.listening ? "Listening; no local address found yet." : "Starting…"}</small>}
+            {directUrls.length === 0 && <small className="cw-sec">{a.listening ? tr("Listening; no local address found yet.") : tr("Starting…")}</small>}
             {directUrls.map((u) => (
               <div key={u.url} className="cw-hrow tight cw-indent">
                 <small className="cw-sec cw-fine" style={{ width: 128, flex: "none" }}>
@@ -787,58 +764,35 @@ function ThisComputer({ m }: { m: Model }) {
               </div>
             ))}
             {a.firewall && (
-              <small className="cw-sec cw-fine cw-indent">
-                Windows asks to allow Node.js JavaScript Runtime (the part of Melon that other devices connect to) through the firewall: choose Allow.
-                Until then devices on the network can't connect straight to this computer; they use the tunnel instead. To allow it later, set this
-                network to Private in Windows and run both commands as administrator (the first removes the block Windows added when it asked):
-                <span className="cw-mono cw-select" style={{ display: "block", marginTop: 4 }}>
-                  netsh advfirewall firewall delete rule name=all dir=in program="{a.firewall.program}"
-                </span>
-                <span className="cw-mono cw-select" style={{ display: "block", marginTop: 4 }}>
-                  netsh advfirewall firewall add rule name="Melon direct access" dir=in action=allow protocol=TCP localport={a.firewall.port}{" "}
-                  profile=private program="{a.firewall.program}"
-                </span>
+              <small className="cw-sec cw-fine cw-indent">{tr("Windows asks to allow Node.js JavaScript Runtime (the part of Melon that other devices connect to) through the firewall: choose Allow. Until then devices on the network can't connect straight to this computer; they use the tunnel instead. To allow it later, set this network to Private in Windows and run both commands as administrator (the first removes the block Windows added when it asked):")}<span className="cw-mono cw-select" style={{ display: "block", marginTop: 4 }}>{tr("netsh advfirewall firewall delete rule name=all dir=in program=\"{program}\"", { program: a.firewall.program })}</span>
+                <span className="cw-mono cw-select" style={{ display: "block", marginTop: 4 }}>{tr("netsh advfirewall firewall add rule name=\"Melon direct access\" dir=in action=allow protocol=TCP localport={port} profile=private program=\"{program}\"", { port: a.firewall.port, program: a.firewall.program })}</span>
               </small>
             )}
-            <Check on={!!a.settings.portMapping} disabled={m.busy.has("access")} set={(v) => void m.setAccess({ portMapping: v })}>
-              Ask the router to forward a port (NAT-PMP / UPnP)
-            </Check>
+            <Check on={!!a.settings.portMapping} disabled={m.busy.has("access")} set={(v) => void m.setAccess({ portMapping: v })}>{tr("Ask the router to forward a port (NAT-PMP / UPnP)")}</Check>
             <small className="cw-sec cw-fine cw-indent" style={a.portMapping?.state === "failed" ? { color: ORANGE } : undefined}>
-              {!a.portMapping || a.portMapping.state === "off"
-                ? "Works on many home routers, not behind carrier NAT. Off unless you turn it on."
-                : a.portMapping.state === "mapped"
-                  ? a.portMapping.mapping
-                    ? `Forwarded from ${a.portMapping.mapping.externalIp}:${a.portMapping.mapping.externalPort} (${a.portMapping.mapping.protocol === "upnp" ? "UPnP" : "NAT-PMP"})`
-                    : "Forwarded"
-                  : a.portMapping.state === "mapping"
-                    ? "Asking the router…"
-                    : `Not available: ${a.portMapping.reason ?? "the router didn't answer"}`}
+              {!a.portMapping || a.portMapping.state === "off" ? tr("Works on many home routers, not behind carrier NAT. Off unless you turn it on.") : a.portMapping.state === "mapped" ? a.portMapping.mapping ? tr("Forwarded from {address} ({protocol})", { address: `${a.portMapping.mapping.externalIp}:${a.portMapping.mapping.externalPort}`, protocol: a.portMapping.mapping.protocol === "upnp" ? "UPnP" : "NAT-PMP" }) : tr("Forwarded") : a.portMapping.state === "mapping" ? tr("Asking the router…") : tr("Not available: {value}", { value: a.portMapping.reason ?? tr("the router didn't answer") })}
             </small>
           </>
         )}
-        {off && <small className="cw-sec">Melon Server isn't available in this Core.</small>}
+        {off && <small className="cw-sec">{tr("Melon Server isn't available in this Core.")}</small>}
         <hr className="cw-divider" />
         <div className="cw-hrow">
-          <Btn disabled={m.busy.has("invite")} onClick={() => void m.invite()}>
-            Pair a device…
-          </Btn>
-          <small className="cw-sec">A one-time invitation, valid for 10 minutes. You approve the new device here before it gets access.</small>
+          <Btn disabled={m.busy.has("invite")} onClick={() => void m.invite()}>{tr("Pair a device…")}</Btn>
+          <small className="cw-sec">{tr("A one-time invitation, valid for 10 minutes. You approve the new device here before it gets access.")}</small>
         </div>
         {inv && (
           <div className="cw-invite">
-            {inv.qrSvg && <img className="cw-qr" alt="Pairing code" src={`data:image/svg+xml;utf8,${encodeURIComponent(inv.qrSvg)}`} />}
+            {inv.qrSvg && <img className="cw-qr" alt={tr("Pairing code")} src={`data:image/svg+xml;utf8,${encodeURIComponent(inv.qrSvg)}`} />}
             <div className="cw-stack tight">
-              <small className="cw-sec">Scan this with Melon on the new device, or paste the link into its Connections window.</small>
+              <small className="cw-sec">{tr("Scan this with Melon on the new device, or paste the link into its Connections window.")}</small>
               <small className="cw-mono cw-select cw-linkbox">{inv.link}</small>
               <div className="cw-hrow">
-                <Btn onClick={() => void navigator.clipboard?.writeText(inv.link)}>Copy link</Btn>
-                <small className="cw-sec">expires {relative(inv.expiresAt)}</small>
+                <Btn onClick={() => void navigator.clipboard?.writeText(inv.link)}>{tr("Copy link")}</Btn>
+                <small className="cw-sec">{tr("expires {value}", { value: relative(inv.expiresAt) })}</small>
                 <span className="cw-grow" />
-                <Btn kind="link" onClick={() => m.setInvitation(null)}>
-                  Done
-                </Btn>
+                <Btn kind="link" onClick={() => m.setInvitation(null)}>{tr("Done")}</Btn>
               </div>
-              {!(a && (a.settings.tunnel || a.settings.direct)) && <small style={{ color: ORANGE }}>Turn on the tunnel or direct access so the new device can reach this computer.</small>}
+              {!(a && (a.settings.tunnel || a.settings.direct)) && <small style={{ color: ORANGE }}>{tr("Turn on the tunnel or direct access so the new device can reach this computer.")}</small>}
             </div>
           </div>
         )}
@@ -859,29 +813,21 @@ function PendingRequest({ r, m }: { r: PairingRequest; m: Model }) {
     <div className="cw-request">
       <div className="cw-hrow">
         <Icon name={deviceGlyph(r.platform)} size={14} style={{ color: ORANGE }} />
-        <b className="cw-semibold">{r.name} wants to use this computer</b>
+        <b className="cw-semibold">{tr("{name} wants to use this computer", { name: r.name })}</b>
         <small className="cw-sec">{platformName(r.platform)}</small>
       </div>
       <span className="cw-words cw-select">{r.words}</span>
-      <small className="cw-sec">Approve only if the new device shows these same words.</small>
+      <small className="cw-sec">{tr("Approve only if the new device shows these same words.")}</small>
       <div className="cw-hrow">
         {r.scopes.includes("pty") && (
-          <Check on={terminal} set={setTerminal} disabled={busy}>
-            Terminal
-          </Check>
+          <Check on={terminal} set={setTerminal} disabled={busy}>{tr("Terminal")}</Check>
         )}
         {r.scopes.includes("agents") && (
-          <Check on={agents} set={setAgents} disabled={busy}>
-            Agents
-          </Check>
+          <Check on={agents} set={setAgents} disabled={busy}>{tr("Agents")}</Check>
         )}
         <span className="cw-grow" />
-        <Btn disabled={busy} onClick={() => void m.run(`req:${r.requestId}`, "pairing.deny", { requestId: r.requestId })}>
-          Decline
-        </Btn>
-        <Btn kind="default" disabled={busy} onClick={() => void m.approve(r, narrow())}>
-          Approve
-        </Btn>
+        <Btn disabled={busy} onClick={() => void m.run(`req:${r.requestId}`, "pairing.deny", { requestId: r.requestId })}>{tr("Decline")}</Btn>
+        <Btn kind="default" disabled={busy} onClick={() => void m.approve(r, narrow())}>{tr("Approve")}</Btn>
       </div>
     </div>
   );
@@ -894,14 +840,14 @@ function approver(by: string, devices: Device[]): string {
     case "ssh-bootstrap":
       return "over SSH";
     case "admin-cli":
-      return "from the command line";
+      return tr("from the command line");
     case "legacy":
-      return "before approvals existed";
+      return tr("before approvals existed");
     case "local":
-      return "on this computer";
+      return tr("on this computer");
     default: {
       const d = devices.find((x) => x.deviceId === by);
-      return d ? `by ${d.name}` : "by another device";
+      return d ? `by ${d.name}` : tr("by another device");
     }
   }
 }
@@ -912,7 +858,7 @@ function DeviceRow({ d, m, rename, revoke }: { d: Device; m: Model; rename(): vo
   const parts: string[] = [];
   if (d.lastSeenAt > 0) parts.push(`last seen ${relative(d.lastSeenAt)}`);
   if (d.approvedBy) parts.push(`approved ${approver(d.approvedBy, m.devices)}`);
-  if (d.spaces) parts.push(d.spaces.length === 1 ? "1 Space only" : `${d.spaces.length} Spaces only`);
+  if (d.spaces) parts.push(d.spaces.length === 1 ? "1 Space only" : tr("{count} Spaces only", { count: d.spaces.length }));
   const all = d.scopes.includes("*");
   const setScope = (scope: string, on: boolean) => {
     const scopes = d.scopes.filter((s) => s !== scope);
@@ -929,7 +875,7 @@ function DeviceRow({ d, m, rename, revoke }: { d: Device; m: Model; rename(): vo
         <div className="cw-hrow tight">
           <span className="cw-medium">{d.name}</span>
           {d.platform && <small className="cw-sec cw-fine">{platformName(d.platform)}</small>}
-          {!!d.online && !revoked && <small className="cw-online">{d.online === 1 ? "online" : `online · ${d.online} sessions`}</small>}
+          {!!d.online && !revoked && <small className="cw-online">{d.online === 1 ? tr("online") : tr("online · {online} sessions", { online: d.online })}</small>}
         </div>
         <small className="cw-sec cw-fine">{parts.join(" · ")}</small>
         {d.fingerprint && <small className="cw-sec cw-mono cw-select">{d.fingerprint}</small>}
@@ -944,15 +890,11 @@ function DeviceRow({ d, m, rename, revoke }: { d: Device; m: Model; rename(): vo
         )}
       </div>
       {revoked ? (
-        <small style={{ color: RED }}>Revoked</small>
+        <small style={{ color: RED }}>{tr("Revoked")}</small>
       ) : (
         <>
-          <Btn disabled={busy} onClick={rename}>
-            Rename…
-          </Btn>
-          <Btn destructive disabled={busy} onClick={revoke}>
-            Revoke…
-          </Btn>
+          <Btn disabled={busy} onClick={rename}>{tr("Rename…")}</Btn>
+          <Btn destructive disabled={busy} onClick={revoke}>{tr("Revoke…")}</Btn>
         </>
       )}
     </div>
@@ -991,40 +933,38 @@ function EnvironmentCard({
             ? RED
             : GRAY;
   const where = env.active?.host ?? env.routes.map((r) => hostOf(r.url)).find(Boolean);
-  const title = env.name === "Melon Server" && where ? `Melon Server at ${where}` : env.name;
+  const title = env.name === "Melon Server" && where ? tr("Melon Server at {where}", { where }) : env.name;
   const status = env.keyChanged
-    ? "Stopped: different identity"
+    ? tr("Stopped: different identity")
     : env.idle
-      ? "Not connected"
+      ? tr("Not connected")
       : env.state === "connected"
         ? env.active
           ? describeRoute(env.active)
-          : "Connected"
+          : tr("Connected")
         : env.state === "connecting"
-          ? "Connecting…"
+          ? tr("Connecting…")
           : env.state === "reconnecting"
-            ? "Reconnecting…"
+            ? tr("Reconnecting…")
             : env.state === "error"
-              ? "Can't reach it"
-              : "Not connected";
+              ? tr("Can't reach it")
+              : tr("Not connected");
   const lifetime: [IconName, string, boolean] | null =
     env.managedBy === "service"
-      ? ["bolt.fill", "Always on: installed as a background service, it keeps running after restarts.", false]
+      ? ["bolt.fill", tr("Always on: installed as a background service, it keeps running after restarts."), false]
       : env.managedBy === "ephemeral" && env.sshHost
-        ? ["clock", "Runs while in use: this computer starts it over SSH and it stops after an hour unused. Melon starts it again when needed.", false]
+        ? ["clock", tr("Runs while in use: this computer starts it over SSH and it stops after an hour unused. Melon starts it again when needed."), false]
         : env.managedBy === "ephemeral"
-          ? ["exclamationmark.triangle.fill", "Started by another device: it stops after an hour unused, and this computer can't start it again (no SSH access from here).", true]
+          ? ["exclamationmark.triangle.fill", tr("Started by another device: it stops after an hour unused, and this computer can't start it again (no SSH access from here)."), true]
           : env.managedBy === "foreground"
-            ? ["macwindow", `Runs inside Melon on ${env.name}: reachable while Melon is open there.`, false]
+            ? ["macwindow", tr("Runs inside Melon on {name}: reachable while Melon is open there.", { name: env.name }), false]
             : null;
   const live = env.state === "connected" || env.state === "connecting" || env.state === "reconnecting";
   const remove = () =>
     confirm({
-      title: `Remove ${title}?`,
-      message: env.spaces?.length
-        ? `${env.spaces.map((s) => s.name).join(", ")} won't reach it until you add it again. Nothing on the server is deleted.`
-        : "Melon forgets this server. Nothing on the server is deleted.",
-      action: "Remove Server",
+      title: tr("Remove {title}?", { title }),
+      message: env.spaces?.length ? tr("{value} won't reach it until you add it again. Nothing on the server is deleted.", { value: env.spaces.map((s) => s.name).join(", ") }) : tr("Melon forgets this server. Nothing on the server is deleted."),
+      action: tr("Remove Server"),
       run: () => void m.run(`r:${id}`, "remote.remove", { environmentId: id }),
     });
   const isActive = (r: RouteStatus) => {
@@ -1051,14 +991,12 @@ function EnvironmentCard({
             </div>
           </div>
           {live ? (
-            <Btn onClick={() => void m.run(`c:${id}`, "remote.disconnect", { environmentId: id })}>Disconnect</Btn>
+            <Btn onClick={() => void m.run(`c:${id}`, "remote.disconnect", { environmentId: id })}>{tr("Disconnect")}</Btn>
           ) : (
-            <Btn disabled={!!k || m.busy.has(`c:${id}`)} onClick={() => void m.run(`c:${id}`, "remote.connect", { environmentId: id }, 90_000)}>
-              Connect
-            </Btn>
+            <Btn disabled={!!k || m.busy.has(`c:${id}`)} onClick={() => void m.run(`c:${id}`, "remote.connect", { environmentId: id }, 90_000)}>{tr("Connect")}</Btn>
           )}
           <span className="cw-menuwrap">
-            <button type="button" className="cw-plain" aria-label="More" onClick={() => setMenu((v) => !v)}>
+            <button type="button" className="cw-plain" aria-label={tr("More")} onClick={() => setMenu((v) => !v)}>
               <Icon name="ellipsis.circle" size={16} />
             </button>
             {menu && (
@@ -1069,9 +1007,7 @@ function EnvironmentCard({
                     setMenu(false);
                     showLog();
                   }}
-                >
-                  Connection Log…
-                </button>
+                >{tr("Connection Log…")}</button>
                 <button
                   className="cw-mi"
                   disabled={!env.serverId}
@@ -1079,9 +1015,7 @@ function EnvironmentCard({
                     setMenu(false);
                     updateAddress();
                   }}
-                >
-                  Update Server Address…
-                </button>
+                >{tr("Update Server Address…")}</button>
                 <hr />
                 <button
                   className="cw-mi destructive"
@@ -1089,9 +1023,7 @@ function EnvironmentCard({
                     setMenu(false);
                     remove();
                   }}
-                >
-                  Remove Server…
-                </button>
+                >{tr("Remove Server…")}</button>
               </Popover>
             )}
           </span>
@@ -1099,9 +1031,7 @@ function EnvironmentCard({
 
         {env.spaces?.length ? (
           <div className="cw-hrow top">
-            <small className="cw-sec" style={{ paddingTop: 4 }}>
-              Used by
-            </small>
+            <small className="cw-sec" style={{ paddingTop: 4 }}>{tr("Used by")}</small>
             <div className="cw-chips">
               {env.spaces.map((s) => {
                 const tint = s.accent ?? "#8e8e93";
@@ -1109,7 +1039,7 @@ function EnvironmentCard({
                   <button
                     key={s.spaceId}
                     className="cw-chip"
-                    title={`Open ${s.name}`}
+                    title={tr("Open {name}", { name: s.name })}
                     style={{ background: `color-mix(in srgb, ${tint} 16%, transparent)`, boxShadow: `inset 0 0 0 0.5px color-mix(in srgb, ${tint} 35%, transparent)` }}
                     onClick={() => openSpace?.(s.spaceId)}
                   >
@@ -1123,12 +1053,8 @@ function EnvironmentCard({
         ) : (
           <div className="cw-hrow tight">
             <span className="cw-capsule">
-              <Icon name="circle.dashed" size={11} />
-              Not used by any Space
-            </span>
-            <Btn kind="link" onClick={remove}>
-              Remove…
-            </Btn>
+              <Icon name="circle.dashed" size={11} />{tr("Not used by any Space")}</span>
+            <Btn kind="link" onClick={remove}>{tr("Remove…")}</Btn>
           </div>
         )}
 
@@ -1142,36 +1068,28 @@ function EnvironmentCard({
         {k && (
           <div className="cw-keychanged">
             <b>
-              <Icon name="exclamationmark.shield.fill" size={14} />
-              This server presented a different identity
-            </b>
-            <span className="cw-small">
-              Melon stopped connecting to {env.name} because the key it answered with isn't the one you paired with. That happens when the server was reset or
-              reinstalled — or when something is impersonating it. Check the identity on the server (Connections → This computer, or{" "}
-              <code>melon-service auth identity</code>) before trusting it.
-            </span>
+              <Icon name="exclamationmark.shield.fill" size={14} />{tr("This server presented a different identity")}</b>
+            <span className="cw-small">{tr("Melon stopped connecting to {name} because the key it answered with isn't the one you paired with. That happens when the server was reset or reinstalled — or when something is impersonating it. Check the identity on the server (Connections → This computer, or", { name: env.name })}{" "}<code>melon-service auth identity</code>{tr(") before trusting it.")}</span>
             <div className="cw-grid">
-              <span className="cw-sec">Paired identity</span>
+              <span className="cw-sec">{tr("Paired identity")}</span>
               <span className="cw-mono cw-select">{env.fingerprint}</span>
-              <span className="cw-sec">Presented now</span>
-              <span className="cw-mono cw-select">{k.presentedFingerprint ?? "unknown"}</span>
+              <span className="cw-sec">{tr("Presented now")}</span>
+              <span className="cw-mono cw-select">{k.presentedFingerprint ?? tr("unknown")}</span>
             </div>
             <div className="cw-hrow">
-              <small className="cw-sec cw-fine">Seen {relative(k.at)}</small>
+              <small className="cw-sec cw-fine">{tr("Seen {value}", { value: relative(k.at) })}</small>
               <span className="cw-grow" />
               <Btn
                 disabled={!k.presented || m.busy.has(`key:${id}`)}
                 onClick={() =>
                   confirm({
-                    title: `Trust the new identity of ${env.name}?`,
-                    message: `Only continue if you checked, on the server itself, that its identity is now ${k.presentedFingerprint ?? "the new one"} (for example after reinstalling it). If you didn't change anything, someone may be impersonating it.`,
-                    action: "Trust the New Identity",
+                    title: tr("Trust the new identity of {name}?", { name: env.name }),
+                    message: tr("Only continue if you checked, on the server itself, that its identity is now {value} (for example after reinstalling it). If you didn't change anything, someone may be impersonating it.", { value: k.presentedFingerprint ?? tr("the new one") }),
+                    action: tr("Trust the New Identity"),
                     run: () => void m.run(`key:${id}`, "remote.acceptIdentity", { environmentId: id, edPub: k.presented }),
                   })
                 }
-              >
-                Trust the new identity…
-              </Btn>
+              >{tr("Trust the new identity…")}</Btn>
             </div>
           </div>
         )}
@@ -1185,66 +1103,60 @@ function EnvironmentCard({
         {!!env.pendingRevocations && (
           <div className="cw-hrow tight cw-small" style={{ color: ORANGE }}>
             <Icon name="clock.badge.exclamationmark" size={12} />
-            {env.pendingRevocations === 1 ? "1 access removal waiting to reach this server" : `${env.pendingRevocations} access removals waiting to reach this server`}
+            {env.pendingRevocations === 1 ? tr("1 access removal waiting to reach this server") : tr("{pendingRevocations} access removals waiting to reach this server", { pendingRevocations: env.pendingRevocations })}
           </div>
         )}
         {env.serverUpdate && (
           <div className="cw-hrow">
             <Icon name="arrow.down.circle" size={14} style={{ color: ORANGE }} />
             <div className="cw-stack tight cw-grow">
-              <small>
-                An update is available: Melon Server {env.serverUpdate.from ? `${env.serverUpdate.from} → ` : ""}
-                {env.serverUpdate.to}
+              <small>{tr("An update is available: Melon Server {version}", { version: env.serverUpdate.from ? `${env.serverUpdate.from} → ${env.serverUpdate.to}` : env.serverUpdate.to })}
               </small>
               <small className="cw-sec cw-fine">
-                {env.serverUpdate.reason ?? (env.serverUpdate.needsSignIn ? "Updating it signs in over SSH (Melon asks for the password)." : "It keeps working until then.")}
+                {env.serverUpdate.reason ?? (env.serverUpdate.needsSignIn ? tr("Updating it signs in over SSH (Melon asks for the password).") : tr("It keeps working until then."))}
               </small>
             </div>
-            <Btn disabled={m.busy.has(`u:${id}`)} onClick={() => void m.run(`u:${id}`, "remote.updateEnvironment", { environmentId: id }, 20 * 60_000)}>
-              Update…
-            </Btn>
+            <Btn disabled={m.busy.has(`u:${id}`)} onClick={() => void m.run(`u:${id}`, "remote.updateEnvironment", { environmentId: id }, 20 * 60_000)}>{tr("Update…")}</Btn>
           </div>
         )}
 
         <button type="button" className="cw-disclosure" aria-expanded={details} onClick={() => setDetails((v) => !v)}>
-          <Icon name="chevron.right" size={9} weight="bold" />
-          Details
-        </button>
+          <Icon name="chevron.right" size={9} weight="bold" />{tr("Details")}</button>
         {details && (
           <div className="cw-stack details">
             <div className="cw-grid">
               {env.coreVersion && (
                 <>
-                  <span className="cw-sec">Version</span>
-                  <span>Melon Server {env.coreVersion}</span>
+                  <span className="cw-sec">{tr("Version")}</span>
+                  <span>{tr("Melon Server {coreVersion}", { coreVersion: env.coreVersion })}</span>
                 </>
               )}
               {env.platform && (
                 <>
-                  <span className="cw-sec">System</span>
+                  <span className="cw-sec">{tr("System")}</span>
                   <span>{platformName(env.platform.split("/")[0])}</span>
                 </>
               )}
               {env.sshHost && (
                 <>
-                  <span className="cw-sec">SSH host</span>
+                  <span className="cw-sec">{tr("SSH host")}</span>
                   <span className="cw-mono">{env.sshHost}</span>
                 </>
               )}
               {env.addressSource && SOURCES[env.addressSource] && (
                 <>
-                  <span className="cw-sec">Address</span>
-                  <span>from {SOURCES[env.addressSource]}</span>
+                  <span className="cw-sec">{tr("Address")}</span>
+                  <span>{tr("from {value}", { value: SOURCES[env.addressSource] ?? "" })}</span>
                 </>
               )}
               {env.fingerprint && (
                 <>
-                  <span className="cw-sec">Identity</span>
+                  <span className="cw-sec">{tr("Identity")}</span>
                   <span className="cw-mono cw-select">{env.fingerprint}</span>
                 </>
               )}
             </div>
-            <small className="cw-sec cw-routeshead">Ways to reach it — tried in this order; Melon goes back to a better one when it recovers</small>
+            <small className="cw-sec cw-routeshead">{tr("Ways to reach it — tried in this order; Melon goes back to a better one when it recovers")}</small>
             {env.routes.map((r, i) => {
               const active = isActive(r);
               const color = r.state === "healthy" ? GREEN : r.state === "probing" ? ORANGE : r.state === "denied" ? RED : GRAY;
@@ -1266,9 +1178,9 @@ function EnvironmentCard({
                   <span style={{ fontWeight: active ? 600 : 400 }}>{routeName(r.kind, r.via)}</span>
                   <small className="cw-sec cw-mono cw-ellipsis">{r.url ?? r.sshHost ?? ""}</small>
                   {r.source && SOURCES[r.source] && r.kind !== "ssh" && <small className="cw-sec cw-tiny">{SOURCES[r.source]}</small>}
-                  {active && <small className="cw-online">in use</small>}
+                  {active && <small className="cw-online">{tr("in use")}</small>}
                   {r.state === "denied" ? (
-                    <small style={{ color: RED, fontSize: 10 }}>different server — refused</small>
+                    <small style={{ color: RED, fontSize: 10 }}>{tr("different server — refused")}</small>
                   ) : r.latencyMs != null && r.state === "healthy" ? (
                     <small className="cw-sec" style={{ fontSize: 10 }}>
                       {r.latencyMs} ms
@@ -1279,10 +1191,10 @@ function EnvironmentCard({
                     </small>
                   ) : null}
                   <span className="cw-grow" />
-                  <button type="button" className="cw-plain" disabled={i === 0} aria-label="Move up" onClick={() => move(-1)}>
+                  <button type="button" className="cw-plain" disabled={i === 0} aria-label={tr("Move up")} onClick={() => move(-1)}>
                     <Icon name="chevron.up" size={11} weight="semibold" />
                   </button>
-                  <button type="button" className="cw-plain" disabled={i === env.routes.length - 1} aria-label="Move down" onClick={() => move(1)}>
+                  <button type="button" className="cw-plain" disabled={i === env.routes.length - 1} aria-label={tr("Move down")} onClick={() => move(1)}>
                     <Icon name="chevron.down" size={11} weight="semibold" />
                   </button>
                 </div>
@@ -1290,10 +1202,10 @@ function EnvironmentCard({
             })}
             {env.sshHost && (
               <div className="cw-hrow">
-                <small className="cw-sec">Background service on {env.sshHost}</small>
+                <small className="cw-sec">{tr("Background service on {sshHost}", { sshHost: env.sshHost })}</small>
                 <span className="cw-grow" />
-                <Btn onClick={() => void m.service_("install", id)}>Install</Btn>
-                <Btn onClick={() => void m.service_("status", id)}>Status</Btn>
+                <Btn onClick={() => void m.service_("install", id)}>{tr("Install")}</Btn>
+                <Btn onClick={() => void m.service_("status", id)}>{tr("Status")}</Btn>
               </div>
             )}
           </div>
@@ -1327,17 +1239,14 @@ function UpdateAddressSheet({ env, m, close }: { env: Environment; m: Model; clo
   };
   return (
     <Sheet close={close}>
-      <b className="cw-sheettitle">Update the address of {env.name}</b>
-      <small className="cw-sec cw-note">
-        Paste a Melon pairing link from the server, or its tunnel address (wss://….trycloudflare.com). Melon keeps the identity you paired with: an address for a
-        different server is refused.
-      </small>
+      <b className="cw-sheettitle">{tr("Update the address of {name}", { name: env.name })}</b>
+      <small className="cw-sec cw-note">{tr("Paste a Melon pairing link from the server, or its tunnel address (wss://….trycloudflare.com). Melon keeps the identity you paired with: an address for a different server is refused.")}</small>
       <TextField value={link} set={setLink} placeholder="melon://pair?… or wss://….trycloudflare.com" mono autoFocus submit={() => void save()} />
       {m.error && <small style={{ color: RED }}>{m.error}</small>}
       <div className="cw-hrow end">
-        <Btn onClick={close}>Cancel</Btn>
+        <Btn onClick={close}>{tr("Cancel")}</Btn>
         <Btn kind="default" disabled={!ok || m.busy.has(`addr:${id}`)} onClick={() => void save()}>
-          {m.busy.has(`addr:${id}`) ? <Spinner /> : "Update"}
+          {m.busy.has(`addr:${id}`) ? <Spinner /> : tr("Update")}
         </Btn>
       </div>
     </Sheet>
@@ -1353,13 +1262,11 @@ function RenameSheet({ device, m, close }: { device: Device; m: Model; close(): 
   };
   return (
     <Sheet close={close} width={340}>
-      <b className="cw-sheettitle">Rename device</b>
-      <TextField value={name} set={setName} placeholder="Name" autoFocus submit={save} />
+      <b className="cw-sheettitle">{tr("Rename device")}</b>
+      <TextField value={name} set={setName} placeholder={tr("Name")} autoFocus submit={save} />
       <div className="cw-hrow end">
-        <Btn onClick={close}>Cancel</Btn>
-        <Btn kind="default" onClick={save}>
-          Rename
-        </Btn>
+        <Btn onClick={close}>{tr("Cancel")}</Btn>
+        <Btn kind="default" onClick={save}>{tr("Rename")}</Btn>
       </div>
     </Sheet>
   );
@@ -1383,14 +1290,14 @@ function LogSheet({ env, host, close }: { env: Environment; host: Host; close():
   return (
     <Sheet close={close} width={640}>
       <div className="cw-hrow">
-        <b className="cw-sheettitle cw-grow">{env.name} — connection log</b>
-        <Btn onClick={close}>Done</Btn>
+        <b className="cw-sheettitle cw-grow">{tr("{name} — connection log", { name: env.name })}</b>
+        <Btn onClick={close}>{tr("Done")}</Btn>
       </div>
       <div className="cw-log cw-select">
-        {lines.length === 0 && <span className="cw-sec">No events yet.</span>}
+        {lines.length === 0 && <span className="cw-sec">{tr("No events yet.")}</span>}
         {lines.map((l) => (
           <div key={l.at} style={l.level === "error" ? { color: RED } : l.level === "warn" ? { color: ORANGE } : undefined}>
-            {new Date(l.at).toLocaleTimeString()} {l.level.toUpperCase()} {l.message}
+            {new Date(l.at).toLocaleTimeString(locale())} {l.level.toUpperCase()} {l.message}
           </div>
         ))}
       </div>

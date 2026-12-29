@@ -11,6 +11,7 @@ import type { Host } from "@melon/bridge";
 import { callCore } from "./core.js";
 import { onLinux } from "./os.js";
 import type { Space, SpacePatch } from "./spaces.js";
+import { t } from "@melon/i18n";
 
 type FolderBinding = NonNullable<Space["folder"]>;
 
@@ -215,23 +216,23 @@ export function locationMoveWarning(
   const here = onLinux ? "this computer" : "this PC";
   let next: string | undefined;
   let destination: string;
-  if (!folder || (!folder.path && !folder.ssh && !folder.environmentId)) destination = "no project folder";
-  else if (folder.ssh) destination = `the remote server ${folder.ssh}`;
+  if (!folder || (!folder.path && !folder.ssh && !folder.environmentId)) destination = t("no project folder");
+  else if (folder.ssh) destination = t("the remote server {ssh}", { ssh: folder.ssh });
   else if (device && folder.environmentId === device.serverId) {
     next = device.id;
-    destination = `a folder on ${device.name ?? "the other device"}`;
+    destination = t("a folder on {value}", { value: device.name ?? "the other device" });
   } else if (folder.environmentId) return undefined;
   else {
     next = me;
-    destination = `a folder on ${here}`;
+    destination = t("a folder on {here}", { here });
   }
   if (next === host) return undefined;
-  const hostName = host === me ? here : (current.serverName ?? "the other device");
-  const what = host === me ? `${here[0]!.toUpperCase()}${here.slice(1)} stops hosting it` : `Every device disconnects from ${hostName}`;
+  const hostName = host === me ? here : (current.serverName ?? t("the other device"));
+  const what = host === me ? t("{value}{value2} stops hosting it", { value: here[0]!.toUpperCase(), value2: here.slice(1) }) : t("Every device disconnects from {hostName}", { hostName });
   return {
-    title: `Move this Space off ${hostName}?`,
-    message: `It will run in ${destination} instead. ${what}: terminals and agents open there end, and the Space's files on ${hostName} stay where they are but aren't part of this Space any more. All your devices follow the change.`,
-    button: "Move Space",
+    title: t("Move this Space off {hostName}?", { hostName }),
+    message: t("It will run in {destination} instead. {what}: terminals and agents open there end, and the Space's files on {hostName} stay where they are but aren't part of this Space any more. All your devices follow the change.", { destination, what, hostName }),
+    button: t("Move Space"),
   };
 }
 

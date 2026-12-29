@@ -1,24 +1,25 @@
+import { t as tr } from "@melon/i18n";
 /**
  * The workspace tools: each a page of the web app on its own origin, `melon://<kind>/`. The kinds are those of
  * apps/browser-chrome/src/toolUrl.ts. A tool's Space is its tab's context, never part of its address.
  */
 export const TOOLS = [
-  { kind: "terminal", name: "Terminal", icon: "terminal" },
-  { kind: "agents", name: "Agent", icon: "sparkles" },
-  { kind: "editor", name: "Editor", icon: "doc.text" },
-  { kind: "files", name: "Files", icon: "folder" },
+  { kind: "terminal", name: tr("Terminal"), icon: "terminal" },
+  { kind: "agents", name: tr("Agent"), icon: "sparkles" },
+  { kind: "editor", name: tr("Editor"), icon: "doc.text" },
+  { kind: "files", name: tr("Files"), icon: "folder" },
   { kind: "git", name: "Git", icon: "arrow.triangle.branch" },
-  { kind: "search", name: "Search", icon: "magnifyingglass" },
-  { kind: "notes", name: "Notes", icon: "note.text" },
-  { kind: "tasks", name: "Tasks", icon: "checklist" },
+  { kind: "search", name: tr("Search"), icon: "magnifyingglass" },
+  { kind: "notes", name: tr("Notes"), icon: "note.text" },
+  { kind: "tasks", name: tr("Tasks"), icon: "checklist" },
   // Opened from their own flows or a melon:// address, never listed in the command bar (TabModel.swift:590-593; the
   // names and icons of ContentTopBar.swift:241-247,425-440, its fallbacks for the last three).
-  { kind: "activity", name: "Activity", icon: "waveform.path.ecg" },
-  { kind: "screenshot", name: "Screenshot", icon: "camera" },
-  { kind: "videostudio", name: "Videostudio", icon: "video" },
-  { kind: "preview", name: "Preview", icon: "wrench.and.screwdriver" },
-  { kind: "docs", name: "Docs", icon: "wrench.and.screwdriver" },
-  { kind: "logs", name: "Logs", icon: "wrench.and.screwdriver" },
+  { kind: "activity", name: tr("Activity"), icon: "waveform.path.ecg" },
+  { kind: "screenshot", name: tr("Screenshot"), icon: "camera" },
+  { kind: "videostudio", name: tr("Videostudio"), icon: "video" },
+  { kind: "preview", name: tr("Preview"), icon: "wrench.and.screwdriver" },
+  { kind: "docs", name: tr("Docs"), icon: "wrench.and.screwdriver" },
+  { kind: "logs", name: tr("Logs"), icon: "wrench.and.screwdriver" },
 ] as const;
 
 export type ToolKind = (typeof TOOLS)[number]["kind"];
@@ -50,4 +51,4 @@ export const isStartURL = (url: string) => internalPage(url) === "start";
 /** A tab the shell draws itself (start, history): there is no web page behind it. */
 export const isShellURL = (url: string) => isStartURL(url) || internalPage(url) === "history";
 /** What such a tab is called. */
-export const shellTitle = (url: string) => (isStartURL(url) ? "New Tab" : "History");
+export const shellTitle = (url: string) => (isStartURL(url) ? tr("New Tab") : tr("History"));

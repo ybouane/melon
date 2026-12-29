@@ -69,6 +69,8 @@ import {
   useDayOneCheckIn,
   type FeedbackKind,
 } from "./Diagnostics.js";
+import { language, t as tr } from "@melon/i18n";
+import { isRTL } from "./direction.js";
 
 /** The window's outline with each page cut out, in the pages' rounded corners, as a clip-path: the shell's frame
  * never covers a page when the shell is raised over the pages for a card. */
@@ -89,15 +91,21 @@ const archiveAt = () => {
   const tile = [...document.querySelectorAll<HTMLElement>(".sw-tile.on, .sw-tile")].find((e) => e.getBoundingClientRect().width > 0);
   if (!tile) return undefined;
   const a = tile.getBoundingClientRect();
-  return { left: a.right + 8, bottom: window.innerHeight - a.bottom };
+  const bottom = window.innerHeight - a.bottom;
+  return isRTL() ? { left: "auto" as const, right: window.innerWidth - a.left + 8, bottom } : { right: "auto" as const, left: a.right + 8, bottom };
 };
 const anchorFor = (selector: string, width: number) => {
   const el = [...document.querySelectorAll<HTMLElement>(selector)].find((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).visibility !== "hidden");
   if (!el) return undefined;
   const a = el.getBoundingClientRect();
   const margin = 8;
-  if (a.right - width < margin) return { left: a.right + margin, top: a.top };
-  return { left: Math.min(a.right - width, window.innerWidth - width - margin), top: a.bottom + 10 };
+  const right = "auto" as const;
+  // Right to left, the same place mirrored: aligned with the button's left edge, or beside it toward the middle.
+  if (isRTL()) {
+    return window.innerWidth - a.left - width < margin ? { right, left: a.left - margin - width, top: a.top } : { right, left: Math.max(a.left, margin), top: a.bottom + 10 };
+  }
+  if (a.right - width < margin) return { right, left: a.right + margin, top: a.top };
+  return { right, left: Math.min(a.right - width, window.innerWidth - width - margin), top: a.bottom + 10 };
 };
 /** The row above each pane of a split (Theme.addressRowHeight): its address, and in the focused pane its controls. */
 const HEADER_HEIGHT = 34;
@@ -152,8 +160,8 @@ export function App({ host }: { host: Host }) {
     () =>
       host.listen((e) => {
         if (e.type !== "page.awake") return;
-        const title = e.asleep ? "This tab is hibernated" : e.asked === "hibernate" ? "This tab is staying awake" : e.reasons.length ? "Why this tab is awake" : "This tab can be hibernated";
-        const why = e.asleep ? ["It reloads when you open it"] : e.reasons.length ? e.reasons : ["Nothing is keeping it: Melon may unload it when it needs memory"];
+        const title = e.asleep ? tr("This tab is hibernated") : e.asked === "hibernate" ? tr("This tab is staying awake") : e.reasons.length ? tr("Why this tab is awake") : tr("This tab can be hibernated");
+        const why = e.asleep ? [tr("It reloads when you open it")] : e.reasons.length ? e.reasons : [tr("Nothing is keeping it: Melon may unload it when it needs memory")];
         setAwake({ title, message: why.map((r) => `• ${r}`).join("\n") });
       }),
     [host],
@@ -240,7 +248,7 @@ export function App({ host }: { host: Host }) {
   const afterShown: SidebarState = hasRail ? "rail" : "hidden";
   const toggleSidebar = () => keepSidebar(!collapsed ? afterShown : railOnly ? "hidden" : "shown");
   const hideSidebar = () => collapsed || keepSidebar(afterShown);
-  const toggleLabel = !collapsed ? "Hide sidebar" : railOnly ? "Hide Spaces" : "Show sidebar";
+  const toggleLabel = !collapsed ? tr("Hide sidebar") : railOnly ? tr("Hide Spaces") : tr("Show sidebar");
   // The hidden sidebar floats in over the page while the pointer is at the window's left edge (MainWindowController.swift:2312-2398).
   const [peek, setPeek] = useState(false);
   useEffect(() => { if (!collapsed) setPeek(false); }, [collapsed]);
@@ -268,7 +276,7 @@ export function App({ host }: { host: Host }) {
       // The floating sidebar lies over the title strip: unless it is the UI's, the window takes the pointer there (as a
       // title bar) and the sidebar sees it leave. Its layout size, not the box of its slide-in; dragging is its own.
       const floating = document.querySelector<HTMLElement>(".sidebar.floating");
-      if (floating) rects.push({ x: 0, y: 0, width: floating.offsetWidth, height: floating.offsetHeight });
+      if (floating) rects.push({ x: isRTL() ? window.innerWidth - floating.offsetWidth : 0, y: 0, width: floating.offsetWidth, height: floating.offsetHeight });
       const key = JSON.stringify(rects);
       if (key !== noDrag.current) {
         noDrag.current = key;
@@ -472,11 +480,15 @@ const PAGE_RADIUS = settings.pageCorners;
       headerHidden). The window's own buttons, when they are on the right, keep a strip their own height. */
   const headless = settings.addressBar === "sidebar" && !collapsed && !split && !welcome;
   const HEADER = settings.paneHeaders ? HEADER_HEIGHT : 0;
+  // The strip's buttons are at the window's start and the window's own at its end: the other way round in Arabic.
+  const headerSpan = (p: { x: number; width: number }, top: boolean) => ({
+    left: top ? Math.max(p.x, isRTL() ? WINDOW_BUTTONS : clearLeft) : p.x,
+    right: top ? Math.min(p.x + p.width, window.innerWidth - (isRTL() ? clearLeft : WINDOW_BUTTONS)) : p.x + p.width,
+  });
   /** A pane header narrower than 322 folds its navigation into the controls popover (ContentTopBar.swift:47-76). */
   const paneIsNarrow = (p: { x: number; y: number; width: number }) => {
     const top = p.y <= area.y;
-    const left = top && p.x < clearLeft ? clearLeft : p.x;
-    const right = top ? Math.min(p.x + p.width, window.innerWidth - WINDOW_BUTTONS) : p.x + p.width;
+    const { left, right } = headerSpan(p, top);
     return right - left - 16 < 322;
   };
   const pageBackdrop = `#${pageBackdropColor(accentRGB(preview ? preview.accent : painted?.accent), background.tone === "light")
@@ -535,7 +547,7 @@ const PAGE_RADIUS = settings.pageCorners;
     if (ask) setShowControls(true);
   }, [ask?.id]);
   // Panels open from their buttons (InWindowPanel), placed when they open.
-  const [anchor, setAnchor] = useState<{ left: number; top: number }>();
+  const [anchor, setAnchor] = useState<{ left: number; top: number; right: "auto" }>();
   useLayoutEffect(() => {
     if (showControls) setAnchor(anchorFor(".pane-header.current .page-controls, .page-controls", 320));
     else if (showDownloads) setAnchor(anchorFor(".downloads-button", 384));
@@ -743,7 +755,7 @@ const PAGE_RADIUS = settings.pageCorners;
     if (!canSplitPane(tabs, target, edge)) return;
     const id = crypto.randomUUID();
     dispatch({ type: "open", id, url: "melon://start", background: true });
-    dispatch({ type: "update", id, title: "New Tab" });
+    dispatch({ type: "update", id, title: tr("New Tab") });
     dispatch({ type: "split", id, target, edge });
     dispatch({ type: "select", id });
   };
@@ -958,8 +970,8 @@ const PAGE_RADIUS = settings.pageCorners;
         </button>
         <button
           className="toggle menu-button"
-          aria-label="Menu"
-          title={`Menu (Alt+F)`}
+          aria-label={tr("Menu")}
+          title={tr("Menu (Alt+F)")}
           onClick={openMenu}
         >
           <MenuFace />
@@ -993,10 +1005,10 @@ const PAGE_RADIUS = settings.pageCorners;
           floatButtons={
             // The floating sidebar's own pair, sliding in with it; the window's (hidden meanwhile, as on macOS) never move.
             <>
-              <button className="toggle menu-button own" aria-label="Menu" title="Menu (Alt+F)" onClick={openMenu}>
+              <button className="toggle menu-button own" aria-label={tr("Menu")} title={tr("Menu (Alt+F)")} onClick={openMenu}>
                 <MenuFace />
               </button>
-              <button className="toggle own" aria-label="Show sidebar" title={withKeys("Show sidebar", "toggleSidebar")} onClick={() => keepSidebar("shown")}>
+              <button className="toggle own" aria-label={tr("Show sidebar")} title={withKeys(tr("Show sidebar"), "toggleSidebar")} onClick={() => keepSidebar("shown")}>
                 <Icon name="sidebar.left" />
               </button>
               <DownloadsToggle own downloads={downloads} show={() => setShowDownloads((open) => !open)} />
@@ -1096,7 +1108,7 @@ const PAGE_RADIUS = settings.pageCorners;
       </main>
       {!dragTab &&
         shares.map((s) => (
-          <div key={s.page} className="share-bar" role="status" style={{ left: s.x, top: s.y, width: s.width, height: SHARE_BAR - 6 }}>
+          <div key={s.page} className="share-bar" role="status" style={{ right: "auto", left: s.x, top: s.y, width: s.width, height: SHARE_BAR - 6 }}>
             <span className="dot" aria-hidden />
             <span className="text" title={s.text}>{s.text}</span>
             {s.shareHere && <button onClick={() => command({ type: "page.tabShare", page: s.page, action: "here" })}>{s.shareHere}</button>}
@@ -1110,7 +1122,7 @@ const PAGE_RADIUS = settings.pageCorners;
             <div
               key={f.page}
               className={split && f.page === activeId ? "page-card focused" : "page-card"}
-              style={{ left: f.x, top: f.y, width: f.width, height: f.height }}
+              style={{ right: "auto", left: f.x, top: f.y, width: f.width, height: f.height }}
             />
           ),
         )}
@@ -1125,15 +1137,14 @@ const PAGE_RADIUS = settings.pageCorners;
           // As on macOS, the top row's headers take the title strip (the toolbar goes away in a split); the others
           // sit just above their page.
           const top = p.y <= area.y;
-          const left = top && p.x < clearLeft ? clearLeft : p.x;
-          const right = top ? Math.min(p.x + p.width, window.innerWidth - WINDOW_BUTTONS) : p.x + p.width;
+          const { left, right } = headerSpan(p, top);
           const narrow = paneIsNarrow(p);
           return (
             <div
               key={p.tab}
               className={`pane-header${current ? " current" : ""}${labelOnly ? " label" : ""}`}
               // Hidden, not removed, while a tab is dragged: the header that started the drag must still get its end.
-              style={{ left: left + 8, top: top ? 7 : p.y, width: Math.max(0, right - left - 16), height: HEADER, visibility: dragTab ? "hidden" : undefined }}
+              style={{ right: "auto", left: left + 8, top: top ? 7 : p.y, width: Math.max(0, right - left - 16), height: HEADER, visibility: dragTab ? "hidden" : undefined }}
               onPointerDown={() => dispatch({ type: "select", id: p.tab })}
               // Right-click: the tab's menu, as on its row in the sidebar. A button or the address with a menu of its
               // own has taken the click already.
@@ -1154,15 +1165,15 @@ const PAGE_RADIUS = settings.pageCorners;
             >
               {current && !labelOnly && !narrow && (
                 <>
-                  <button aria-label="Back" title="Back" disabled={!pages[p.tab]?.canGoBack} onClick={() => command({ type: "page.back", page: p.tab })} {...paneHistory("back")}>
+                  <button aria-label={tr("Back")} title={tr("Back")} disabled={!pages[p.tab]?.canGoBack} onClick={() => command({ type: "page.back", page: p.tab })} {...paneHistory("back")}>
                     <Icon name="chevron.backward" size={13} weight="medium" />
                   </button>
-                  <button aria-label="Forward" title="Forward" disabled={!pages[p.tab]?.canGoForward} onClick={() => command({ type: "page.forward", page: p.tab })} {...paneHistory("forward")}>
+                  <button aria-label={tr("Forward")} title={tr("Forward")} disabled={!pages[p.tab]?.canGoForward} onClick={() => command({ type: "page.forward", page: p.tab })} {...paneHistory("forward")}>
                     <Icon name="chevron.forward" size={13} weight="medium" />
                   </button>
                   <button
-                    aria-label={pages[p.tab]?.loading ? "Stop Loading" : "Reload"}
-                    title={pages[p.tab]?.loading ? "Stop Loading" : "Reload"}
+                    aria-label={pages[p.tab]?.loading ? tr("Stop Loading") : tr("Reload")}
+                    title={pages[p.tab]?.loading ? tr("Stop Loading") : tr("Reload")}
                     onClick={() => command({ type: pages[p.tab]?.loading ? "page.stop" : "page.reload", page: p.tab })}
                   >
                     <Icon name={pages[p.tab]?.loading ? "xmark" : "arrow.clockwise"} size={13} weight="medium" />
@@ -1182,14 +1193,14 @@ const PAGE_RADIUS = settings.pageCorners;
                     <span className="lead">
                       <Icon name="magnifyingglass" size={10} />
                     </span>
-                    <span className="empty">Search or enter address</span>
+                    <span className="empty">{tr("Search or enter address")}</span>
                   </>
                 ) : tab && !isToolURL(tab.url) ? <AddressText url={tab.url} /> : tab ? (toolFor(tab.url)?.name ?? tab.title) : ""}
               </button>
               {current && !labelOnly && (
                 <button
-                  aria-label="Controls and Extensions"
-                  title="Controls & Extensions"
+                  aria-label={tr("Controls and Extensions")}
+                  title={tr("Controls & Extensions")}
                   className={ask ? "page-controls asking" : "page-controls"}
                   onClick={() => setShowControls((open) => !open)}
                 >
@@ -1197,8 +1208,8 @@ const PAGE_RADIUS = settings.pageCorners;
                 </button>
               )}
               <button
-                aria-label="Split options"
-                title="Split options"
+                aria-label={tr("Split options")}
+                title={tr("Split options")}
                 onClick={(e) => {
                   const r = e.currentTarget.getBoundingClientRect();
                   showMenu(command, { clientX: r.left, clientY: r.bottom + 4 }, paneMenu(menus.ctx, p.tab));
@@ -1221,7 +1232,7 @@ const PAGE_RADIUS = settings.pageCorners;
               <div
                 key={`${p.tab}${side}`}
                 className={hot ? "edge hot" : "edge"}
-                style={{ left: x, top: y, width: w, height: h }}
+                style={{ right: "auto", left: x, top: y, width: w, height: h }}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setEdge({ tab: p.tab, edge: side });
@@ -1245,13 +1256,13 @@ const PAGE_RADIUS = settings.pageCorners;
         <div
           key={d.path.join(".")}
           className={`divider ${d.axis}`}
-          style={{ left: d.x, top: d.y, width: d.width, height: d.height }}
+          style={{ right: "auto", left: d.x, top: d.y, width: d.width, height: d.height }}
           onPointerDown={dragDivider(d)}
           // A splitter the keyboard and screen readers can find: arrows resize by 16 px (Shift 64), as macOS's (TabHostView).
           tabIndex={0}
           role="separator"
           aria-orientation={d.axis === "horizontal" ? "vertical" : "horizontal"}
-          aria-label={d.axis === "horizontal" ? "Resize panes side by side" : "Resize panes top and bottom"}
+          aria-label={d.axis === "horizontal" ? tr("Resize panes side by side") : tr("Resize panes top and bottom")}
           onKeyDown={(e) => {
             const horizontal = d.axis === "horizontal";
             const step = (e.shiftKey ? 64 : 16) * (e.key === (horizontal ? "ArrowLeft" : "ArrowUp") ? -1 : e.key === (horizontal ? "ArrowRight" : "ArrowDown") ? 1 : 0);
@@ -1301,7 +1312,7 @@ const PAGE_RADIUS = settings.pageCorners;
         </>
       )}
       {hoverFrame && hoverURL && (
-        <div ref={hoverPill} className="hover-pill" style={{ left: hoverFrame.x, top: hoverFrame.y + hoverFrame.height, maxWidth: hoverFrame.width * 0.6 }}>
+        <div ref={hoverPill} className="hover-pill" style={{ right: "auto", left: hoverFrame.x, top: hoverFrame.y + hoverFrame.height, maxWidth: hoverFrame.width * 0.6 }}>
           {hoverURL}
         </div>
       )}
@@ -1418,9 +1429,9 @@ const PAGE_RADIUS = settings.pageCorners;
             }}
             addExtension={(at) => {
               showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, [
-                { label: "Open Web Store", run: () => { setShowControls(false); openTab("https://chromewebstore.google.com", "tab"); } },
-                { label: "Load Unpacked Extension…", disabled: !activeId, run: () => { setShowControls(false); if (activeId) command({ type: "extension.loadUnpacked", page: activeId }); } },
-                { label: "Install from ID / URL…", disabled: !activeId, run: () => { setShowControls(false); if (activeId) prompts.askInstall(activeId); } },
+                { label: tr("Open Web Store"), run: () => { setShowControls(false); openTab("https://chromewebstore.google.com", "tab"); } },
+                { label: tr("Load Unpacked Extension…"), disabled: !activeId, run: () => { setShowControls(false); if (activeId) command({ type: "extension.loadUnpacked", page: activeId }); } },
+                { label: tr("Install from ID / URL…"), disabled: !activeId, run: () => { setShowControls(false); if (activeId) prompts.askInstall(activeId); } },
               ]);
             }}
             more={(at) => {
@@ -1446,12 +1457,12 @@ const PAGE_RADIUS = settings.pageCorners;
             if (mode === "region") return;
             // After the chooser is gone, so the picture is of the page alone; an element is picked on the page itself.
             if (mode === "element") command({ type: "page.focus", page: activeId });
-            setTimeout(() => command({ type: "capture.shot", page: activeId, mode, context: { spaceId: tabs.space, theme: toolThemeFor(space) } }), 120);
+            setTimeout(() => command({ type: "capture.shot", page: activeId, mode, context: { spaceId: tabs.space, theme: toolThemeFor(space), language: language() } }), 120);
           }}
           record={(scope, camera, systemAudio) => {
             setCapture(null);
             setFlatTab(scope === "tab");
-            setTimeout(() => command({ type: "capture.record", page: activeId, scope, context: { spaceId: tabs.space, theme: toolThemeFor(space) }, ...(camera ? { camera } : {}), ...(systemAudio ? { systemAudio } : {}) }), 120);
+            setTimeout(() => command({ type: "capture.record", page: activeId, scope, context: { spaceId: tabs.space, theme: toolThemeFor(space), language: language() }, ...(camera ? { camera } : {}), ...(systemAudio ? { systemAudio } : {}) }), 120);
           }}
         />
       )}
@@ -1460,7 +1471,7 @@ const PAGE_RADIUS = settings.pageCorners;
           page={(JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).find((f) => f.page === activeId) ?? area}
           done={(rect, frame) => {
             setCapture(null);
-            if (rect) setTimeout(() => command({ type: "capture.shot", page: activeId, mode: "region", rect, frame, context: { spaceId: tabs.space, theme: toolThemeFor(space) } }), 60);
+            if (rect) setTimeout(() => command({ type: "capture.shot", page: activeId, mode: "region", rect, frame, context: { spaceId: tabs.space, theme: toolThemeFor(space), language: language() } }), 60);
           }}
         />
       )}
@@ -1485,7 +1496,7 @@ const PAGE_RADIUS = settings.pageCorners;
           ref={card}
           at={(() => {
             const f = (JSON.parse(frames) as { page: string; x: number; y: number; width: number }[]).find((p) => p.page === activeId);
-            return f ? { top: f.y + 10, right: Math.max(0, window.innerWidth - (f.x + f.width) + 18) } : undefined;
+            return f ? { left: "auto", top: f.y + 10, right: Math.max(0, window.innerWidth - (f.x + f.width) + 18) } : undefined;
           })()}
           matches={found?.page === activeId ? found.matches : -1}
           active={found?.page === activeId ? found.active : 0}
@@ -1519,9 +1530,9 @@ const PAGE_RADIUS = settings.pageCorners;
           <div className="scrim dim" onPointerDown={() => setClearAsk(false)} />
           <ConfirmDialog
             ref={card as unknown as RefObject<HTMLDivElement>}
-            title="Clear this profile's browsing history?"
-            message="The pages visited in this Space's profile are removed from History. This can't be undone."
-            action="Clear History"
+            title={tr("Clear this profile's browsing history?")}
+            message={tr("The pages visited in this Space's profile are removed from History. This can't be undone.")}
+            action={tr("Clear History")}
             close={() => setClearAsk(false)}
             confirm={() => {
               setClearAsk(false);
@@ -1537,7 +1548,7 @@ const PAGE_RADIUS = settings.pageCorners;
             ref={card as unknown as RefObject<HTMLDivElement>}
             title={awake.title}
             message={awake.message}
-            buttons={[{ label: "OK", run: () => setAwake(null) }]}
+            buttons={[{ label: tr("OK"), run: () => setAwake(null) }]}
           />
         </>
       )}
@@ -1556,7 +1567,7 @@ const PAGE_RADIUS = settings.pageCorners;
           />
         </>
       )}
-      {menus.holding && <div className={`quit-hud${menus.holding === "out" ? " out" : ""}`}>Hold Ctrl+Shift+Q to Quit</div>}
+      {menus.holding && <div className={`quit-hud${menus.holding === "out" ? " out" : ""}`}>{tr("Hold Ctrl+Shift+Q to Quit")}</div>}
       {welcome && (
         <Onboarding
           ref={card}
@@ -1688,29 +1699,29 @@ const PAGE_RADIUS = settings.pageCorners;
           ref={card}
           className="prompt-card card-glass"
           role="dialog"
-          aria-label={`${save.update ? "Update" : "Save"} password for ${save.username ? `${save.username} on ` : ""}${save.site}`}
+          aria-label={save.update ? (save.username ? tr("Update password for {username} on {site}", { username: save.username, site: save.site }) : tr("Update password for {site}", { site: save.site })) : save.username ? tr("Save password for {username} on {site}", { username: save.username, site: save.site }) : tr("Save password for {site}", { site: save.site })}
           tabIndex={-1}
           onKeyDown={(e) => e.key === "Escape" && passwordAct(save.page, "dismiss")}
           style={(() => {
             const f = (JSON.parse(frames) as { page: string; y: number; x: number; width: number }[]).find((x) => x.page === activeId);
             // macOS pins it 16 from the content view's top-right corner, which puts its right edge 8 inside the page's;
             // here the window's own buttons hold that corner, so it hangs 8 inside the page's top-right instead.
-            return f ? { top: f.y + 8, right: Math.max(0, window.innerWidth - (f.x + f.width) + 8) } : undefined;
+            return f ? { left: "auto", top: f.y + 8, right: Math.max(0, window.innerWidth - (f.x + f.width) + 8) } : undefined;
           })()}
         >
           <div className="head">
             <Icon name="key.fill" size={15} weight="semibold" />
-            {save.update ? "Update password?" : "Save password?"}
+            {save.update ? tr("Update password?") : tr("Save password?")}
           </div>
           <p className="sub">{save.username ? `${save.username} · ${save.site}` : save.site}</p>
           <div className="buttons">
             <button className="primary" autoFocus onClick={() => passwordAct(save.page, "save")}>
-              {save.update ? "Update" : "Save"}
+              {save.update ? tr("Update") : tr("Save")}
             </button>
-            <button onClick={() => passwordAct(save.page, "dismiss")}>Not now</button>
-            {!save.update && <button onClick={() => passwordAct(save.page, "never")}>Never</button>}
+            <button onClick={() => passwordAct(save.page, "dismiss")}>{tr("Not now")}</button>
+            {!save.update && <button onClick={() => passwordAct(save.page, "never")}>{tr("Never")}</button>}
           </div>
-          <button className="dismiss" aria-label="Dismiss" title="Dismiss" onClick={() => passwordAct(save.page, "dismiss")}>
+          <button className="dismiss" aria-label={tr("Dismiss")} title={tr("Dismiss")} onClick={() => passwordAct(save.page, "dismiss")}>
             <Icon name="xmark" size={11} weight="semibold" />
           </button>
         </div>
@@ -1720,31 +1731,31 @@ const PAGE_RADIUS = settings.pageCorners;
           ref={card}
           className="prompt-card card-glass"
           role="dialog"
-          aria-label={appAsk.error ? "Couldn't install app" : `Install ${appAsk.name}?`}
+          aria-label={appAsk.error ? tr("Couldn't install app") : tr("Install {name}?", { name: appAsk.name })}
           tabIndex={-1}
           onKeyDown={(e) => e.key === "Escape" && decideApp(false)}
           style={(() => {
             const f = (JSON.parse(frames) as { page: string; y: number; x: number; width: number }[]).find((x) => x.page === activeId);
-            return f ? { top: f.y + 8, right: Math.max(0, window.innerWidth - (f.x + f.width) + 8) } : undefined;
+            return f ? { left: "auto", top: f.y + 8, right: Math.max(0, window.innerWidth - (f.x + f.width) + 8) } : undefined;
           })()}
         >
           <div className="head">
             {appAsk.icon ? <img src={appAsk.icon} width={18} height={18} alt="" /> : <Icon name="square.and.arrow.down.fill" size={15} weight="semibold" />}
-            {appAsk.error ? "Couldn't install app" : `Install ${appAsk.name}?`}
+            {appAsk.error ? tr("Couldn't install app") : tr("Install {name}?", { name: appAsk.name })}
           </div>
           {appAsk.error ? (
             <p className="sub">{appAsk.error}</p>
           ) : (
             <>
               <p className="sub">{(() => { try { return new URL(appAsk.url).host; } catch { return appAsk.url; } })()}</p>
-              <p className="sub wrap">It will be added to Web Apps in this Space and open in its own tab.</p>
+              <p className="sub wrap">{tr("It will be added to Web Apps in this Space and open in its own tab.")}</p>
             </>
           )}
           <div className="buttons">
             <button className="primary" autoFocus onClick={() => decideApp(!appAsk.error)}>
-              {appAsk.error ? "OK" : "Install"}
+              {appAsk.error ? tr("OK") : tr("Install")}
             </button>
-            {!appAsk.error && <button onClick={() => decideApp(false)}>Cancel</button>}
+            {!appAsk.error && <button onClick={() => decideApp(false)}>{tr("Cancel")}</button>}
           </div>
         </div>
       )}
@@ -1753,7 +1764,7 @@ const PAGE_RADIUS = settings.pageCorners;
           card,
           (() => {
             const f = (JSON.parse(frames) as { page: string; y: number; x: number; width: number }[]).find((x) => x.page === activeId);
-            return f ? { top: f.y + 8, right: Math.max(0, window.innerWidth - (f.x + f.width) + 8) } : undefined;
+            return f ? { left: "auto", top: f.y + 8, right: Math.max(0, window.innerWidth - (f.x + f.width) + 8) } : undefined;
           })(),
         )
       )}
@@ -1863,7 +1874,7 @@ const PAGE_RADIUS = settings.pageCorners;
                 if (how !== "little") return openTab(toolURL(kind), how);
                 // Shift: a look in Little Melon, which can still keep it as a tab (macOS openTool's .little).
                 if (!space) return;
-                const peek = { url: toolURL(kind), context: { spaceId: space.id, theme: toolThemeFor(space) } };
+                const peek = { url: toolURL(kind), context: { spaceId: space.id, theme: toolThemeFor(space), language: language() } };
                 if (activeId && active && !isShellURL(active.url)) command({ type: "page.peek", page: activeId, ...peek });
                 else command({ type: "little.open", profile: space.profileId, ...peek });
               }}

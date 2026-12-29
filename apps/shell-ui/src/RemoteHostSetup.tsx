@@ -19,6 +19,7 @@ import { callCore } from "./core.js";
 import { Line, type LineName } from "./settingsKit.js";
 import type { Space } from "./spaces.js";
 import "./remote-setup.css";
+import { t as tr } from "@melon/i18n";
 
 export interface SshHost {
   host: string;
@@ -63,7 +64,7 @@ function resolvedSummary(r: SshResolved) {
 }
 
 function hostDetail(h: SshHost) {
-  if (h.source === "known-hosts") return `Connected before${h.port ? ` · port ${h.port}` : ""}`;
+  if (h.source === "known-hosts") return [tr("Connected before"), h.port ? tr("port {port}", { port: h.port }) : ""].filter(Boolean).join(" · ");
   return `~/.ssh/config${h.hostName ? ` · ${h.user ? `${h.user}@` : ""}${h.hostName}` : ""}`;
 }
 
@@ -217,49 +218,38 @@ export function RemoteHostSetup(p: {
   }
 
   const retry = (
-    <button type="button" className="se-button" onClick={() => connect()}>
-      Try Again
-    </button>
+    <button type="button" className="se-button" onClick={() => connect()}>{tr("Try Again")}</button>
   );
 
   function statusCard() {
-    if (checking) return <StatusLine text={`Connecting to ${name}…`} />;
+    if (checking) return <StatusLine text={tr("Connecting to {name}…", { name })} />;
     const c = check;
     if (!c) return null;
     if (c.ok)
       return (
         <>
-          <StatusLine glyph="checkmark.circle.fill" tint="var(--rh-green)" text={`Connected${c.platform ? ` · ${c.platform}` : ""}`}>
-            <button type="button" className="rh-link" onClick={() => connect()}>
-              Check Again
-            </button>
+          <StatusLine glyph="checkmark.circle.fill" tint="var(--rh-green)" text={[tr("Connected"), c.platform].filter(Boolean).join(" · ")}>
+            <button type="button" className="rh-link" onClick={() => connect()}>{tr("Check Again")}</button>
           </StatusLine>
           {c.signedIn && !c.createdKey && (
             <div className="rh-row">
-              <span className="rh-note">Signed in with a password. Melon will ask again after you quit.</span>
+              <span className="rh-note">{tr("Signed in with a password. Melon will ask again after you quit.")}</span>
               <span className="se-grow" />
-              <button type="button" className="rh-link" onClick={() => void call("ssh.signOut", { host: ssh }).finally(() => connect())}>
-                Forget Password
-              </button>
+              <button type="button" className="rh-link" onClick={() => void call("ssh.signOut", { host: ssh }).finally(() => connect())}>{tr("Forget Password")}</button>
             </div>
           )}
           {c.createdKey && (
-            <span className="rh-note">
-              Melon made a key for this PC at {c.createdKey.replace(/\.pub$/, "")} and added it to {name}.
-            </span>
+            <span className="rh-note">{tr("Melon made a key for this PC at {value} and added it to {name}.", { value: c.createdKey.replace(/\.pub$/, ""), name })}</span>
           )}
         </>
       );
     if (c.kind === "host-key-unknown")
       return (
         <>
-          <StatusLine glyph="questionmark.circle.fill" tint="var(--rh-yellow)" text={`First time connecting to ${name}`} />
-          <Message>
-            Check that this matches the server's key (ask whoever runs it, or run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on it) before
-            trusting it.
-          </Message>
+          <StatusLine glyph="questionmark.circle.fill" tint="var(--rh-yellow)" text={tr("First time connecting to {name}", { name })} />
+          <Message>{tr("Check that this matches the server's key (ask whoever runs it, or run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on it) before trusting it.")}</Message>
           {keys.length === 0 ? (
-            <Message>Fetching the key's fingerprint…</Message>
+            <Message>{tr("Fetching the key's fingerprint…")}</Message>
           ) : (
             <div className="rh-keys">
               {[...keys]
@@ -273,9 +263,7 @@ export function RemoteHostSetup(p: {
             </div>
           )}
           <div className="rh-row">
-            <button type="button" className="se-button prominent" disabled={keys.length === 0} onClick={() => connect(true)}>
-              Trust and Connect
-            </button>
+            <button type="button" className="se-button prominent" disabled={keys.length === 0} onClick={() => connect(true)}>{tr("Trust and Connect")}</button>
             {retry}
           </div>
         </>
@@ -283,27 +271,22 @@ export function RemoteHostSetup(p: {
     if (c.kind === "host-key-changed")
       return (
         <>
-          <StatusLine glyph="exclamationmark.octagon.fill" tint="var(--rh-red)" text="The host's key has changed" />
-          <Message>
-            Melon won't connect: this can mean someone is intercepting the connection. If the server was reinstalled, remove its old entry with{" "}
-            `ssh-keygen -R {resolved?.hostName ?? name}` in a terminal, then try again.
-          </Message>
+          <StatusLine glyph="exclamationmark.octagon.fill" tint="var(--rh-red)" text={tr("The host's key has changed")} />
+          <Message>{tr("Melon won't connect: this can mean someone is intercepting the connection. If the server was reinstalled, remove its old entry with `ssh-keygen -R {value}` in a terminal, then try again.", { value: resolved?.hostName ?? name })}</Message>
           <div className="rh-row">{retry}</div>
         </>
       );
     if (c.kind === "ssh-auth" && c.passwordAllowed)
       return (
         <>
-          <StatusLine glyph="lock.fill" tint="var(--rh-orange)" text={`${name} needs a password`} />
-          <Message>
-            None of this PC's SSH keys are accepted there. Sign in with the account password, as you would in a terminal. Melon keeps it until you quit.
-          </Message>
+          <StatusLine glyph="lock.fill" tint="var(--rh-orange)" text={tr("{name} needs a password", { name })} />
+          <Message>{tr("None of this PC's SSH keys are accepted there. Sign in with the account password, as you would in a terminal. Melon keeps it until you quit.")}</Message>
           <div className="rh-row">
             <input
               className="rh-secure"
               type="password"
               value={password}
-              placeholder={`Password for ${account}`}
+              placeholder={tr("Password for {account}", { account })}
               autoFocus
               onChange={(e) => setPassword(e.target.value)}
               onKeyDown={(e) => {
@@ -314,12 +297,12 @@ export function RemoteHostSetup(p: {
               }}
             />
             <button type="button" className="se-button prominent" disabled={!password || checking} onClick={signIn}>
-              {addKey ? "Add Key" : "Sign In"}
+              {addKey ? tr("Add Key") : tr("Sign In")}
             </button>
           </div>
-          <label className="rh-check" title="Runs the key setup with this password, making a key at ~/.ssh/id_ed25519 first if this PC has none.">
+          <label className="rh-check" title={tr("Runs the key setup with this password, making a key at ~/.ssh/id_ed25519 first if this PC has none.")}>
             <input type="checkbox" checked={addKey} onChange={(e) => setAddKey(e.target.checked)} />
-            <span>Also add this PC's key to {name}, so it won't ask again</span>
+            <span>{tr("Also add this PC's key to {name}, so it won't ask again", { name })}</span>
           </label>
           {setupError && <span className="rh-error">{setupError}</span>}
         </>
@@ -327,11 +310,8 @@ export function RemoteHostSetup(p: {
     if (c.kind === "ssh-auth")
       return (
         <>
-          <StatusLine glyph="key.fill" tint="var(--rh-orange)" text={`${name} doesn't accept this PC's key`} />
-          <Message>
-            The host only takes SSH keys. Add this PC's public key to ~/.ssh/authorized_keys on the host, or point its entry in your SSH config at the
-            right key with IdentityFile.
-          </Message>
+          <StatusLine glyph="key.fill" tint="var(--rh-orange)" text={tr("{name} doesn't accept this PC's key", { name })} />
+          <Message>{tr("The host only takes SSH keys. Add this PC's public key to ~/.ssh/authorized_keys on the host, or point its entry in your SSH config at the right key with IdentityFile.")}</Message>
           <div className="rh-row">
             {publicKey && (
               <button
@@ -342,19 +322,17 @@ export function RemoteHostSetup(p: {
                   setCopiedKey(true);
                 }}
               >
-                {copiedKey ? "Copied" : "Copy This PC's Public Key"}
+                {copiedKey ? tr("Copied") : tr("Copy This PC's Public Key")}
               </button>
             )}
-            <button type="button" className="se-button" onClick={() => editSshConfig(host)}>
-              Edit SSH Config…
-            </button>
+            <button type="button" className="se-button" onClick={() => editSshConfig(host)}>{tr("Edit SSH Config…")}</button>
             {retry}
           </div>
         </>
       );
     return (
       <>
-        <StatusLine glyph="exclamationmark.triangle.fill" tint="var(--rh-orange)" text="Couldn't connect" />
+        <StatusLine glyph="exclamationmark.triangle.fill" tint="var(--rh-orange)" text={tr("Couldn't connect")} />
         {c.error && <Message>{c.error}</Message>}
         <div className="rh-row">{retry}</div>
       </>
@@ -371,7 +349,7 @@ export function RemoteHostSetup(p: {
   return (
     <div className="rh">
       <div className="se-step">
-        <h6>Server</h6>
+        <h6>{tr("Server")}</h6>
         <button
           type="button"
           className={`se-server${picking ? " open" : ""}${ssh && resolved ? " chosen" : ""}`}
@@ -388,7 +366,7 @@ export function RemoteHostSetup(p: {
               {resolved && <small>{resolvedSummary(resolved)}</small>}
             </span>
           ) : (
-            <span className="se-server-placeholder">Choose a server…</span>
+            <span className="se-server-placeholder">{tr("Choose a server…")}</span>
           )}
           <span className="se-grow" />
           <Line name="chevron.up.chevron.down" size={9} />
@@ -402,7 +380,7 @@ export function RemoteHostSetup(p: {
                 <input
                   autoFocus
                   value={query}
-                  placeholder="Search hosts, or type user@host:port"
+                  placeholder={tr("Search hosts, or type user@host:port")}
                   spellCheck={false}
                   onChange={(e) => {
                     setQuery(e.target.value);
@@ -421,19 +399,17 @@ export function RemoteHostSetup(p: {
               </label>
               {count === 0 ? (
                 <div className="rh-empty">
-                  <p>No hosts in ~/.ssh/config or known_hosts yet. Type user@host, or add one to your SSH config.</p>
-                  <button type="button" className="se-button" onClick={() => editSshConfig(host)}>
-                    Edit SSH Config…
-                  </button>
+                  <p>{tr("No hosts in ~/.ssh/config or known_hosts yet. Type user@host, or add one to your SSH config.")}</p>
+                  <button type="button" className="se-button" onClick={() => editSshConfig(host)}>{tr("Edit SSH Config…")}</button>
                 </div>
               ) : (
                 <div className="se-popover-list" style={{ maxHeight: Math.min(count * 40 + 40, 300) }}>
-                  {typed && <HostRow index={0} hi={highlighted} glyph="arrow.right.circle" title={`Connect to “${typed}”`} detail="A host that isn't in your SSH config" hover={setHighlighted} run={() => commitTyped(typed)} />}
-                  {configs.length > 0 && <h6>SSH Config</h6>}
+                  {typed && <HostRow index={0} hi={highlighted} glyph="arrow.right.circle" title={tr("Connect to “{typed}”", { typed })} detail={tr("A host that isn't in your SSH config")} hover={setHighlighted} run={() => commitTyped(typed)} />}
+                  {configs.length > 0 && <h6>{tr("SSH Config")}</h6>}
                   {configs.map((h, i) => (
                     <HostRow key={h.host} index={i + (typed ? 1 : 0)} hi={highlighted} glyph="doc.text" title={h.host} detail={hostDetail(h)} selected={h.host === ssh} hover={setHighlighted} run={() => pick(h.host)} />
                   ))}
-                  {known.length > 0 && <h6>Connected Before</h6>}
+                  {known.length > 0 && <h6>{tr("Connected Before")}</h6>}
                   {known.map((h, i) => (
                     <HostRow
                       key={h.host}
@@ -456,11 +432,11 @@ export function RemoteHostSetup(p: {
       {ssh ? (
         <>
           <div className="se-step">
-            <h6>Connection</h6>
+            <h6>{tr("Connection")}</h6>
             <div className="se-status">{statusCard()}</div>
           </div>
           <div className="se-step">
-            <h6>Project folder</h6>
+            <h6>{tr("Project folder")}</h6>
             {check?.ok ? (
               <FolderBrowser
                 key={ssh}
@@ -477,15 +453,15 @@ export function RemoteHostSetup(p: {
             ) : (
               <div className="rh-row">
                 <label className="se-input mono rh-grow">
-                  <input value={p.path} placeholder="~ (your home folder on the server)" spellCheck={false} onChange={(e) => p.setPath(e.target.value)} />
+                  <input value={p.path} placeholder={tr("~ (your home folder on the server)")} spellCheck={false} onChange={(e) => p.setPath(e.target.value)} />
                 </label>
-                <span className="rh-note">Connect to browse</span>
+                <span className="rh-note">{tr("Connect to browse")}</span>
               </div>
             )}
           </div>
         </>
       ) : (
-        <p className="rh-intro">Melon uses your ~/.ssh/config, keys and ssh-agent, like a terminal. A password stays in memory until you quit.</p>
+        <p className="rh-intro">{tr("Melon uses your ~/.ssh/config, keys and ssh-agent, like a terminal. A password stays in memory until you quit.")}</p>
       )}
     </div>
   );
@@ -582,7 +558,7 @@ export function FolderBrowser(p: {
       setError(null);
       p.setPath(l.path);
     } else if (fallback && fallback !== dir) void load(fallback);
-    else setError(`Couldn't open ${dir}.`);
+    else setError(tr("Couldn't open {dir}.", { dir }));
   }
   useEffect(() => {
     void load(p.path || home || "~", home ?? "~");
@@ -599,7 +575,7 @@ export function FolderBrowser(p: {
     let rest = at;
     let base = "";
     if (home && (rest === home || rest.startsWith(home.endsWith(sep) ? home : home + sep))) {
-      out.push({ title: "Home", path: home, home: true });
+      out.push({ title: tr("Home"), path: home, home: true });
       rest = rest.slice(home.length);
       base = home;
     } else {
@@ -619,8 +595,8 @@ export function FolderBrowser(p: {
   }, [crumbs]);
 
   const places: Place[] = p.places ?? [
-    { title: "Home", glyph: "house", path: "~" },
-    { title: "Root", glyph: "internaldrive", path: "/" },
+    { title: tr("Home"), glyph: "house", path: "~" },
+    { title: tr("Root"), glyph: "internaldrive", path: "/" },
   ];
   const place = (title: string, items: typeof places) => (
     <div className="rh-places">
@@ -641,12 +617,12 @@ export function FolderBrowser(p: {
   return (
     <div className="rh-browser">
       <div className="rh-side">
-        {place("Places", places)}
-        {p.recents.length > 0 && place("Recent", p.recents)}
+        {place(tr("Places"), places)}
+        {p.recents.length > 0 && place(tr("Recent"), p.recents)}
       </div>
       <div className="rh-main">
         <div className="rh-bar">
-          <button type="button" className="rh-icon" title="Enclosing folder" disabled={!listing || listing.path === rootOf(listing.path)} onClick={() => listing && void load(parent(listing.path))}>
+          <button type="button" className="rh-icon" title={tr("Enclosing folder")} disabled={!listing || listing.path === rootOf(listing.path)} onClick={() => listing && void load(parent(listing.path))}>
             <Line name="chevron.backward" size={10} weight="semibold" />
           </button>
           {typing ? (
@@ -654,7 +630,7 @@ export function FolderBrowser(p: {
               className="rh-typed"
               autoFocus
               value={typed}
-              placeholder="Go to folder"
+              placeholder={tr("Go to folder")}
               spellCheck={false}
               onChange={(e) => setTyped(e.target.value)}
               onKeyDown={(e) => {
@@ -687,7 +663,7 @@ export function FolderBrowser(p: {
           <button
             type="button"
             className="rh-icon"
-            title={typing ? "Cancel" : "Type a path"}
+            title={typing ? tr("Cancel") : tr("Type a path")}
             onClick={() => {
               setTyped(listing?.path ?? p.path);
               setTyping(!typing);
@@ -695,7 +671,7 @@ export function FolderBrowser(p: {
           >
             <Line name={typing ? "xmark.circle.fill" : "text.cursor"} size={11} />
           </button>
-          <button type="button" className={`rh-icon${hidden ? " on" : ""}`} title={hidden ? "Hide hidden folders" : "Show hidden folders"} onClick={() => setHidden(!hidden)}>
+          <button type="button" className={`rh-icon${hidden ? " on" : ""}`} title={hidden ? tr("Hide hidden folders") : tr("Show hidden folders")} onClick={() => setHidden(!hidden)}>
             <Line name={hidden ? "eye" : "eye.slash"} size={11} />
           </button>
         </div>
@@ -706,19 +682,17 @@ export function FolderBrowser(p: {
                 <Line name="exclamationmark.triangle" size={18} />
               </span>
               <span>{error}</span>
-              <button type="button" className="se-button" onClick={() => void load(home ?? "~")}>
-                Go Home
-              </button>
+              <button type="button" className="se-button" onClick={() => void load(home ?? "~")}>{tr("Go Home")}</button>
             </div>
           ) : !listing ? (
             <div className="rh-center row">
               <span className="se-spinner" />
-              <span>Reading…</span>
+              <span>{tr("Reading…")}</span>
             </div>
           ) : dirs.length === 0 ? (
             <div className="rh-center">
               <Line name="folder" size={20} />
-              <span>No folders inside {nameOf(listing.path)}</span>
+              <span>{tr("No folders inside {value}", { value: nameOf(listing.path) })}</span>
             </div>
           ) : (
             <div className="rh-dirs">

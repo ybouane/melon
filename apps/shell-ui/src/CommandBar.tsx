@@ -7,6 +7,7 @@ import { track } from "./telemetry.js";
 import { TOOLS, isShellURL, isStartURL, toolFor, toolURL, type ToolKind } from "./tools.js";
 import { IS_PRIVATE } from "./windowRole.js";
 import { onLinux } from "./os";
+import { t } from "@melon/i18n";
 
 /** Where a row leads, as Arc shows it: no scheme, no "www.", no trailing slash (CommandBar.Row.shownURL). */
 const shortURL = (raw: string) => {
@@ -20,10 +21,10 @@ const shortURL = (raw: string) => {
 
 /** Melon's History page and Chrome's own pages, which Melon reuses. */
 const PAGES: { url: string; title: string; icon: IconName }[] = [
-  { url: "melon://history", title: "History", icon: "clock.arrow.circlepath" },
-  { url: "chrome://downloads", title: "Downloads", icon: "arrow.down.circle" },
-  { url: "chrome://extensions", title: "Extensions", icon: "puzzlepiece.extension" },
-  { url: "chrome://settings", title: "Settings", icon: "gearshape" },
+  { url: "melon://history", title: t("History"), icon: "clock.arrow.circlepath" },
+  { url: "chrome://downloads", title: t("Downloads"), icon: "arrow.down.circle" },
+  { url: "chrome://extensions", title: t("Extensions"), icon: "puzzlepiece.extension" },
+  { url: "chrome://settings", title: t("Settings"), icon: "gearshape" },
 ];
 
 type Row = {
@@ -38,14 +39,14 @@ type Row = {
 };
 
 const COMMANDS: { kind: ToolKind; title: string; icon: IconName }[] = [
-  { kind: "terminal", title: "New Terminal", icon: "terminal" },
-  { kind: "agents", title: "New Agent", icon: "sparkles" },
-  { kind: "git", title: "Source Control (Git)", icon: "arrow.triangle.branch" },
-  { kind: "files", title: onLinux ? "Files" : "File Explorer", icon: "folder.fill" },
-  { kind: "notes", title: "Notes", icon: "note.text" },
-  { kind: "tasks", title: "Tasks", icon: "checklist" },
-  { kind: "search", title: "Find File…", icon: "folder" },
-  { kind: "editor", title: "Editor", icon: "doc.text" },
+  { kind: "terminal", title: t("New Terminal"), icon: "terminal" },
+  { kind: "agents", title: t("New Agent"), icon: "sparkles" },
+  { kind: "git", title: t("Source Control (Git)"), icon: "arrow.triangle.branch" },
+  { kind: "files", title: onLinux ? t("Files") : t("File Explorer"), icon: "folder.fill" },
+  { kind: "notes", title: t("Notes"), icon: "note.text" },
+  { kind: "tasks", title: t("Tasks"), icon: "checklist" },
+  { kind: "search", title: t("Find File…"), icon: "folder" },
+  { kind: "editor", title: t("Editor"), icon: "doc.text" },
 ];
 
 interface Props {
@@ -84,7 +85,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
       // Only the engine's search for what's typed.
       if (!query) return [];
       const url = engineURL(engine, query);
-      return [{ key: `engine:${engine.keyword}`, icon: "magnifyingglass", favicon: engineIcon(engine), title: query, hint: `Search ${engine.name}`, run: () => props.openURL(url, "here") }];
+      return [{ key: `engine:${engine.keyword}`, icon: "magnifyingglass", favicon: engineIcon(engine), title: query, hint: t("Search {name}", { name: engine.name }), run: () => props.openURL(url, "here") }];
     }
     if (query && query !== props.initial.trim()) {
       const url = resolveInput(query, props.search);
@@ -93,7 +94,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
         key: "go",
         icon: search ? "magnifyingglass" : "globe",
         title: query,
-        hint: search ? "Search" : "Go",
+        hint: search ? t("Search") : t("Go"),
         run: () => props.openURL(url, "here"),
       });
     }
@@ -101,7 +102,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
     const askAt = isQuestion(query) ? askURL(props.ask ?? "ChatGPT", query) : undefined;
     // First, so Return asks it (SettingsDialog's Search footer); the search stays one row down.
     if (askAt) {
-      out.unshift({ key: "ask", icon: "sparkles", title: `Ask ${props.ask ?? "ChatGPT"}`, hint: "Quick Ask", run: () => (track("quick_ask", { provider: props.ask ?? "ChatGPT" }), props.peek(askAt, { question: query, provider: props.ask ?? "ChatGPT" })) });
+      out.unshift({ key: "ask", icon: "sparkles", title: t("Ask {value}", { value: props.ask ?? "ChatGPT" }), hint: t("Quick Ask"), run: () => (track("quick_ask", { provider: props.ask ?? "ChatGPT" }), props.peek(askAt, { question: query, provider: props.ask ?? "ChatGPT" })) });
     }
     if (!query) {
       // Nothing typed, as on macOS: the tabs used last (not the one in front), then the first commands.
@@ -112,8 +113,8 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
           key: `tab-${tab.id}`,
           icon: "globe",
           favicon: tab.icon,
-          title: tab.title || toolName || (isStartURL(tab.url) ? "New Tab" : tab.url),
-          hint: "Switch to Tab",
+          title: tab.title || toolName || (isStartURL(tab.url) ? t("New Tab") : tab.url),
+          hint: t("Switch to Tab"),
           run: () => props.select(tab.id),
           tab,
         });
@@ -127,8 +128,8 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
           key: `tab-${tab.id}`,
           icon: "globe",
           favicon: tab.icon,
-          title: tab.title || toolName || (isStartURL(tab.url) ? "New Tab" : tab.url),
-          hint: "Switch to Tab",
+          title: tab.title || toolName || (isStartURL(tab.url) ? t("New Tab") : tab.url),
+          hint: t("Switch to Tab"),
           run: () => props.select(tab.id),
           tab,
         });
@@ -143,12 +144,12 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
       // A command named by what was typed outranks searching for it.
       const title = c.title.toLowerCase();
       strong ||= q.length >= 2 && (c.kind.startsWith(q) || title.replace(/^new /, "").startsWith(q) || (q.startsWith("new ") && title.startsWith(q)));
-      commands.push({ key: c.kind, icon: c.icon, title: c.title, hint: "Run", run: () => props.openTool(c.kind, "tab") });
+      commands.push({ key: c.kind, icon: c.icon, title: c.title, hint: t("Run"), run: () => props.openTool(c.kind, "tab") });
     }
     for (const page of PAGES) {
       if (!q || page.title.toLowerCase().includes(q)) {
         strong ||= q.length >= 2 && page.title.toLowerCase().startsWith(q);
-        commands.push({ key: page.url, icon: page.icon, title: page.title, hint: "Open", run: () => props.openURL(page.url, "tab") });
+        commands.push({ key: page.url, icon: page.icon, title: page.title, hint: t("Open"), run: () => props.openURL(page.url, "tab") });
       }
     }
     // macOS shows five commands with nothing typed and three for a query.
@@ -226,7 +227,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
       <div className="bar-input">
         <Icon name="magnifyingglass" size={16} weight="medium" />
         {engine && (
-          <span className="engine-chip" aria-label={`Searching ${engine.name}`}>
+          <span className="engine-chip" aria-label={t("Searching {name}", { name: engine.name })}>
             {engineIcon(engine) && <Favicon src={engineIcon(engine)!} size={16} />}
             {engine.name}
           </span>
@@ -239,8 +240,8 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
           aria-controls={rows.length > 0 ? "bar-rows" : undefined}
           aria-activedescendant={rows.length > 0 ? `bar-row-${index}` : undefined}
           value={text}
-          aria-label={engine ? `Search ${engine.name}` : props.initial ? "Edit address" : "Search or enter address"}
-          placeholder={engine ? "Search…" : "Search or enter address…"}
+          aria-label={engine ? t("Search {name}", { name: engine.name }) : props.initial ? t("Edit address") : t("Search or enter address")}
+          placeholder={engine ? t("Search…") : t("Search or enter address…")}
           onFocus={(e) => e.target.select()}
           onChange={(e) => {
             const v = e.target.value;
@@ -254,24 +255,22 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
           }}
         />
         {tabEngine && (
-          <span className="tab-hint" aria-label={`Press Tab to search ${tabEngine.name}`}>
-            Search {tabEngine.name}
-            <span className="key">Tab</span>
+          <span className="tab-hint" aria-label={t("Press Tab to search {name}", { name: tabEngine.name })}>{t("Search {name}", { name: tabEngine.name })}<span className="key">Tab</span>
           </span>
         )}
       </div>
       {rows.length > 0 && (
-        <ul id="bar-rows" className="bar-rows" role="listbox" aria-label="Results">
+        <ul id="bar-rows" className="bar-rows" role="listbox" aria-label={t("Results")}>
           {rows.map((row, i) => {
             const role = row.key.startsWith("tab-") ? "tab" : row.key === "go" || row.key === "ask" ? row.key : "command";
             const prev = rows[i - 1];
             const prevRole = prev ? (prev.key.startsWith("tab-") ? "tab" : prev.key === "go" || prev.key === "ask" ? prev.key : "command") : undefined;
             // Headers only for the launcher (nothing typed): "Recent Tabs" and "Commands" (CommandBar.sections).
-            const header = !query && role !== prevRole ? (role === "tab" ? "Recent Tabs" : "Commands") : undefined;
+            const header = !query && role !== prevRole ? (role === "tab" ? t("Recent Tabs") : t("Commands")) : undefined;
             const where = row.tab && !toolFor(row.tab.url) && !isShellURL(row.tab.url) ? shortURL(row.tab.url) : "";
             const selected = i === index;
             // A tab always says "Switch to Tab"; Ask and search name themselves; the rest only on the chosen row.
-            const showAct = selected || role === "tab" || role === "ask" || row.hint === "Search";
+            const showAct = selected || role === "tab" || role === "ask" || row.hint === t("Search");
             return (
               <Fragment key={row.key}>
                 {header && (
@@ -306,20 +305,17 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
       {rows.length > 0 && (
         <div className="bar-hints">
           <span>
-            <Icon name="return" size={9} weight="semibold" /> {rows[index]?.hint ?? "Open"}
+            <Icon name="return" size={9} weight="semibold" /> {rows[index]?.hint ?? t("Open")}
           </span>
           <span>
-            <span className="key">Alt</span> Split
-          </span>
+            <span className="key">Alt</span>{" "}{t("Split")}</span>
           <span>
-            <span className="key">Ctrl</span> New Tab
-          </span>
+            <span className="key">Ctrl</span>{" "}{t("New Tab")}</span>
           <span>
-            <span className="key">Shift</span> Little Melon
-          </span>
+            <span className="key">Shift</span>{" "}{t("Little Melon")}</span>
           <span className="grow" />
           <kbd>esc</kbd>
-          <span>Close</span>
+          <span>{t("Close")}</span>
         </div>
       )}
     </div>

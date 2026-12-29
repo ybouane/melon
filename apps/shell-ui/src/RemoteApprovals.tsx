@@ -21,6 +21,7 @@ import { displayHost } from "./RemoteHostSetup.js";
 import { Line, type LineName } from "./settingsKit.js";
 import "./remote-approvals.css";
 import { WINDOW_ROLE } from "./windowRole.js";
+import { t as tr } from "@melon/i18n";
 
 interface PasswordRequest {
   requestId: string;
@@ -68,11 +69,11 @@ interface McpPairing {
 
 /** The access levels, lowest first (AgentsSettings.swift McpAccessLevel). */
 const ACCESS = [
-  { id: "read-only", title: "Read only", detail: "Lists, reads and waits on sessions. Changes nothing." },
-  { id: "approval-required", title: "Ask first", detail: "Also starts and messages sessions that ask you before they act." },
-  { id: "auto-accept-edits", title: "Accept edits", detail: "Also sessions that edit files without asking." },
-  { id: "auto", title: "Auto", detail: "Also sessions in Auto mode." },
-  { id: "full-access", title: "Full access", detail: "Any session, including Full access ones." },
+  { id: "read-only", title: tr("Read only"), detail: tr("Lists, reads and waits on sessions. Changes nothing.") },
+  { id: "approval-required", title: tr("Ask first"), detail: tr("Also starts and messages sessions that ask you before they act.") },
+  { id: "auto-accept-edits", title: tr("Accept edits"), detail: tr("Also sessions that edit files without asking.") },
+  { id: "auto", title: tr("Auto"), detail: tr("Also sessions in Auto mode.") },
+  { id: "full-access", title: tr("Full access"), detail: tr("Any session, including Full access ones.") },
 ] as const;
 
 function deviceGlyph(platform?: string): LineName {
@@ -114,7 +115,7 @@ function platformName(platform?: string): string {
       return "Windows";
     case undefined:
     case "":
-      return "Unknown device";
+      return tr("Unknown device");
     default:
       return platform!;
   }
@@ -203,7 +204,7 @@ export function useRemoteAsks(host: Host): RemoteAsks {
             if (!r.words || told.has(key)) continue;
             told.add(key);
             const words = Array.isArray(r.words) ? r.words.join(" ") : r.words;
-            host.send({ type: "app.notify", title: `Approve ${r.name}?`, body: `It wants to sync with your Melon account. Open Melon to compare the codes: ${words}`, inactiveOnly: true });
+            host.send({ type: "app.notify", title: tr("Approve {name}?", { name: r.name }), body: tr("It wants to sync with your Melon account. Open Melon to compare the codes: {words}", { words }), inactiveOnly: true });
           }
           const words = st?.vault?.phase === "waiting" ? (st.vault.myWords ?? undefined) : undefined;
           if (!words) waitingClosed.current = false;
@@ -296,7 +297,7 @@ export const SshPasswordDialog = forwardRef<HTMLDivElement, { host: Host; reques
         ref={ref}
         className="ssh-alert"
         role="alertdialog"
-        aria-label={again ? "That password wasn't accepted" : `Sign in to ${name}`}
+        aria-label={again ? tr("That password wasn't accepted") : tr("Sign in to {name}", { name })}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault();
@@ -307,16 +308,14 @@ export const SshPasswordDialog = forwardRef<HTMLDivElement, { host: Host; reques
         <span className="ssh-alert-icon">
           <Line name="lock.fill" size={56} weight="regular" />
         </span>
-        <strong>{again ? "That password wasn't accepted" : `Sign in to ${name}`}</strong>
+        <strong>{again ? tr("That password wasn't accepted") : tr("Sign in to {name}", { name })}</strong>
         {request.reason && <p>{request.reason}</p>}
         <p>
-          {again ? `Try the password for ${dest ?? name} again.` : `Enter the password or verification code for ${dest ?? name}.`} Melon keeps it only until
-          you quit.
-        </p>
+          {again ? tr("Try the password for {value} again.", { value: dest ?? name }) : tr("Enter the password or verification code for {value}.", { value: dest ?? name })}{" "}{tr("Melon keeps it only until you quit.")}</p>
         <input
           type="password"
           autoFocus
-          placeholder="Password"
+          placeholder={tr("Password")}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           onKeyDown={(e) => {
@@ -326,12 +325,8 @@ export const SshPasswordDialog = forwardRef<HTMLDivElement, { host: Host; reques
           }}
         />
         <div className="ssh-alert-buttons">
-          <button type="button" onClick={() => answer(null)}>
-            Cancel
-          </button>
-          <button type="button" className="default" onClick={submit}>
-            Sign In
-          </button>
+          <button type="button" onClick={() => answer(null)}>{tr("Cancel")}</button>
+          <button type="button" className="default" onClick={submit}>{tr("Sign In")}</button>
         </div>
       </div>
     );
@@ -387,9 +382,9 @@ export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: Remo
         <ApprovalCard
           key={r.grantId}
           glyph={deviceGlyph(r.platform)}
-          title={`Let ${r.deviceName} open “${r.spaceName}”?`}
-          subtitle={`${platformName(r.platform)} · signed in to your Melon account`}
-          approveTitle="Approve"
+          title={tr("Let {deviceName} open “{spaceName}”?", { deviceName: r.deviceName, spaceName: r.spaceName })}
+          subtitle={tr("{value} · signed in to your Melon account", { value: platformName(r.platform) })}
+          approveTitle={tr("Approve")}
           approve={async () => {
             // The server running the Space lets the device's key in; the grant sealed to it travels through the account.
             const request = { edPub: r.edPub, encPub: r.encPub, name: r.deviceName, ...(r.platform ? { platform: r.platform } : {}) };
@@ -404,10 +399,7 @@ export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: Remo
           close={() => asks.later(r.grantId)}
         >
           <div className="ac-body">
-            <small className="ac-note">
-              It can use this Space’s files, terminals and agents on the computer that runs it, and nothing else. You can revoke it any time by turning off the
-              Space’s sync with “Remove from all devices”.
-            </small>
+            <small className="ac-note">{tr("It can use this Space’s files, terminals and agents on the computer that runs it, and nothing else. You can revoke it any time by turning off the Space’s sync with “Remove from all devices”.")}</small>
           </div>
         </ApprovalCard>
       ))}
@@ -469,7 +461,7 @@ function ApprovalCard(p: {
           <strong>{p.title}</strong>
           <small>{p.subtitle}</small>
         </span>
-        <button type="button" className="ac-close" title="Decide later" aria-label="Decide later" onClick={p.close}>
+        <button type="button" className="ac-close" title={tr("Decide later")} aria-label={tr("Decide later")} onClick={p.close}>
           <Line name="xmark" size={9} weight="bold" />
         </button>
       </div>
@@ -478,9 +470,7 @@ function ApprovalCard(p: {
       <div className="ac-buttons">
         {busy && <span className="ac-spinner" />}
         <span className="ac-grow" />
-        <button type="button" className="ac-button destructive" disabled={busy} onClick={() => act(p.decline)}>
-          Decline
-        </button>
+        <button type="button" className="ac-button destructive" disabled={busy} onClick={() => act(p.decline)}>{tr("Decline")}</button>
         <button type="button" className="ac-button prominent" disabled={busy} onClick={() => act(p.approve)}>
           {p.approveTitle}
         </button>
@@ -496,9 +486,9 @@ function PairingCard({ request: r, approve, decline, close }: { request: Pairing
   return (
     <ApprovalCard
       glyph={deviceGlyph(r.platform)}
-      title={`${r.name} wants to use this PC`}
-      subtitle={`${platformName(r.platform)} · a new device pairing with Melon Server here`}
-      approveTitle="Approve"
+      title={tr("{name} wants to use this PC", { name: r.name })}
+      subtitle={tr("{value} · a new device pairing with Melon Server here", { value: platformName(r.platform) })}
+      approveTitle={tr("Approve")}
       approve={() => approve(scopes)}
       decline={decline}
       close={close}
@@ -506,26 +496,22 @@ function PairingCard({ request: r, approve, decline, close }: { request: Pairing
       <div className="ac-body">
         <div className="ac-words">
           <b>{r.words}</b>
-          <small>Approve only if {r.name} shows these same words. If you didn't just try to pair a device, decline.</small>
+          <small>{tr("Approve only if {name} shows these same words. If you didn't just try to pair a device, decline.", { name: r.name })}</small>
         </div>
         {(r.scopes.includes("pty") || r.scopes.includes("agents")) && (
           <div className="ac-scopes">
-            <span>Allow</span>
+            <span>{tr("Allow")}</span>
             {r.scopes.includes("pty") && (
               <label>
-                <input type="checkbox" checked={terminal} onChange={(e) => setTerminal(e.target.checked)} />
-                Terminal
-              </label>
+                <input type="checkbox" checked={terminal} onChange={(e) => setTerminal(e.target.checked)} />{tr("Terminal")}</label>
             )}
             {r.scopes.includes("agents") && (
               <label>
-                <input type="checkbox" checked={agents} onChange={(e) => setAgents(e.target.checked)} />
-                Agents
-              </label>
+                <input type="checkbox" checked={agents} onChange={(e) => setAgents(e.target.checked)} />{tr("Agents")}</label>
             )}
           </div>
         )}
-        {r.spaces && r.spaces.length > 0 && <small className="ac-note">{r.spaces.length === 1 ? "Limited to 1 Space." : `Limited to ${r.spaces.length} Spaces.`}</small>}
+        {r.spaces && r.spaces.length > 0 && <small className="ac-note">{r.spaces.length === 1 ? tr("Limited to 1 Space.") : tr("Limited to {count} Spaces.", { count: r.spaces.length })}</small>}
       </div>
     </ApprovalCard>
   );
@@ -534,30 +520,26 @@ function PairingCard({ request: r, approve, decline, close }: { request: Pairing
 /** This computer waiting to be approved (macOS VaultViews.swift `VaultWaitingCard`). */
 function WaitingCard({ words, recover, close }: { words: string; recover(): void; close(): void }) {
   return (
-    <div className="approval-card" role="dialog" aria-label="Approve this computer on another device" tabIndex={-1} onKeyDown={(e) => e.key === "Escape" && close()}>
+    <div className="approval-card" role="dialog" aria-label={tr("Approve this computer on another device")} tabIndex={-1} onKeyDown={(e) => e.key === "Escape" && close()}>
       <div className="ac-head">
         <span className="ac-icon">
           <Line name="lock.shield" size={15} />
         </span>
         <span className="ac-titles">
-          <strong>Approve this {onLinux ? "computer" : "PC"} on another device</strong>
-          <small>Your sync is end-to-end encrypted. Open Melon on a device signed in to your account and approve this {onLinux ? "computer" : "PC"}.</small>
+          <strong>{onLinux ? tr("Approve this computer on another device") : tr("Approve this PC on another device")}</strong>
+          <small>{onLinux ? tr("Your sync is end-to-end encrypted. Open Melon on a device signed in to your account and approve this computer.") : tr("Your sync is end-to-end encrypted. Open Melon on a device signed in to your account and approve this PC.")}</small>
         </span>
       </div>
       <div className="ac-body">
         <div className="ac-words">
           <b>{words}</b>
-          <small>The other device shows these words. Approve only if they match.</small>
+          <small>{tr("The other device shows these words. Approve only if they match.")}</small>
         </div>
       </div>
       <div className="ac-buttons">
-        <button type="button" className="ac-button" onClick={recover}>
-          Use Recovery Key…
-        </button>
+        <button type="button" className="ac-button" onClick={recover}>{tr("Use Recovery Key…")}</button>
         <span className="ac-grow" />
-        <button type="button" className="ac-button" onClick={close}>
-          Later
-        </button>
+        <button type="button" className="ac-button" onClick={close}>{tr("Later")}</button>
       </div>
     </div>
   );
@@ -568,9 +550,9 @@ function VaultCard({ request: r, approve, decline, close }: { request: VaultRequ
   return (
     <ApprovalCard
       glyph={deviceGlyph(r.platform)}
-      title={`${r.name} wants to sync`}
-      subtitle={`${platformName(r.platform)} · signed in to your Melon account`}
-      approveTitle="Approve"
+      title={tr("{name} wants to sync", { name: r.name })}
+      subtitle={tr("{value} · signed in to your Melon account", { value: platformName(r.platform) })}
+      approveTitle={tr("Approve")}
       approve={approve}
       decline={decline}
       close={close}
@@ -578,8 +560,8 @@ function VaultCard({ request: r, approve, decline, close }: { request: VaultRequ
       <div className="ac-body">
         <div className="ac-words">
           <b>{words}</b>
-          <small>Approve only if {r.name} shows these same words. Approving lets it read your synced Spaces and tabs.</small>
-          {r.unsigned && <small>It runs an older Melon that doesn&apos;t sign its key: update it first if you can.</small>}
+          <small>{tr("Approve only if {name} shows these same words. Approving lets it read your synced Spaces and tabs.", { name: r.name })}</small>
+          {r.unsigned && <small>{tr("It runs an older Melon that doesn't sign its key: update it first if you can.")}</small>}
         </div>
       </div>
     </ApprovalCard>
@@ -592,9 +574,9 @@ function McpCard({ request: r, approve, decline, close }: { request: McpPairing;
   return (
     <ApprovalCard
       glyph="sparkles"
-      title={`${r.label} wants to manage Melon's agents`}
-      subtitle={`An MCP client on this PC${r.cwd ? ` · ${r.cwd}` : ""}`}
-      approveTitle="Allow"
+      title={tr("{label} wants to manage Melon's agents", { label: r.label })}
+      subtitle={[tr("An MCP client on this PC"), r.cwd].filter(Boolean).join(" · ")}
+      approveTitle={tr("Allow")}
       approve={() => approve(access)}
       decline={decline}
       close={close}
@@ -607,8 +589,8 @@ function McpCard({ request: r, approve, decline, close }: { request: McpPairing;
             </option>
           ))}
         </select>
-        <small className="ac-detail">{level.detail} Approvals always wait for you.</small>
-        <small className="ac-note">If you didn't just start an agent that uses Melon, decline.</small>
+        <small className="ac-detail">{tr("{detail} Approvals always wait for you.", { detail: level.detail })}</small>
+        <small className="ac-note">{tr("If you didn't just start an agent that uses Melon, decline.")}</small>
       </div>
     </ApprovalCard>
   );

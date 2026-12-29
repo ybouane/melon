@@ -4,7 +4,7 @@
   position: fixed;
   z-index: 40;
   top: 12px;
-  right: 12px;
+  inset-inline-end: 12px;
   width: 380px;
   display: flex;
   flex-direction: column;

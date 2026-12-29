@@ -1,4 +1,5 @@
 import type { CoreMethod, CoreReply, Host } from "@melon/bridge";
+import { t } from "@melon/i18n";
 
 /** A Core call through the native shell. Rejects when the Core refuses, can't be reached, or doesn't answer. */
 export function callCore<T>(host: Host, method: CoreMethod, params?: object, timeout = 10_000): Promise<T> {
@@ -8,7 +9,7 @@ export function callCore<T>(host: Host, method: CoreMethod, params?: object, tim
       clearTimeout(timer);
       stop();
       if (reply?.ok) resolve(reply.result as T);
-      else reject(new Error(reply?.error?.message ?? "The Core is not answering"));
+      else reject(new Error(reply?.error?.message ?? t("The Core is not answering")));
     };
     const timer = setTimeout(done, timeout);
     const stop = host.listen((event) => {

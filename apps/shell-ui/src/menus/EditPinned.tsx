@@ -1,6 +1,7 @@
 import type { Tab } from "@melon/shell-model";
 import { forwardRef, useState } from "react";
 import { AlertDialog } from "../Prompts.js";
+import { t } from "@melon/i18n";
 
 /** A question with a destructive answer, as macOS's NSAlert sheets (Clear History). */
 export const ConfirmDialog = forwardRef<
@@ -14,7 +15,7 @@ export const ConfirmDialog = forwardRef<
       message={message}
       buttons={[
         { label: action, destructive: true, run: confirm },
-        { label: "Cancel", run: close },
+        { label: t("Cancel"), run: close },
       ]}
     />
   );
@@ -33,7 +34,7 @@ export const EditPinned = forwardRef<HTMLFormElement, { tab: Tab; save(url: stri
         ref={ref}
         className="edit-pinned panel-glass"
         role="dialog"
-        aria-label="Edit Pinned Page"
+        aria-label={t("Edit Pinned Page")}
         onKeyDown={(e) => e.key === "Escape" && close()}
         onSubmit={(e) => {
           e.preventDefault();
@@ -42,17 +43,13 @@ export const EditPinned = forwardRef<HTMLFormElement, { tab: Tab; save(url: stri
           save(/^[a-z][a-z0-9+.-]*:/i.test(typed) ? typed : `https://${typed}`, name.trim());
         }}
       >
-        <h2>Edit Pinned Page</h2>
-        <p>The page this pinned tab goes back to. Leave the name empty to use the page's title.</p>
-        <input value={name} placeholder={tab.title || "Name"} aria-label="Name" spellCheck={false} onChange={(e) => setName(e.target.value)} />
+        <h2>{t("Edit Pinned Page")}</h2>
+        <p>{t("The page this pinned tab goes back to. Leave the name empty to use the page's title.")}</p>
+        <input value={name} placeholder={tab.title || t("Name")} aria-label={t("Name")} spellCheck={false} onChange={(e) => setName(e.target.value)} />
         <input value={url} placeholder="URL" aria-label="URL" spellCheck={false} autoFocus onChange={(e) => setUrl(e.target.value)} />
         <div className="buttons">
-          <button type="button" onClick={close}>
-            Cancel
-          </button>
-          <button type="submit" className="default">
-            Save
-          </button>
+          <button type="button" onClick={close}>{t("Cancel")}</button>
+          <button type="submit" className="default">{t("Save")}</button>
         </div>
       </form>
     );

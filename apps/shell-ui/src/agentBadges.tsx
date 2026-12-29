@@ -11,6 +11,7 @@ import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from "rea
 import { callCore } from "./core.js";
 import { WINDOW_ROLE } from "./windowRole.js";
 import "./agent-badges.css";
+import { t as tr } from "@melon/i18n";
 
 /** Ordered as the Mac's AgentBadge.Attention: the strongest wins when badges merge. */
 export type Attention = 0 | 1 | 2 | 3;
@@ -34,9 +35,9 @@ export const merge = (a: AgentBadge, b: AgentBadge): AgentBadge => ({
 /** What the badge says (AgentBadge.label), e.g. "an agent needs you, agent working". */
 export function badgeLabel(b: AgentBadge) {
   const parts: string[] = [];
-  if (b.attention === NEEDS_YOU) parts.push("an agent needs you");
-  else if (b.attention === FAILED) parts.push("an agent stopped with an error");
-  else if (b.attention === DONE) parts.push("agent has updates");
+  if (b.attention === NEEDS_YOU) parts.push(tr("an agent needs you"));
+  else if (b.attention === FAILED) parts.push(tr("an agent stopped with an error"));
+  else if (b.attention === DONE) parts.push(tr("agent has updates"));
   if (b.running) parts.push("agent working");
   return parts.join(", ");
 }
@@ -218,8 +219,8 @@ export function useAgentFeed(host: Host, shownRuns: readonly string[]) {
           lastState.set(run.id, state);
           // Someone is working in it on a device: they have it in front of them, so no notification here.
           if (!primary || run.attended) break;
-          if (state === "waiting" || state === "error") host.send({ type: "app.notify", title: "Agent needs you", body: run.title ?? "Agent" });
-          else if (state === "done") host.send({ type: "app.notify", title: "Agent finished", body: run.title ?? "Agent" });
+          if (state === "waiting" || state === "error") host.send({ type: "app.notify", title: tr("Agent needs you"), body: run.title ?? tr("Agent") });
+          else if (state === "done") host.send({ type: "app.notify", title: tr("Agent finished"), body: run.title ?? tr("Agent") });
           break;
         }
         case "notify":

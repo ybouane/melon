@@ -9,6 +9,7 @@ import { type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent
 import { Icon } from "./icons.js";
 import { SPLIT_TAB_STYLES, type SplitTabStyle } from "./settings.js";
 import { DEFAULT_BACKGROUND, surfaceFor, type SpaceBackground } from "./spaceBackground.js";
+import { t } from "@melon/i18n";
 
 // MARK: - Geometry
 
@@ -189,8 +190,8 @@ function CloseButton({ tab, size, props }: { tab: Tab; size: number; props: Spli
     <button
       className="sg-x"
       style={{ width: size, height: size }}
-      title="Close tab"
-      aria-label={`Close ${props.label(tab)}`}
+      title={t("Close tab")}
+      aria-label={t("Close {props}", { props: props.label(tab) })}
       onClick={own(() => props.close(tab.id))}
     >
       <Icon name="xmark" size={10} />
@@ -225,7 +226,7 @@ function SplitMap(props: SplitGroupProps) {
               {...pane(() => props.select(id))}
               className={id === props.active ? "sg-chip on" : "sg-chip"}
               title={props.hover(tab)}
-              aria-label={`Split pane: ${props.label(tab)}`}
+              aria-label={t("Split pane: {props}", { props: props.label(tab) })}
               aria-pressed={id === props.active}
               onContextMenu={paneMenu(props, tab)}
             >
@@ -249,7 +250,7 @@ function SplitRows(props: SplitGroupProps) {
     <div className="sg-rows">
       <div className="sg-rows-head">
         <SplitGlyph tree={props.tree} width={16} height={12} />
-        <span>Split · {order.length} panes</span>
+        <span>{t("Split · {count} panes", { count: order.length })}</span>
       </div>
       {order.map((id) => {
         const tab = props.tabs.get(id)!;
@@ -259,7 +260,7 @@ function SplitRows(props: SplitGroupProps) {
             {...pane(() => props.select(id))}
             className={id === props.active ? "sg-prow on" : "sg-prow"}
             title={props.hover(tab)}
-            aria-label={`Split pane: ${props.label(tab)}`}
+            aria-label={t("Split pane: {props}", { props: props.label(tab) })}
             aria-pressed={id === props.active}
             onContextMenu={paneMenu(props, tab)}
           >
@@ -297,9 +298,9 @@ function SplitCard(props: SplitGroupProps) {
               key={id}
               {...pane(() => props.select(id))}
               className={id === props.active ? "sg-card-cell on" : "sg-card-cell"}
-              style={{ left: r.x, top: r.y, width: r.w, height: r.h }}
+              style={{ right: "auto", left: r.x, top: r.y, width: r.w, height: r.h }}
               title={props.hover(tab)}
-              aria-label={`Split pane: ${props.label(tab)}`}
+              aria-label={t("Split pane: {props}", { props: props.label(tab) })}
               aria-pressed={id === props.active}
               draggable
               onDragStart={(e) => {
@@ -315,8 +316,8 @@ function SplitCard(props: SplitGroupProps) {
         })}
       </div>
       <div className="sg-card-text">
-        <span className="t">{focused ? props.label(focused) : "Split"}</span>
-        <small>with {others.join(", ")}</small>
+        <span className="t">{focused ? props.label(focused) : t("Split")}</span>
+        <small>{t("with {others}", { others: others.join(", ") })}</small>
       </div>
       {playing && <Sound id={playing} props={props} />}
       {props.agentBadge && !isEmpty(props.agentBadge) && (
@@ -386,7 +387,7 @@ function SketchGroup({ style, tree, focused }: { style: SplitTabStyle; tree: Pan
       <div className="sk-card">
         <div className="sk-card-grid">
           {leafRects(tree, { x: 0, y: 0, w: 20, h: 15 }, 1).map(({ id, r }) => (
-            <i key={id} className={id === focused ? "on" : undefined} style={{ left: r.x, top: r.y, width: r.w, height: r.h }}>
+            <i key={id} className={id === focused ? "on" : undefined} style={{ right: "auto", left: r.x, top: r.y, width: r.w, height: r.h }}>
               <Square id={id} size={3.6} radius={0.8} />
             </i>
           ))}
@@ -438,7 +439,7 @@ export function SplitStylePicker({
   return (
     <div className="sg-picker">
       <span className="sg-picker-label">{label}</span>
-      <div className="sg-picker-cards" role="radiogroup" aria-label="Split tabs">
+      <div className="sg-picker-cards" role="radiogroup" aria-label={t("Split tabs")}>
         {SPLIT_TAB_STYLES.map((s) => (
           <button
             key={s.id}
@@ -456,7 +457,7 @@ export function SplitStylePicker({
             </span>
             <span className="sg-pick-title">
               {s.title}
-              {s.id === "hybrid" && <em>Default</em>}
+              {s.id === "hybrid" && <em>{t("Default")}</em>}
             </span>
           </button>
         ))}

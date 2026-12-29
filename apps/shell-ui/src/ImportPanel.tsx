@@ -12,17 +12,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "./icons.js";
 import "./import-panel.css";
 import { track } from "./telemetry.js";
+import { locale, t, tn } from "@melon/i18n";
 
 /** The kinds in the macOS order, with its titles and glyphs (ImportKind) and what each one does here. */
 export const IMPORT_KINDS: Record<ImportItem, { icon: IconName; title: string; detail: string }> = {
-  favorites: { icon: "bookmark.fill", title: "Bookmarks", detail: "Into a pinned Bookmarks folder in this Space, with all of their folders." },
-  history: { icon: "clock.fill", title: "History", detail: "So the address bar suggests the sites you visit." },
-  passwords: { icon: "key.fill", title: "Passwords", detail: "Saved sign-ins, kept encrypted on this device." },
-  cookies: { icon: "lock.fill", title: "Cookies", detail: "Stay signed in to your sites." },
-  extensions: { icon: "puzzlepiece.extension.fill", title: "Extensions", detail: "Installed again from the Chrome Web Store." },
-  search: { icon: "magnifyingglass", title: "Search engines", detail: "The search engines you added to it." },
-  autofill: { icon: "list.bullet.rectangle.fill", title: "Autofill", detail: "Addresses and the entries you typed into forms." },
-  spaces: { icon: "square.stack.3d.up.fill", title: "Arc Spaces", detail: "Each Space with its pinned tabs and folders, open tabs and Favorites." },
+  favorites: { icon: "bookmark.fill", title: t("Bookmarks"), detail: t("Into a pinned Bookmarks folder in this Space, with all of their folders.") },
+  history: { icon: "clock.fill", title: t("History"), detail: t("So the address bar suggests the sites you visit.") },
+  passwords: { icon: "key.fill", title: t("Passwords"), detail: t("Saved sign-ins, kept encrypted on this device.") },
+  cookies: { icon: "lock.fill", title: t("Cookies"), detail: t("Stay signed in to your sites.") },
+  extensions: { icon: "puzzlepiece.extension.fill", title: t("Extensions"), detail: t("Installed again from the Chrome Web Store.") },
+  search: { icon: "magnifyingglass", title: t("Search engines"), detail: t("The search engines you added to it.") },
+  autofill: { icon: "list.bullet.rectangle.fill", title: t("Autofill"), detail: t("Addresses and the entries you typed into forms.") },
+  spaces: { icon: "square.stack.3d.up.fill", title: t("Arc Spaces"), detail: t("Each Space with its pinned tabs and folders, open tabs and Favorites.") },
 };
 const ORDER: ImportItem[] = ["favorites", "history", "passwords", "cookies", "extensions", "search", "autofill", "spaces"];
 
@@ -33,14 +34,14 @@ const ARC_SOURCE: ImportSource = { index: -1, name: "Arc", profile: "", kind: "a
  * A passwords file a browser exported (Chrome and Edge keep their own passwords from other programs on Windows, but write them to
  * a file when asked; so do Firefox, Safari and the password managers). Windows and Linux only: the Mac reads those browsers itself.
  */
-const FILE_SOURCE: ImportSource = { index: -2, name: "Passwords file", profile: "", kind: "passwords", items: ["passwords"] };
+const FILE_SOURCE: ImportSource = { index: -2, name: t("Passwords file"), profile: "", kind: "passwords", items: ["passwords"] };
 const isMac = /Mac/.test(navigator.platform);
 
 /**
  * A bookmarks file a browser exported (or Chrome's own `Bookmarks` file), picked here and read by the Core. It replaces
  * Chrome's importer's "Bookmarks HTML File" entry, which has no way to be told which file.
  */
-const BOOKMARKS_SOURCE: ImportSource = { index: -3, name: "Bookmarks file", profile: "", kind: "file", items: ["favorites"] };
+const BOOKMARKS_SOURCE: ImportSource = { index: -3, name: t("Bookmarks file"), profile: "", kind: "file", items: ["favorites"] };
 /** The most the Core reads (bookmarksFile.ts), checked before the file is read into memory. */
 const BOOKMARKS_MAX_BYTES = 32 * 1024 * 1024;
 
@@ -158,7 +159,7 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
   const available = ORDER.filter((k) => profiles.some((p) => p.items.includes(k)));
 
   // The profile being read, which its bookmarks are filed under: App adds them (it owns the tabs).
-  const reading = useRef<Omit<BookmarkImport, "items">>({ browser: "Browser" });
+  const reading = useRef<Omit<BookmarkImport, "items">>({ browser: t("Browser") });
   const bookmarks = (items: readonly unknown[]) =>
     window.dispatchEvent(new CustomEvent<BookmarkImport>("melon:import-bookmarks", { detail: { ...reading.current, items: items as BookmarkImport["items"] } }));
 
@@ -172,19 +173,19 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
       const file = input.files?.[0];
       if (!file) return cancelled();
       setSteps((s) => ({ ...s, passwords: "running" }));
-      setStatus("Working…");
+      setStatus(t("Working…"));
       file
         .text()
         .then((text) => callCore<{ logins: unknown[]; skipped: number }>(host, "spaces.importPasswordsCsv", { text }, 60000))
         .then((r) => {
           setNote("");
-          if (r.skipped) setNote(`${r.skipped} entries were left out (apps, logins without a password, sign-in prompts of a site).`);
+          if (r.skipped) setNote(t("{skipped} entries were left out (apps, logins without a password, sign-in prompts of a site).", { skipped: r.skipped }));
           chromiumJob.current = { items: ["passwords"], file: true };
           host.send({ type: "import.write", profile, data: { name: label, passwords: r.logins as never } });
         })
         .catch((e: unknown) => {
           chromiumJob.current = null;
-          setNote(e instanceof Error ? e.message : "That file could not be read.");
+          setNote(e instanceof Error ? e.message : t("That file could not be read."));
           setSteps((s) => ({ ...s, passwords: "failed" }));
           live.current.next();
         });
@@ -204,19 +205,19 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
       const file = input.files?.[0];
       if (!file) return;
       setSteps({ favorites: "running" });
-      setStatus("Working…");
+      setStatus(t("Working…"));
       (file.size > BOOKMARKS_MAX_BYTES ? Promise.reject(new Error("That file is too big to be a bookmarks file.")) : file.text())
         .then((text) => callCore<{ bookmarks: unknown[]; skipped: number; truncated: boolean }>(host, "spaces.importBookmarksFile", { text }, 60000))
         .then((r) => {
-          if (r.skipped) setNote(r.skipped === 1 ? "1 entry that isn't a web page was left out." : `${r.skipped} entries that aren't web pages were left out.`);
-          if (r.truncated) setNote(`Only the first ${r.bookmarks.length.toLocaleString()} bookmarks came over.`);
+          if (r.skipped) setNote(r.skipped === 1 ? t("1 entry that isn't a web page was left out.") : t("{skipped} entries that aren't web pages were left out.", { skipped: r.skipped }));
+          if (r.truncated) setNote(t("Only the first {value} bookmarks came over.", { value: r.bookmarks.length.toLocaleString(locale()) }));
           reading.current = { browser: "Bookmarks HTML File" };
           bookmarks(r.bookmarks);
           setSteps({ favorites: "done" });
           live.current.next();
         })
         .catch((e: unknown) => {
-          setNote(e instanceof Error ? e.message : "That file could not be read.");
+          setNote(e instanceof Error ? e.message : t("That file could not be read."));
           setSteps({ favorites: "failed" });
           live.current.next();
         });
@@ -234,7 +235,7 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
     // A passwords file: the picker opens now (this runs in the click that started the import).
     if (job && job.index === FILE_SOURCE.index) {
       setSteps((s) => ({ ...s, passwords: "waiting" }));
-      chooseFile("Passwords file", () => {
+      chooseFile(t("Passwords file"), () => {
         setPhase("choosing");
         setSteps({});
       });
@@ -263,28 +264,28 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
       return;
     }
     const n = total.current - queue.current.length;
-    setStatus(total.current > 1 ? `Profile ${n} of ${total.current}` : "Working…");
+    setStatus(total.current > 1 ? t("Profile {n} of {current}", { n, current: total.current }) : t("Working…"));
     const from = chromium.ids.get(job.index);
     const own = browser?.profiles.find((p) => p.index === job.index);
-    reading.current = { browser: from?.name ?? browser?.name ?? "Browser", profile: total.current > 1 ? (from?.profileName ?? own?.profile) || undefined : undefined };
+    reading.current = { browser: from?.name ?? browser?.name ?? t("Browser"), profile: total.current > 1 ? (from?.profileName ?? own?.profile) || undefined : undefined };
     if (from) {
       chromiumJob.current = { items: job.items };
       setSteps((s) => ({ ...s, ...Object.fromEntries(job.items.map((k) => [k, "running"])) }));
       callCore<ChromiumRead>(host, "spaces.importChromiumRead", { browser: from.browser, profile: from.profile, kinds: job.items }, 120000)
         .then((r) => {
           if (r.passwordsSkipped?.reason === "app-bound") {
-            setNote(`${r.passwordsSkipped.count} password${r.passwordsSkipped.count === 1 ? " is" : "s are"} protected by ${from.name} itself and can't be read from outside it.`);
+            setNote(tn(r.passwordsSkipped.count, "{count} password is protected by {name} itself and can't be read from outside it.", "{count} passwords are protected by {name} itself and can't be read from outside it.", { name: from.name }));
             setExportHelp({ browser: from.browser, name: from.name, count: r.passwordsSkipped.count });
           }
-          else if (r.passwordsSkipped) setNote(`${r.passwordsSkipped.count} passwords couldn't be decrypted (${r.passwordsSkipped.reason}).`);
-          if (r.cookiesSkipped) setNote(r.cookiesSkipped.reason === "app-bound" ? `${r.cookiesSkipped.count} cookie${r.cookiesSkipped.count === 1 ? " is" : "s are"} protected by ${from.name} itself: sign in to those sites again in Melon.` : `${r.cookiesSkipped.count} cookies couldn't be decrypted (${r.cookiesSkipped.reason}).`);
+          else if (r.passwordsSkipped) setNote(t("{count} passwords couldn't be decrypted ({reason}).", { count: r.passwordsSkipped.count, reason: r.passwordsSkipped.reason }));
+          if (r.cookiesSkipped) setNote(r.cookiesSkipped.reason === "app-bound" ? tn(r.cookiesSkipped.count, "{count} cookie is protected by {name} itself: sign in to those sites again in Melon.", "{count} cookies are protected by {name} itself: sign in to those sites again in Melon.", { name: from.name }) : t("{count} cookies couldn't be decrypted ({reason}).", { count: r.cookiesSkipped.count, reason: r.cookiesSkipped.reason }));
           if (r.bookmarks?.length) bookmarks(r.bookmarks);
           for (const x of r.extensions ?? []) host.send({ type: "sync.extension.install", profile, id: x.id, quiet: true });
           host.send({ type: "import.write", profile, data: { name: from.name, history: r.history as never, passwords: r.passwords as never, cookies: r.cookies as never } });
         })
         .catch(() => {
           chromiumJob.current = null;
-          setNote(`${from.name} could not be read.`);
+          setNote(t("{name} could not be read.", { name: from.name }));
           setSteps((s) => ({ ...s, ...Object.fromEntries(job.items.map((k) => [k, "failed"])) }));
           live.current.next();
         });
@@ -300,7 +301,7 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
         .then((r) => host.send({ type: "import.write", profile, data: { name: "Firefox", cookies: r.cookies as never } }))
         .catch(() => {
           chromiumJob.current = null;
-          setNote("Firefox's cookies could not be read.");
+          setNote(t("Firefox's cookies could not be read."));
           setSteps((s) => ({ ...s, cookies: "failed" }));
           live.current.next();
         });
@@ -339,8 +340,8 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
       } else if (e.type === "import.bookmarks") {
         bookmarks(e.items);
       } else if (e.type === "import.done") {
-        if (e.reason === "locked") setNote("Firefox is open. Close it, then import again.");
-        else if (e.reason === "timeout") setNote("The import took too long and was stopped. Try again.");
+        if (e.reason === "locked") setNote(t("Firefox is open. Close it, then import again."));
+        else if (e.reason === "timeout") setNote(t("The import took too long and was stopped. Try again."));
         const mine = chromiumJob.current;
         chromiumJob.current = null;
         if (mine && e.ok) setSteps((s) => ({ ...s, ...Object.fromEntries(mine.items.map((k) => [k, "done"])) }));
@@ -351,7 +352,7 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
           void callCore<{ store: string; count: number }>(host, "spaces.importFirefoxLogins", { profile: check })
             .then((r) => {
               if (r.store !== "db" || !r.count) return;
-              setNote(`${r.count} password${r.count === 1 ? "" : "s"} can't be read from outside Firefox.`);
+              setNote(tn(r.count, "{count} password can't be read from outside Firefox.", "{count} passwords can't be read from outside Firefox."));
               setExportHelp({ browser: "firefox", name: "Firefox", count: r.count, why: "store" });
             })
             .catch(() => undefined);
@@ -378,20 +379,20 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
     openExport() {
       if (!exportHelp) return;
       callCore<{ opened: boolean }>(host, "spaces.importOpenPasswords", { browser: exportHelp.browser })
-        .then((r) => !r.opened && setNote(`${exportHelp.name} could not be opened: open its Passwords page yourself and choose Export.`))
-        .catch(() => setNote(`${exportHelp.name} could not be opened.`));
+        .then((r) => !r.opened && setNote(t("{name} could not be opened: open its Passwords page yourself and choose Export.", { name: exportHelp.name })))
+        .catch(() => setNote(t("{name} could not be opened.", { name: exportHelp.name })));
     },
     chooseFile() {
       setPhase("running");
-      setStatus("Choose the file…");
-      chooseFile(exportHelp?.name ?? "Passwords file", () => setPhase("done"));
+      setStatus(t("Choose the file…"));
+      chooseFile(exportHelp?.name ?? t("Passwords file"), () => setPhase("done"));
     },
     detail(k) {
       if (k === "spaces" && arc) {
         const n = arc.spaces.length;
-        return `${n} Space${n === 1 ? "" : "s"} and ${arcTabCount(arc)} tabs: pinned tabs and folders, open tabs and Favorites.`;
+        return t("{spaces} and {tabs}: pinned tabs and folders, open tabs and Favorites.", { spaces: tn(n, "{count} Space", "{count} Spaces"), tabs: tn(arcTabCount(arc), "{count} tab", "{count} tabs") });
       }
-      if (k === "favorites" && browser?.kind === "file") return "An HTML export, or a Chrome Bookmarks file. Into a pinned Imported Bookmarks folder in this Space.";
+      if (k === "favorites" && browser?.kind === "file") return t("An HTML export, or a Chrome Bookmarks file. Into a pinned Imported Bookmarks folder in this Space.");
       if (k === "extensions") {
         const names = [...new Set(profiles.flatMap((p) => chromium.ids.get(p.index)?.extensions ?? []))];
         if (names.length) return `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}, from the Chrome Web Store.`;
@@ -445,7 +446,7 @@ export function ImportPanel({ model: m, look = "dark", onGlass }: { model: Impor
       <div className={cls}>
         <div className="ip-empty">
           <span className="ip-spinner" />
-          <span>Looking for browsers…</span>
+          <span>{t("Looking for browsers…")}</span>
         </div>
       </div>
     );
@@ -454,7 +455,7 @@ export function ImportPanel({ model: m, look = "dark", onGlass }: { model: Impor
       <div className={cls}>
         <div className="ip-empty">
           <Icon name="globe" size={30} weight="light" className="ip-empty-icon" />
-          <span>No other browsers were found.</span>
+          <span>{t("No other browsers were found.")}</span>
         </div>
       </div>
     );
@@ -471,7 +472,7 @@ export function ImportPanel({ model: m, look = "dark", onGlass }: { model: Impor
                 <Icon name={glyphOf(x)} size={28} weight="light" />
               </span>
               <b>{x.name}</b>
-              <small>{x.kind === "passwords" ? "A CSV file" : x.kind === "file" ? "HTML export" : x.kind === "arc" ? "Spaces" : `${x.profiles.length} profile${x.profiles.length === 1 ? "" : "s"}`}</small>
+              <small>{x.kind === "passwords" ? t("A CSV file") : x.kind === "file" ? t("HTML export") : x.kind === "arc" ? t("Spaces") : tn(x.profiles.length, "{count} profile", "{count} profiles")}</small>
               {on && (
                 <span className="ip-badge">
                   <Icon name="checkmark.circle.fill" size={14} />
@@ -483,17 +484,17 @@ export function ImportPanel({ model: m, look = "dark", onGlass }: { model: Impor
       </div>
       {b && b.profiles.length > 1 && (
         <div className="ip-profile">
-          <span>Profile</span>
+          <span>{t("Profile")}</span>
           <span className="ip-menu">
             <Icon name={m.profile === "all" ? "square.stack.3d.up.fill" : "person.crop.circle"} size={12} />
-            <span>{m.profile === "all" ? `All ${b.profiles.length} Profiles` : (m.profile?.profile ?? "Choose")}</span>
+            <span>{m.profile === "all" ? t("All {count} Profiles", { count: b.profiles.length }) : (m.profile?.profile ?? t("Choose"))}</span>
             <Icon name="chevron.up.chevron.down" size={10} weight="semibold" />
             <select
-              aria-label="Profile"
+              aria-label={t("Profile")}
               value={m.profile === "all" ? "all" : String(m.profile?.index ?? "")}
               onChange={(e) => m.setProfile(e.target.value === "all" ? "all" : b.profiles.find((p) => String(p.index) === e.target.value)!)}
             >
-              <option value="all">All {b.profiles.length} Profiles</option>
+              <option value="all">{t("All {count} Profiles", { count: b.profiles.length })}</option>
               {b.profiles.map((p) => (
                 <option key={p.index} value={p.index}>
                   {p.profile || p.name}
@@ -537,8 +538,8 @@ function Progress({ m, cls }: { m: ImportModel; cls: string }) {
           <Icon name={m.browser ? glyphOf(m.browser) : "globe"} size={22} weight="light" />
         </span>
         <span>
-          <b>{m.browser?.kind === "passwords" ? (done ? "Passwords brought over" : "Importing passwords…") : done ? `Brought over from ${m.browser?.name ?? ""}` : `Importing from ${m.browser?.name ?? ""}…`}</b>
-          <small>{done ? m.note || (Object.values(m.steps).includes("failed") ? "Some of it didn't come over." : "Everything below is in Melon now.") : m.status || "Working…"}</small>
+          <b>{m.browser?.kind === "passwords" ? (done ? t("Passwords brought over") : t("Importing passwords…")) : done ? t("Brought over from {value}", { value: m.browser?.name ?? "" }) : t("Importing from {value}…", { value: m.browser?.name ?? "" })}</b>
+          <small>{done ? m.note || (Object.values(m.steps).includes("failed") ? t("Some of it didn't come over.") : t("Everything below is in Melon now.")) : m.status || t("Working…")}</small>
         </span>
       </div>
       <div className="ip-card">
@@ -551,7 +552,7 @@ function Progress({ m, cls }: { m: ImportModel; cls: string }) {
               </span>
               <span className="ip-kindtext">
                 <b>{IMPORT_KINDS[k].title}</b>
-                {s === "failed" && <small className="ip-fail">It didn't come over.</small>}
+                {s === "failed" && <small className="ip-fail">{t("It didn't come over.")}</small>}
               </span>
               <span className={`ip-check ${s}`}>
                 {s === "done" ? (
@@ -569,31 +570,21 @@ function Progress({ m, cls }: { m: ImportModel; cls: string }) {
       {done && m.exportHelp && (
         <div className="ip-help">
           <b>
-            {m.exportHelp.count} password{m.exportHelp.count === 1 ? "" : "s"} stay{m.exportHelp.count === 1 ? "s" : ""} with {m.exportHelp.name}
+            {tn(m.exportHelp.count, "{count} password stays with {name}", "{count} passwords stay with {name}", { name: m.exportHelp.name })}
           </b>
           <small>
-            {m.exportHelp.why === "store"
-              ? "Firefox keeps them in a store only it can open. In Firefox's Passwords page choose the ⋯ menu ▸ Export logins, save the file, then choose it here."
-              : `Windows locks them to ${m.exportHelp.name} itself. On its Passwords page choose Export passwords, save the file, then choose it here.`}{" "}
-            Delete the file after: it holds your passwords as plain text.
-          </small>
+            {m.exportHelp.why === "store" ? t("Firefox keeps them in a store only it can open. In Firefox's Passwords page choose the ⋯ menu ▸ Export logins, save the file, then choose it here.") : t("Windows locks them to {name} itself. On its Passwords page choose Export passwords, save the file, then choose it here.", { name: m.exportHelp.name })}{" "}{t("Delete the file after: it holds your passwords as plain text.")}</small>
           <span className="ip-help-buttons">
             <button onClick={m.openExport}>
-              <Icon name="key.fill" size={12} weight="semibold" />
-              Open {m.exportHelp.name}'s Passwords
-            </button>
+              <Icon name="key.fill" size={12} weight="semibold" />{t("Open {name}'s Passwords", { name: m.exportHelp.name })}</button>
             <button onClick={m.chooseFile}>
-              <Icon name="doc.text" size={12} weight="semibold" />
-              Choose the exported file…
-            </button>
+              <Icon name="doc.text" size={12} weight="semibold" />{t("Choose the exported file…")}</button>
           </span>
         </div>
       )}
       {done && (
         <button className="ip-again" onClick={m.startOver}>
-          <Icon name="arrow.uturn.backward" size={12} weight="semibold" />
-          Import from another browser
-        </button>
+          <Icon name="arrow.uturn.backward" size={12} weight="semibold" />{t("Import from another browser")}</button>
       )}
     </div>
   );

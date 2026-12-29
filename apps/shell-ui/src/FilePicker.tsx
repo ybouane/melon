@@ -12,6 +12,7 @@ import { callCore } from "./core.js";
 import { Icon, type IconName } from "./icons.js";
 import { showMenu } from "./menu.js";
 import "./file-picker.css";
+import { t as tr } from "@melon/i18n";
 
 interface FsEntry {
   path: string;
@@ -119,11 +120,11 @@ export const FilePicker = forwardRef<HTMLDivElement, Props>(function FilePicker(
     e.preventDefault();
     setSel(i);
     showMenu(host.send, e, [
-      { label: entry.kind === "dir" ? "Open Folder" : "Open File", run: () => activate(entry) },
-      { label: "Rename…", run: () => setRenaming(entry.path) },
-      { label: "Move…", run: () => setAsk({ kind: "move", entry, value: entry.path }) },
+      { label: entry.kind === "dir" ? tr("Open Folder") : tr("Open File"), run: () => activate(entry) },
+      { label: tr("Rename…"), run: () => setRenaming(entry.path) },
+      { label: tr("Move…"), run: () => setAsk({ kind: "move", entry, value: entry.path }) },
       null,
-      { label: "Delete", destructive: true, run: () => setAsk({ kind: "delete", entry }) },
+      { label: tr("Delete"), destructive: true, run: () => setAsk({ kind: "delete", entry }) },
     ]);
   };
 
@@ -147,7 +148,7 @@ export const FilePicker = forwardRef<HTMLDivElement, Props>(function FilePicker(
       ref={ref}
       className="file-picker glass"
       role="dialog"
-      aria-label="Open a file"
+      aria-label={tr("Open a file")}
       onKeyDown={(e) => {
         if (e.key === "Escape" && !renaming && !ask) {
           e.preventDefault();
@@ -160,7 +161,7 @@ export const FilePicker = forwardRef<HTMLDivElement, Props>(function FilePicker(
         <input
           ref={search}
           autoFocus
-          placeholder="Find a file"
+          placeholder={tr("Find a file")}
           value={filter}
           spellCheck={false}
           onChange={(e) => setFilter(e.target.value)}
@@ -183,15 +184,13 @@ export const FilePicker = forwardRef<HTMLDivElement, Props>(function FilePicker(
           }}
         />
         {filter && (
-          <button className="fp-clear" title="Clear search" aria-label="Clear search" onClick={() => setFilter("")}>
+          <button className="fp-clear" title={tr("Clear search")} aria-label={tr("Clear search")} onClick={() => setFilter("")}>
             <Icon name="xmark.circle.fill" size={16} />
           </button>
         )}
       </div>
       <div className="fp-crumbs">
-        <button className={crumbs.length ? "fp-crumb" : "fp-crumb on"} onClick={() => load(".")}>
-          Project
-        </button>
+        <button className={crumbs.length ? "fp-crumb" : "fp-crumb on"} onClick={() => load(".")}>{tr("Project")}</button>
         {crumbs.map((c, i) => (
           <span key={i} className="fp-crumb-step">
             <Icon name="chevron.right" size={10} weight="semibold" />
@@ -201,13 +200,13 @@ export const FilePicker = forwardRef<HTMLDivElement, Props>(function FilePicker(
           </span>
         ))}
         <span className="fp-spacer" />
-        <button className="fp-icon" title="New Folder" aria-label="New Folder" onClick={() => setAsk({ kind: "folder", value: "" })}>
+        <button className="fp-icon" title={tr("New Folder")} aria-label={tr("New Folder")} onClick={() => setAsk({ kind: "folder", value: "" })}>
           <Icon name="folder.badge.plus" size={15} />
         </button>
         <button
           className="fp-icon"
-          title="Open in a Files tab"
-          aria-label="Open in a Files tab"
+          title={tr("Open in a Files tab")}
+          aria-label={tr("Open in a Files tab")}
           onClick={() => {
             openTool("files", dir === "." ? {} : { dir });
             close();
@@ -227,7 +226,7 @@ export const FilePicker = forwardRef<HTMLDivElement, Props>(function FilePicker(
         ) : shown.length === 0 ? (
           <div className="fp-empty">
             <Icon name={filter ? "magnifyingglass" : "folder"} size={25} />
-            <span>{filter ? `No files match “${filter}”` : "This folder is empty"}</span>
+            <span>{filter ? tr("No files match “{filter}”", { filter }) : tr("This folder is empty")}</span>
           </div>
         ) : (
           shown.map((e, i) => {
@@ -285,18 +284,12 @@ export const FilePicker = forwardRef<HTMLDivElement, Props>(function FilePicker(
       </div>
       <div className="fp-foot">
         <span className="fp-hint">
-          <Icon name="arrow.up.arrow.down" size={11} weight="semibold" />
-          Navigate
-        </span>
+          <Icon name="arrow.up.arrow.down" size={11} weight="semibold" />{tr("Navigate")}</span>
         <span className="fp-hint">
-          <Icon name="return" size={11} weight="semibold" />
-          Open
-        </span>
+          <Icon name="return" size={11} weight="semibold" />{tr("Open")}</span>
         {dir !== "." && !filter && (
           <span className="fp-hint">
-            <Icon name="delete.left" size={11} weight="semibold" />
-            Up a folder
-          </span>
+            <Icon name="delete.left" size={11} weight="semibold" />{tr("Up a folder")}</span>
         )}
         <span className="fp-spacer" />
         {remote && (
@@ -309,15 +302,9 @@ export const FilePicker = forwardRef<HTMLDivElement, Props>(function FilePicker(
       {ask && (
         <div className="fp-ask-scrim" onPointerDown={() => answer(false)}>
           <div className="fp-ask" role="alertdialog" onPointerDown={(e) => e.stopPropagation()}>
-            <b>{ask.kind === "delete" ? `Delete “${ask.entry.name}”?` : ask.kind === "move" ? `Move “${ask.entry.name}”` : "New Folder"}</b>
+            <b>{ask.kind === "delete" ? tr("Delete “{name}”?", { name: ask.entry.name }) : ask.kind === "move" ? tr("Move “{name}”", { name: ask.entry.name }) : tr("New Folder")}</b>
             <p>
-              {ask.kind === "delete"
-                ? ask.entry.kind === "dir"
-                  ? "This folder and its contents will be deleted."
-                  : "This file will be deleted."
-                : ask.kind === "move"
-                  ? "New path (relative to the project root)"
-                  : "Folder name"}
+              {ask.kind === "delete" ? ask.entry.kind === "dir" ? tr("This folder and its contents will be deleted.") : tr("This file will be deleted.") : ask.kind === "move" ? tr("New path (relative to the project root)") : tr("Folder name")}
             </p>
             {ask.kind !== "delete" && (
               <input
@@ -333,14 +320,14 @@ export const FilePicker = forwardRef<HTMLDivElement, Props>(function FilePicker(
               />
             )}
             <div className="fp-ask-buttons">
-              <button onClick={() => answer(false)}>Cancel</button>
+              <button onClick={() => answer(false)}>{tr("Cancel")}</button>
               <button
                 className={ask.kind === "delete" ? "danger" : "primary"}
                 autoFocus={ask.kind === "delete"}
                 onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), answer(false))}
                 onClick={() => answer(true)}
               >
-                {ask.kind === "delete" ? "Delete" : "OK"}
+                {ask.kind === "delete" ? tr("Delete") : tr("OK")}
               </button>
             </div>
           </div>

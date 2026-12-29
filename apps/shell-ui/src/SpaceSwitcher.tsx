@@ -5,6 +5,8 @@ import { connectionProblem, stateColor, useRemoteConnections } from "./remoteSta
 import { Icon } from "./icons.js";
 import { imageIconURL } from "./spaceIcons.js";
 import { accent2Of, accentOf, type Space } from "./spaces.js";
+import { t as tr } from "@melon/i18n";
+import { isRTL } from "./direction.js";
 
 /**
  * The bottom Space switcher, as macOS's SpaceSwitcher (macos/Sources/Melon/UI/SidebarView.swift:1448-1937): one evenly
@@ -80,7 +82,8 @@ export function SpaceSwitcher(props: Props) {
       const delta = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 : SLOT);
       if (!delta) return;
       e.preventDefault();
-      s.scrollLeft += delta;
+      // Right to left, later Spaces are toward negative offsets.
+      s.scrollLeft += isRTL() ? -delta : delta;
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
@@ -102,7 +105,7 @@ export function SpaceSwitcher(props: Props) {
     if (!s) return;
     const next = props.vertical
       ? { start: s.scrollTop <= 0.5, end: s.scrollTop + s.clientHeight >= s.scrollHeight - 0.5 }
-      : { start: s.scrollLeft <= 0.5, end: s.scrollLeft + s.clientWidth >= s.scrollWidth - 0.5 };
+      : { start: Math.abs(s.scrollLeft) <= 0.5, end: Math.abs(s.scrollLeft) + s.clientWidth >= s.scrollWidth - 0.5 };
     setEnds((old) => (old.start === next.start && old.end === next.end ? old : next));
   };
   // The column's ends change with the window's height and the number of Spaces, not only by scrolling.
@@ -125,7 +128,7 @@ export function SpaceSwitcher(props: Props) {
     const center = 6 + i * (size + (props.vertical ? COLUMN_GAP : MIN_GAP)) + size / 2;
     const room = props.vertical ? s.scrollHeight - s.clientHeight : s.scrollWidth - s.clientWidth;
     const to = Math.max(0, Math.min(room, center - (props.vertical ? s.clientHeight : s.clientWidth) / 2));
-    glide(s, to, first.current || reduceMotion() ? 0 : 380, props.vertical);
+    glide(s, isRTL() && !props.vertical ? -to : to, first.current || reduceMotion() ? 0 : 380, props.vertical);
     first.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.current, overflows]);
@@ -189,7 +192,7 @@ export function SpaceSwitcher(props: Props) {
 
   const fade = (left: boolean, right: boolean, width: number) => {
     const f = Math.min(45, (FADE_W / Math.max(width, 1)) * 100);
-    return `linear-gradient(to right, ${left ? "transparent" : "#000"} 0%, #000 ${f}%, #000 ${100 - f}%, ${right ? "transparent" : "#000"} 100%)`;
+    return `linear-gradient(${isRTL() ? "to left" : "to right"}, ${left ? "transparent" : "#000"} 0%, #000 ${f}%, #000 ${100 - f}%, ${right ? "transparent" : "#000"} 100%)`;
   };
 
   const columnFade = `linear-gradient(to bottom, ${ends.start ? "#000" : "transparent"} 0, #000 ${FADE_W}px, #000 calc(100% - ${FADE_W}px), ${ends.end ? "#000" : "transparent"} 100%)`;
@@ -330,8 +333,8 @@ export function SpaceSwitcher(props: Props) {
         <button
           type="button"
           className="sw-new-v"
-          title="New Space"
-          aria-label="New Space"
+          title={tr("New Space")}
+          aria-label={tr("New Space")}
           onClick={props.newSpace}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -342,7 +345,7 @@ export function SpaceSwitcher(props: Props) {
           <Icon name="plus" size={14} weight="semibold" />
         </button>
         {tipSpace && (
-          <div ref={bubble} className={`sw-bubble${tipBox ? " in" : ""}`} style={tipBox ? { left: tipBox.x, top: tipBox.y } : { visibility: "hidden" }} aria-hidden="true">
+          <div ref={bubble} className={`sw-bubble${tipBox ? " in" : ""}`} style={tipBox ? { right: "auto", left: tipBox.x, top: tipBox.y } : { visibility: "hidden" }} aria-hidden="true">
             {tipSpace.name}
           </div>
         )}
@@ -382,8 +385,8 @@ export function SpaceSwitcher(props: Props) {
       <button
         type="button"
         className="sw-new"
-        title="New Space"
-        aria-label="New Space"
+        title={tr("New Space")}
+        aria-label={tr("New Space")}
         tabIndex={hovered ? 0 : -1}
         onClick={props.newSpace}
         onContextMenu={(e) => {
@@ -398,7 +401,7 @@ export function SpaceSwitcher(props: Props) {
         <div
           ref={bubble}
           className={`sw-bubble${tipBox ? " in" : ""}`}
-          style={tipBox ? { left: tipBox.x, top: tipBox.y } : { visibility: "hidden" }}
+          style={tipBox ? { right: "auto", left: tipBox.x, top: tipBox.y } : { visibility: "hidden" }}
           aria-hidden="true"
         >
           {tipSpace.name}

@@ -4,6 +4,7 @@ import type { Archived, Tab } from "@melon/shell-model";
 import { useEffect, useState } from "react";
 import { messageLink, paragraphs, type CloudMessage } from "./Diagnostics.js";
 import { Icon } from "./icons.js";
+import { locale, t as tr } from "@melon/i18n";
 
 /** The start page, as macOS's StartPage: the date, a greeting, a search / address field and the sites visited last. */
 interface Props {
@@ -25,9 +26,9 @@ interface Props {
 
 const greeting = (now: Date) => {
   const h = now.getHours();
-  return h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 18 ? "Good afternoon" : h >= 18 && h < 23 ? "Good evening" : "Working late";
+  return h >= 5 && h < 12 ? tr("Good morning") : h >= 12 && h < 18 ? tr("Good afternoon") : h >= 18 && h < 23 ? tr("Good evening") : tr("Working late");
 };
-const dateLine = (now: Date) => now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+const dateLine = (now: Date) => now.toLocaleDateString(locale(), { weekday: "long", month: "long", day: "numeric" });
 
 interface Site {
   url: string;
@@ -124,7 +125,7 @@ function useHistory(host: Host, profile: string) {
 function Note({ message, cloud, open }: { message: CloudMessage; cloud: NonNullable<Props["cloud"]>; open(url: string): void }) {
   useEffect(() => cloud.markShown(message), [message.id]);
   const close = (message.dismissible ?? true) && (
-    <button type="button" className="x" title="Dismiss" aria-label="Dismiss" onClick={() => cloud.dismiss(message)}>
+    <button type="button" className="x" title={tr("Dismiss")} aria-label={tr("Dismiss")} onClick={() => cloud.dismiss(message)}>
       ×
     </button>
   );
@@ -196,25 +197,23 @@ export function StartPage({ host, profile, cloud, search, tabs, archive, open, e
         <div className="start-main">
           <div className="date">{dateLine(now)}</div>
           <h1>{greeting(now)}</h1>
-          <p className="none">This Space has no tabs yet.</p>
+          <p className="none">{tr("This Space has no tabs yet.")}</p>
           <div className="hints">
             <span>
-              <kbd>Ctrl T</kbd> Command bar
-            </span>
+              <kbd>Ctrl T</kbd>{" "}{tr("Command bar")}</span>
             <span>
-              <kbd>Ctrl L</kbd> Open a URL
-            </span>
+              <kbd>Ctrl L</kbd>{" "}{tr("Open a URL")}</span>
           </div>
         </div>
       </div>
     );
   return (
-    <div className={frame ? "start tab" : "start"} style={frame}>
+    <div className={frame ? "start tab" : "start"} style={frame && { right: "auto", ...frame }}>
       <div className="start-main">
         {IS_PRIVATE ? (
           <>
-            <h1>Private window</h1>
-            <p className="private-note">{PRIVATE_FOOTNOTE} Downloads are kept.</p>
+            <h1>{tr("Private window")}</h1>
+            <p className="private-note">{tr("{PRIVATE_FOOTNOTE} Downloads are kept.", { PRIVATE_FOOTNOTE })}</p>
           </>
         ) : (
           <>
@@ -240,13 +239,13 @@ export function StartPage({ host, profile, cloud, search, tabs, archive, open, e
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             spellCheck={false}
-            placeholder="Search or enter address"
-            aria-label="Search or enter address"
+            placeholder={tr("Search or enter address")}
+            aria-label={tr("Search or enter address")}
           />
           <kbd>Ctrl L</kbd>
         </form>
         {sites.length > 0 && (
-          <nav className="tiles" aria-label="Recently visited">
+          <nav className="tiles" aria-label={tr("Recently visited")}>
             {sites.map((s) => (
               <a
                 key={s.url}
@@ -282,11 +281,9 @@ export function StartPage({ host, profile, cloud, search, tabs, archive, open, e
       </div>
       <div className="hints">
         <span>
-          <kbd>Ctrl T</kbd> Command bar
-        </span>
+          <kbd>Ctrl T</kbd>{" "}{tr("Command bar")}</span>
         <span>
-          <kbd>Ctrl Shift N</kbd> Private window
-        </span>
+          <kbd>Ctrl Shift N</kbd>{" "}{tr("Private window")}</span>
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 import { forwardRef, useState } from "react";
 import { Icon } from "./icons.js";
+import { t } from "@melon/i18n";
 
 interface Props {
   matches: number;
@@ -19,7 +20,7 @@ export const FindBar = forwardRef<HTMLDivElement, Props>(function FindBar({ matc
       <input
         autoFocus
         value={text}
-        placeholder="Find on page"
+        placeholder={t("Find on page")}
         onChange={(e) => {
           setText(e.target.value);
           search(e.target.value, true);
@@ -37,15 +38,15 @@ export const FindBar = forwardRef<HTMLDivElement, Props>(function FindBar({ matc
       />
       {/* macOS shows no count; a search that finds nothing is still said, for screen readers. */}
       <span className="count" aria-live="polite">
-        {text && matches === 0 ? "No matches" : ""}
+        {text && matches === 0 ? t("No matches") : ""}
       </span>
-      <button aria-label="Previous match" onClick={() => search(text, false)}>
+      <button aria-label={t("Previous match")} onClick={() => search(text, false)}>
         <Icon name="chevron.up" size={11} weight="semibold" />
       </button>
-      <button aria-label="Next match" onClick={() => search(text, true)}>
+      <button aria-label={t("Next match")} onClick={() => search(text, true)}>
         <Icon name="chevron.down" size={11} weight="semibold" />
       </button>
-      <button aria-label="Close find bar" onClick={close}>
+      <button aria-label={t("Close find bar")} onClick={close}>
         <Icon name="xmark" size={11} weight="semibold" />
       </button>
     </div>

@@ -7,6 +7,7 @@
  * under Reduce Motion (Accessibility.swift:31-36).
  */
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { isRTL } from "./direction.js";
 
 export const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -141,7 +142,7 @@ export function slideSpace(pane: HTMLElement, old: HTMLElement, forward: boolean
   old.style.width = `${pane.offsetWidth}px`;
   old.style.height = `${pane.offsetHeight}px`;
   host.appendChild(old);
-  const out = forward ? -width : width;
+  const out = forward !== isRTL() ? -width : width;
   old.animate([{ transform: "none", opacity: 1 }, { transform: `translateX(${out}px)`, opacity: 0 }], { duration, easing, fill: "forwards" })
     .finished.then(() => old.remove(), () => old.remove());
   pane.animate([{ transform: `translateX(${-out}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration, easing });

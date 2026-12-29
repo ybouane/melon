@@ -3,6 +3,7 @@ import { forwardRef, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
 import { FILE_MANAGER, onLinux } from "./os";
+import { t as tr } from "@melon/i18n";
 
 type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" | "thumbnail" | "drag" | "share" | "keep";
 
@@ -25,33 +26,33 @@ export function downloadMenu(d: DownloadState, act: (id: string, action: Action)
   const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {});
   const out: MenuEntry[] = [];
   if (file) {
-    out.push({ label: "Open", icon: "arrow.up.right", run: () => act(d.id, "open") });
-    out.push({ label: "Open With…", icon: "arrow.up.right", run: () => act(d.id, "openWith") });
-    out.push({ label: "Show in folder", icon: "folder", run: () => act(d.id, "show") });
-    if (!onLinux) out.push(null, { label: "Share…", icon: "square.and.arrow.up", run: () => act(d.id, "share") });
-    out.push(null, { label: "Copy", icon: "doc.on.doc", keys: "Ctrl+C", run: () => act(d.id, "copy") }, null);
+    out.push({ label: tr("Open"), icon: "arrow.up.right", run: () => act(d.id, "open") });
+    out.push({ label: tr("Open With…"), icon: "arrow.up.right", run: () => act(d.id, "openWith") });
+    out.push({ label: tr("Show in folder"), icon: "folder", run: () => act(d.id, "show") });
+    if (!onLinux) out.push(null, { label: tr("Share…"), icon: "square.and.arrow.up", run: () => act(d.id, "share") });
+    out.push(null, { label: tr("Copy"), icon: "doc.on.doc", keys: "Ctrl+C", run: () => act(d.id, "copy") }, null);
   } else if (going && d.dangerous) {
-    out.push({ label: "Keep", icon: "checkmark", run: () => act(d.id, "keep") }, { label: "Discard", icon: "trash", destructive: true, run: () => act(d.id, "remove") }, null);
+    out.push({ label: tr("Keep"), icon: "checkmark", run: () => act(d.id, "keep") }, { label: tr("Discard"), icon: "trash", destructive: true, run: () => act(d.id, "remove") }, null);
   } else if (going) {
     out.push(
       d.state === "paused"
-        ? { label: "Resume", icon: "play.fill", run: () => act(d.id, "resume") }
-        : { label: "Pause", icon: "pause.fill", run: () => act(d.id, "pause") },
+        ? { label: tr("Resume"), icon: "play.fill", run: () => act(d.id, "resume") }
+        : { label: tr("Pause"), icon: "pause.fill", run: () => act(d.id, "pause") },
     );
-    out.push({ label: "Cancel", icon: "xmark", run: () => act(d.id, "cancel") }, null);
+    out.push({ label: tr("Cancel"), icon: "xmark", run: () => act(d.id, "cancel") }, null);
   } else if (d.state === "failed") {
-    out.push({ label: "Retry", icon: "arrow.clockwise", disabled: !d.url, run: () => act(d.id, "retry") }, null);
+    out.push({ label: tr("Retry"), icon: "arrow.clockwise", disabled: !d.url, run: () => act(d.id, "retry") }, null);
   } else if (d.state === "done" && d.missing) {
     // The file was moved or deleted: its folder is the best there is to show.
-    out.push({ label: "Show Folder", icon: "folder", run: () => act(d.id, "show") }, null);
+    out.push({ label: tr("Show Folder"), icon: "folder", run: () => act(d.id, "show") }, null);
   }
-  out.push({ label: "Copy Download Link", icon: "link", disabled: !d.url, run: () => copy(d.url) });
-  if (file) out.push({ label: "Copy Path", icon: "text.cursor", run: () => copy(d.path) });
+  out.push({ label: tr("Copy Download Link"), icon: "link", disabled: !d.url, run: () => copy(d.url) });
+  if (file) out.push({ label: tr("Copy Path"), icon: "text.cursor", run: () => copy(d.path) });
   const source = d.source && /^https?:/i.test(d.source) ? d.source : undefined;
-  out.push({ label: "Open Source Page", icon: "globe", disabled: !source || !openSource, run: () => source && openSource?.(source) });
+  out.push({ label: tr("Open Source Page"), icon: "globe", disabled: !source || !openSource, run: () => source && openSource?.(source) });
   out.push(null);
-  if (file) out.push({ label: onLinux ? "Move to Trash" : "Move to Recycle Bin", icon: "trash", keys: "Ctrl+Delete", destructive: true, run: () => act(d.id, "trash") });
-  if (!going) out.push({ label: "Remove from List", icon: "minus", keys: "Delete", run: () => act(d.id, "remove") });
+  if (file) out.push({ label: onLinux ? tr("Move to Trash") : tr("Move to Recycle Bin"), icon: "trash", keys: "Ctrl+Delete", destructive: true, run: () => act(d.id, "trash") });
+  if (!going) out.push({ label: tr("Remove from List"), icon: "minus", keys: tr("Delete"), run: () => act(d.id, "remove") });
   return out;
 }
 
@@ -65,7 +66,7 @@ export function bytes(n: number): string {
 }
 
 const left = (seconds: number) =>
-  seconds < 60 ? `${Math.max(1, Math.round(seconds))}s left` : seconds < 3600 ? `${Math.round(seconds / 60)} min left` : `${Math.round(seconds / 3600)} h left`;
+  seconds < 60 ? `${Math.max(1, Math.round(seconds))}s left` : seconds < 3600 ? tr("{value} min left", { value: Math.round(seconds / 60) }) : `${Math.round(seconds / 3600)} h left`;
 
 const host = (url: string) => {
   try {
@@ -157,7 +158,7 @@ export function ProgressBar({ d }: { d: DownloadState }) {
   }
   const moving = d.state === "active" && !d.dangerous;
   return (
-    <div className={moving ? "bar indet moving" : "bar indet"} role="progressbar" aria-label="Size unknown">
+    <div className={moving ? "bar indet moving" : "bar indet"} role="progressbar" aria-label={tr("Size unknown")}>
       <div className={moving ? "dl-live" : undefined} />
     </div>
   );
@@ -199,7 +200,7 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
       }}
       className="dl-pop panel-glass"
       role="dialog"
-      aria-label="Downloads"
+      aria-label={tr("Downloads")}
       style={at}
       tabIndex={-1}
       onKeyDown={(e) => {
@@ -224,14 +225,14 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
     >
       <header>
         <div>
-          <h3>Downloads</h3>
+          <h3>{tr("Downloads")}</h3>
           {summary && <small>{summary}</small>}
         </div>
         <div className="glass-buttons">
           {shown.some((d) => d.state !== "active" && d.state !== "paused") && (
             <button
               className="pill"
-              title="Remove finished downloads from the list"
+              title={tr("Remove finished downloads from the list")}
               onClick={() => {
                 const done = shown.filter((d) => d.state !== "active" && d.state !== "paused").map((d) => d.id);
                 setLeaving(new Set(done));
@@ -240,11 +241,9 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
                   setLeaving(new Set());
                 }, 180);
               }}
-            >
-              Clear
-            </button>
+            >{tr("Clear")}</button>
           )}
-          <button className="round" aria-label="Show the Downloads folder" title="Show the Downloads folder" onClick={() => act("", "folder")}>
+          <button className="round" aria-label={tr("Show the Downloads folder")} title={tr("Show the Downloads folder")} onClick={() => act("", "folder")}>
             <Icon name="folder" size={11.5} weight="medium" />
           </button>
         </div>
@@ -252,8 +251,8 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
       {shown.length === 0 && (
         <div className="empty">
           <Icon name="arrow.down.circle" size={26} weight="light" />
-          <b>No downloads yet</b>
-          <span>Files you download appear here.</span>
+          <b>{tr("No downloads yet")}</b>
+          <span>{tr("Files you download appear here.")}</span>
         </div>
       )}
       <ul>
@@ -263,7 +262,7 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
           // Held until the person says: the kind of file, or how it came, can harm the computer.
           const blocked = going && d.dangerous;
           const status = blocked
-            ? "This file may harm your computer"
+            ? tr("This file may harm your computer")
             : d.state === "active"
               ? [
                   d.total > 0 ? `${bytes(d.received)} of ${bytes(d.total)}` : bytes(d.received),
@@ -273,11 +272,11 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
                   .filter(Boolean)
                   .join(" · ")
               : d.state === "paused"
-                ? `Paused · ${d.total > 0 ? `${bytes(d.received)} of ${bytes(d.total)}` : bytes(d.received)}`
+                ? tr("Paused · {progress}", { progress: d.total > 0 ? tr("{received} of {total}", { received: bytes(d.received), total: bytes(d.total) }) : bytes(d.received) })
                 : d.state === "failed"
-                  ? "Failed · Network error"
+                  ? tr("Failed · Network error")
                   : d.missing
-                    ? "Moved or deleted"
+                    ? tr("Moved or deleted")
                   : [bytes(d.total > 0 ? d.total : d.received), host(d.url)].filter(Boolean).join(" · ");
           return (
             <li
@@ -303,41 +302,37 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
             >
               <FileTile name={d.name} state={d.state} picture={d.missing ? undefined : d.thumbnail} progress={d.total > 0 ? d.received / d.total : null} />
               <div className="what">
-                <strong title={d.path}>{d.name || "Download"}</strong>
+                <strong title={d.path}>{d.name || tr("Download")}</strong>
                 {going && <ProgressBar d={d} />}
                 <small className={d.state === "failed" || blocked ? "warn" : undefined}>{status}</small>
               </div>
               <span className="actions" onClick={(e) => e.stopPropagation()}>
               {blocked && (
                 <>
-                  <button className="pill" onClick={() => act(d.id, "keep")}>
-                    Keep
-                  </button>
-                  <button className="pill" onClick={() => act(d.id, "remove")}>
-                    Discard
-                  </button>
+                  <button className="pill" onClick={() => act(d.id, "keep")}>{tr("Keep")}</button>
+                  <button className="pill" onClick={() => act(d.id, "remove")}>{tr("Discard")}</button>
                 </>
               )}
               {going && !blocked && (
                 <>
                   <button
                     className="round"
-                    aria-label={d.state === "paused" ? "Resume" : "Pause"}
+                    aria-label={d.state === "paused" ? tr("Resume") : tr("Pause")}
                     onClick={() => act(d.id, d.state === "paused" ? "resume" : "pause")}
                   >
                     <Icon name={d.state === "paused" ? "play.fill" : "pause.fill"} size={9.5} weight="bold" />
                   </button>
-                  <button className="round" aria-label="Cancel" onClick={() => act(d.id, "cancel")}>
+                  <button className="round" aria-label={tr("Cancel")} onClick={() => act(d.id, "cancel")}>
                     <Icon name="xmark" size={9.5} weight="bold" />
                   </button>
                 </>
               )}
               {d.state === "failed" && (
                 <>
-                  <button className="round" aria-label="Retry" onClick={() => act(d.id, "retry")}>
+                  <button className="round" aria-label={tr("Retry")} onClick={() => act(d.id, "retry")}>
                     <Icon name="arrow.clockwise" size={9.5} weight="bold" />
                   </button>
-                  <button className="round" aria-label="Remove" onClick={() => act(d.id, "remove")}>
+                  <button className="round" aria-label={tr("Remove")} onClick={() => act(d.id, "remove")}>
                     <Icon name="xmark" size={9.5} weight="bold" />
                   </button>
                 </>
@@ -345,11 +340,11 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
               {(d.state === "done" || d.state === "cancelled") && (
                 <>
                   {d.state === "done" && (
-                    <button className="round later" aria-label={`Show in folder ${d.name}`} title="Show in folder" onClick={() => act(d.id, "show")}>
+                    <button className="round later" aria-label={tr("Show in folder {name}", { name: d.name })} title={tr("Show in folder")} onClick={() => act(d.id, "show")}>
                       <Icon name="magnifyingglass" size={9.5} weight="bold" />
                     </button>
                   )}
-                  <button className="round later" aria-label={`Remove from List ${d.name}`} title="Remove from List" onClick={() => act(d.id, "remove")}>
+                  <button className="round later" aria-label={tr("Remove from List {name}", { name: d.name })} title={tr("Remove from List")} onClick={() => act(d.id, "remove")}>
                     <Icon name="xmark" size={9.5} weight="bold" />
                   </button>
                 </>
@@ -361,9 +356,7 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
       </ul>
       {/* Older downloads aren't listed: they're in the Downloads folder. */}
       {items.filter((d) => d.state !== "cancelled").length > shown.length && (
-        <button className="show-all" onClick={() => act("", "folder")}>
-          Show All in {FILE_MANAGER}
-        </button>
+        <button className="show-all" onClick={() => act("", "folder")}>{tr("Show All in {FILE_MANAGER}", { FILE_MANAGER })}</button>
       )}
     </div>
   );

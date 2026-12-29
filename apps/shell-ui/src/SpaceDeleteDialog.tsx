@@ -9,6 +9,7 @@ import { callCore } from "./core.js";
 import { Line } from "./settingsKit.js";
 import type { Space } from "./spaces.js";
 import "./remote-approvals.css";
+import { t, tn } from "@melon/i18n";
 
 interface NoteNode {
   id: string;
@@ -40,7 +41,7 @@ export function noteLines(nodes: NoteNode[]): NoteLine[] {
     for (const n of list) {
       if (seen.has(n.id)) continue;
       seen.add(n.id);
-      const title = n.title || "Untitled";
+      const title = n.title || t("Untitled");
       if (n.kind === "folder") walk(n.id, [...path, title]);
       else out.push({ id: n.id, title, icon: n.icon, path: path.join(" › ") });
     }
@@ -84,20 +85,20 @@ export const SpaceDeleteDialog = forwardRef<HTMLDivElement, { host: Host; space:
       }
     };
     return (
-      <div ref={ref} className="ssh-alert sdd" role="alertdialog" aria-label={`Delete “${space.name}”?`}>
+      <div ref={ref} className="ssh-alert sdd" role="alertdialog" aria-label={t("Delete “{name}”?", { name: space.name })}>
         <span className="ssh-alert-icon">
           <Line name="trash" size={30} weight="light" />
         </span>
-        <strong>Delete “{space.name}”?</strong>
-        <p>{notes.length ? "Its notes are deleted with it. This can't be undone." : "This can't be undone."}</p>
+        <strong>{t("Delete “{name}”?", { name: space.name })}</strong>
+        <p>{notes.length ? t("Its notes are deleted with it. This can't be undone.") : t("This can't be undone.")}</p>
         <div className="sdd-facts">
-          <Fact glyph="square.stack.3d.up.fill" text={tabCount === 0 ? "No open tabs" : `${tabCount} tab${tabCount === 1 ? "" : "s"} close`} />
-          {notes.length > 0 && <Fact glyph="note.text" text={`${notes.length} note${notes.length === 1 ? "" : "s"} deleted`} strong />}
-          {local && <Fact glyph="folder" text={`Files in ${folderName(local)} stay on this PC`} />}
-          {synced && <Fact glyph="arrow.triangle.2.circlepath" text="Removed from your other devices too" />}
+          <Fact glyph="square.stack.3d.up.fill" text={tabCount === 0 ? t("No open tabs") : tn(tabCount, "{count} tab closes", "{count} tabs close")} />
+          {notes.length > 0 && <Fact glyph="note.text" text={tn(notes.length, "{count} note deleted", "{count} notes deleted")} strong />}
+          {local && <Fact glyph="folder" text={t("Files in {value} stay on this PC", { value: folderName(local) })} />}
+          {synced && <Fact glyph="arrow.triangle.2.circlepath" text={t("Removed from your other devices too")} />}
         </div>
         {notes.length > 0 && (
-          <div className="sdd-notes" aria-label="Notes that will be deleted">
+          <div className="sdd-notes" aria-label={t("Notes that will be deleted")}>
             {notes.map((n) => (
               <div key={n.id} className="sdd-note">
                 <span className="sdd-note-icon">{n.icon ? n.icon : <Line name="doc.text" size={11} />}</span>
@@ -110,9 +111,9 @@ export const SpaceDeleteDialog = forwardRef<HTMLDivElement, { host: Host; space:
           </div>
         )}
         <div className="ssh-alert-buttons">
-          <button onClick={() => done(false)}>Cancel</button>
+          <button onClick={() => done(false)}>{t("Cancel")}</button>
           <button className="destructive" disabled={busy || nodes === null} onClick={() => void confirm()}>
-            {notes.length ? "Delete Space and Notes" : "Delete Space"}
+            {notes.length ? t("Delete Space and Notes") : t("Delete Space")}
           </button>
         </div>
       </div>
