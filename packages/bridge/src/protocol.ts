@@ -27,6 +27,8 @@ export type CaptureMode = "viewport" | "window" | "screen" | "fullPage" | "regio
 export interface PageContext {
   spaceId: string;
   theme: "light" | "dark";
+  /** The language code the shell shows (docs/I18N.md). */
+  language?: string;
 }
 
 export type CoreReply = { ok: true; result?: unknown } | { ok: false; error?: { message?: string } };
@@ -47,6 +49,8 @@ export type Command =
   | { type: "window.new"; private?: boolean; url?: string }
   /** Quit: every window asks its pages (beforeunload) in turn, then all close. */
   | { type: "app.quit" }
+  /** Settings ▸ General ▸ Language: a language code or "system", for Chromium and the shell's own text from the next start. */
+  | { type: "app.language"; value: string }
   /** Open File…: the system's file picker; the chosen file opens as a tab (an `app.open` event). */
   | { type: "app.openFile" }
   /** A system notification (an agent needs you or finished, a Core `notify`), as macOS's Notifier.post. */
@@ -65,7 +69,7 @@ export type Command =
   /** Start the Core again after it gave up (the sidebar's Retry). */
   | { type: "core.retry" }
   /** Little Melon for an address with no page behind it (a link from another app), in a Space's profile. */
-  | { type: "little.open"; url: string; profile: string; context?: { spaceId: string; theme: "light" | "dark" } }
+  | { type: "little.open"; url: string; profile: string; context?: PageContext }
   /**
    * Shows a native context menu at a point of the shell UI; `menu.picked` answers with the chosen item's position,
    * counted depth first through the submenus (separators and submenu rows count), or does not come if the menu is
@@ -91,7 +95,7 @@ export type Command =
   | { type: "extension.act"; page: PageId; id: string; x: number; y: number; width: number; height: number }
   /** Looks at an address in Little Melon (a small window of its own), in the profile of a page. */
   /** Little Melon; with `ask`, Quick Ask (the question answered by `provider` in a small card). */
-  | { type: "page.peek"; page: PageId; url: string; ask?: { question: string; provider: string }; context?: { spaceId: string; theme: "light" | "dark" } }
+  | { type: "page.peek"; page: PageId; url: string; ask?: { question: string; provider: string }; context?: PageContext }
   /** A Favorite's or pinned tab keeps its page: a link to another site opens in Little Melon instead (macOS keepsHomePage). */
   | { type: "page.home"; page: PageId; keeps: boolean }
   /** The Spaces Little Melon's Open in Space menu (Ctrl+Shift+O) lists. */
@@ -146,7 +150,7 @@ export type Command =
   | { type: "core.call"; id: string; method: CoreMethod; params?: object }
   | { type: "page.close"; page: PageId }
   /** The Space or the light/dark choice of an open tool page changed. */
-  | { type: "page.context"; page: PageId; context: { spaceId: string; theme: "light" | "dark" } }
+  | { type: "page.context"; page: PageId; context: PageContext }
   /** A tab dragged in from another window: its page moves to this one (it comes back as page.adopted). */
   | { type: "page.transfer"; page: PageId }
   | { type: "page.navigate"; page: PageId; url: string }

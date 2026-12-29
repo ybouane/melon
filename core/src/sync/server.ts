@@ -61,6 +61,7 @@ interface RespWriter {
 export interface PageContext {
   spaceId?: string;
   theme?: "light" | "dark";
+  language?: string;
 }
 
 /** The relayed context, kept to what's known and well-formed. */
@@ -71,6 +72,7 @@ export function pageContext(raw: string | undefined): PageContext | null {
     const out: PageContext = {};
     if (typeof o.spaceId === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(o.spaceId)) out.spaceId = o.spaceId;
     if (o.theme === "light" || o.theme === "dark") out.theme = o.theme;
+    if (typeof o.language === "string" && /^[A-Za-z]{2}(-[A-Za-z]{2,4})?$/.test(o.language)) out.language = o.language;
     return out;
   } catch {
     return null;
