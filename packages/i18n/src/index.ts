@@ -49,6 +49,12 @@ export function setLanguage(language: Language, translations: Catalog = {}): voi
 
 export const language = (): Language => current;
 
+/** For `toLocale…` and `Intl`: the system's own formats while Melon speaks its language, else the chosen one's. */
+export function locale(): string | undefined {
+  const system = typeof navigator === "undefined" ? "en" : navigator.language;
+  return pickLanguage([system]) === current ? undefined : current;
+}
+
 const fill = (text: string, vars?: Vars): string => (vars ? text.replace(/\{(\w+)\}/g, (all, name) => (name in vars ? String(vars[name]) : all)) : text);
 
 /** `t("Open {name}", { name })`. */
@@ -66,4 +72,15 @@ export function tn(count: number, one: string, other: string, vars?: Vars): stri
     if (form !== undefined) return fill(form, all);
   }
   return fill(count === 1 ? one : other, all);
+}
+
+/** A translated sentence with things in it that aren't text (a link, a key cap): the pieces in the language's order. */
+export function tParts<T>(english: string, vars: Record<string, T>): (string | T)[] {
+  return t(english)
+    .split(/(\{\w+\})/)
+    .filter(Boolean)
+    .map((piece) => {
+      const name = /^\{(\w+)\}$/.exec(piece)?.[1];
+      return name !== undefined && name in vars ? vars[name]! : piece;
+    });
 }
