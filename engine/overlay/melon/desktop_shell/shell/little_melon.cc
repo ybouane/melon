@@ -1,3 +1,4 @@
+#include "melon/desktop_shell/shell/i18n.h"
 #include "melon/desktop_shell/shell/little_melon.h"
 
 #include "melon/desktop_shell/shell/clean_link.h"
@@ -257,6 +258,8 @@ class Peek : public views::View,
         colors_(ColorsFor(options.light)),
         handoff_(std::move(handoff)),
         closed_(std::move(closed)) {
+    // Laid out by hand, hit tests included: the same in every language (its text is still shaped right to left).
+    SetMirrored(false);
     title_ = AddChildView(std::make_unique<views::Label>());
     title_->SetAutoColorReadabilityEnabled(false);
     title_->SetBackgroundColor(colors_.raised);
@@ -269,9 +272,9 @@ class Peek : public views::View,
       title_->SetElideBehavior(gfx::ELIDE_TAIL);
       throbber_ = AddChildView(std::make_unique<views::Throbber>(12));
       throbber_->SetVisible(false);
-      AddButton(vector_icons::kPictureInPictureAltIcon, u"Move to Little Melon", PeekHandoff::kLittleMelon);
-      AddButton(kSplitSceneIcon, u"Open in Split View", PeekHandoff::kSplit);
-      AddButton(kOpenInFullIcon, u"Expand to Tab", PeekHandoff::kTab);
+      AddButton(vector_icons::kPictureInPictureAltIcon, Tr("Move to Little Melon"), PeekHandoff::kLittleMelon);
+      AddButton(kSplitSceneIcon, Tr("Open in Split View"), PeekHandoff::kSplit);
+      AddButton(kOpenInFullIcon, Tr("Expand to Tab"), PeekHandoff::kTab);
     } else {
       // A Melon tool's address isn't shown: its page names itself.
       title_->SetText(url.SchemeIs("melon") ? std::u16string() : base::UTF8ToUTF16(url.host()));
@@ -281,14 +284,14 @@ class Peek : public views::View,
       title_->SetElideBehavior(gfx::ELIDE_MIDDLE);
     }
     close_ = AddChildView(std::make_unique<RoundButton>(base::BindRepeating(&Peek::Dismiss, base::Unretained(this)),
-                                                        vector_icons::kCloseIcon, u"Close (Esc)", colors_, !ask()));
+                                                        vector_icons::kCloseIcon, Tr("Close (Esc)"), colors_, !ask()));
     if (!ask()) {
-      AddButton(kOpenInFullIcon, u"Open as Tab", PeekHandoff::kTab);
+      AddButton(kOpenInFullIcon, Tr("Open as Tab"), PeekHandoff::kTab);
       if (options_.can_split) {
-        AddButton(kSplitSceneIcon, u"Open in Split View", PeekHandoff::kSplit);
+        AddButton(kSplitSceneIcon, Tr("Open in Split View"), PeekHandoff::kSplit);
       }
       copy_ = AddChildView(std::make_unique<RoundButton>(base::BindRepeating(&Peek::Copy, base::Unretained(this)),
-                                                         vector_icons::kLinkIcon, u"Copy Link", colors_, true));
+                                                         vector_icons::kLinkIcon, Tr("Copy Link"), colors_, true));
       copy_->SetVisible(Copyable(url));
     }
 
@@ -323,7 +326,7 @@ class Peek : public views::View,
     window_ = window;
     window->view = this;
     window->delegate = std::make_unique<views::WidgetDelegate>();
-    window->delegate->SetTitle(ask() ? u"Quick Ask" : u"Little Melon");
+    window->delegate->SetTitle(ask() ? Tr("Quick Ask") : std::u16string(u"Little Melon"));
     window->delegate->SetContentsView(base::WrapUnique(this));
     window->widget = std::make_unique<views::Widget>();
     views::Widget::InitParams params(views::Widget::InitParams::CLIENT_OWNS_WIDGET,
@@ -827,8 +830,8 @@ class Peek : public views::View,
     if (!find_) {
       find_ = AddChildView(std::make_unique<views::Textfield>());
       find_->set_controller(this);
-      find_->SetPlaceholderText(u"Find on page");
-      find_->GetViewAccessibility().SetName(u"Find on page");
+      find_->SetPlaceholderText(Tr("Find on page"));
+      find_->GetViewAccessibility().SetName(Tr("Find on page"));
     }
     find_->SetVisible(true);
     InvalidateLayout();
@@ -861,7 +864,7 @@ class Peek : public views::View,
   void OpenDevTools() {
     Profile* profile = Profile::FromBrowserContext(contents_->GetBrowserContext());
     tools_delegate_ = std::make_unique<views::WidgetDelegate>();
-    tools_delegate_->SetTitle(u"Developer Tools");
+    tools_delegate_->SetTitle(Tr("Developer Tools"));
     tools_delegate_->SetCanResize(true);
     tools_delegate_->SetCanMaximize(true);
     tools_delegate_->SetCanMinimize(true);
@@ -983,7 +986,7 @@ class Peek : public views::View,
     flags.setColor(colors_.border);
     canvas->DrawRoundRect(gfx::RectF(box), 12, flags);
     const gfx::Rect head(box.x() + 16, box.y() + 8, box.width() - 32, kChooserRow);
-    canvas->DrawStringRectWithFlags(u"Open in Space", Font(12, gfx::Font::Weight::SEMIBOLD), colors_.muted, head,
+    canvas->DrawStringRectWithFlags(Tr("Open in Space"), Font(12, gfx::Font::Weight::SEMIBOLD), colors_.muted, head,
                                     gfx::Canvas::TEXT_ALIGN_LEFT | gfx::Canvas::NO_SUBPIXEL_RENDERING);
     for (int i = 0; i < static_cast<int>(ChooserCount()); ++i) {
       const gfx::Rect row = ChooserRowRect(i);

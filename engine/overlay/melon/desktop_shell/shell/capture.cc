@@ -36,6 +36,7 @@
 #include "melon/desktop_shell/shell/capture_hud.h"
 #include "melon/desktop_shell/shell/capture_recorder.h"
 #include "melon/desktop_shell/shell/element_shot_script.h"
+#include "melon/desktop_shell/shell/i18n.h"
 #include "melon/desktop_shell/shell/shell_view.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -683,7 +684,7 @@ void Capture::StartRecording(const std::string& scope,
   record_tab_ = contents->GetWeakPtr();
   // A test run can see the error a failed start shows (MELON_TEST_RECORD_FAIL=<why>).
   if (std::optional<std::string> why = base::Environment::Create()->GetVar("MELON_TEST_RECORD_FAIL")) {
-    ShowError("Couldn't start recording (" + *why + ").");
+    ShowError(TrUtf8("Couldn't start recording.") + " (" + *why + ")");
     return;
   }
   // The camera first, as on the Mac (RecordingController.start): its bubble is up before the screen is read, and is
@@ -720,7 +721,7 @@ void Capture::StartRecording(const std::string& scope,
   }
   RecordScreen(false);
 #else
-  ShowError("Screen recording isn't available here.");
+  ShowError(TrUtf8("Screen recording isn't available here."));
 #endif
 }
 
@@ -768,7 +769,7 @@ void Capture::RecordScreen(bool with_camera) {
         self->recorder_.reset();
         self->camera_.reset();
         self->SendRecording(false);
-        self->ShowError("Couldn't start recording (" + error + ").");
+        self->ShowError(TrUtf8("Couldn't start recording.") + " (" + error + ")");
       },
       weak_factory_.GetWeakPtr());
   if (record_scope_ == "tab" && record_tab_) {
@@ -818,7 +819,7 @@ void Capture::RecordScreen(bool with_camera) {
             self->recorder_.reset();
             self->camera_.reset();
             self->SendRecording(false);
-            self->ShowError("Couldn't start recording (" + error + ").");
+            self->ShowError(TrUtf8("Couldn't start recording.") + " (" + error + ")");
           },
           weak_factory_.GetWeakPtr()));
 #endif
@@ -989,8 +990,7 @@ void Capture::OnRecordingStopped() {
   const base::FilePath path = saved_path_;
   if (path.empty()) {
     LOG(ERROR) << "[Melon] recording: no file: " << saved_error_;
-    ShowError("The recording couldn't be saved (" + (saved_error_.empty() ? std::string("unknown error") : saved_error_) +
-              ").");
+    ShowError(TrUtf8("The recording couldn't be saved.") + " (" + (saved_error_.empty() ? std::string("unknown error") : saved_error_) + ")");
     return;
   }
   // The screen's query (BrowserModel.toolURL keeps this order), finished once the camera has its id too.
@@ -1054,7 +1054,7 @@ void Capture::SendRecording(bool on) {
 
 void Capture::ShowError(const std::string& message) {
   views::Widget* widget = shell_->GetWidget();
-  chrome::ShowWarningMessageBoxAsync(widget ? widget->GetNativeWindow() : gfx::NativeWindow(), u"Screen Recording",
+  chrome::ShowWarningMessageBoxAsync(widget ? widget->GetNativeWindow() : gfx::NativeWindow(), Tr("Screen Recording"),
                                      base::UTF8ToUTF16(message));
 }
 

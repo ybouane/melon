@@ -1,4 +1,5 @@
 #include "melon/desktop_shell/shell/capture_hud.h"
+#include "melon/desktop_shell/shell/i18n.h"
 
 #include <cmath>
 #include <numbers>
@@ -67,7 +68,7 @@ class HudView : public views::View {
   void OnPaint(gfx::Canvas* canvas) override {
     const std::u16string time = Elapsed();
     const int time_w = gfx::GetStringWidth(time, time_font_);
-    const std::u16string label = u"Stop";
+    const std::u16string label = Tr("Stop");
     const int label_w = gfx::GetStringWidth(label, stop_font_);
     const int text_h = stop_font_.GetHeight();
     const int stop_w = kStopPadH + kSquare + kStopSpacing + label_w + kStopPadH;

@@ -68,6 +68,7 @@
 #include "extensions/common/command.h"
 #include "extensions/common/event_args.h"
 #include "melon/desktop_shell/shell/devtools_dock.h"
+#include "melon/desktop_shell/shell/i18n.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/compositor/layer.h"
 #include "ui/menus/simple_menu_model.h"
@@ -140,7 +141,7 @@ class InspectWindow : public views::WidgetObserver {
 
   bool Show(Profile* profile, content::WebContents* inspected) {
     delegate_ = std::make_unique<views::WidgetDelegate>();
-    delegate_->SetTitle(u"Inspect Popup");
+    delegate_->SetTitle(Tr("Inspect Popup"));
     delegate_->SetCanResize(true);
     delegate_->SetCanMaximize(true);
     delegate_->SetCanMinimize(true);
@@ -247,9 +248,9 @@ class PopupView : public views::View,
       return false;
     }
     menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
-    menu_model_->AddItem(kReload, u"Reload");
+    menu_model_->AddItem(kReload, Tr("Reload"));
     menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
-    menu_model_->AddItem(kInspect, u"Inspect");
+    menu_model_->AddItem(kInspect, Tr("Inspect"));
     // A menu takes the focus: the popup must not close under it.
     menu_pin_ = bubble_ ? bubble_->PreventCloseOnDeactivate() : nullptr;
     menu_runner_ = std::make_unique<views::MenuRunner>(
@@ -336,7 +337,7 @@ class SidePanelView : public views::View, public content::WebContentsDelegate {
         base::BindRepeating(&SidePanelView::Close, base::Unretained(this)), u"\u2715"));
     close_->SetEnabledTextColors(SkColorSetRGB(0x9b, 0x9b, 0xa3));
     close_->SetBorder(nullptr);
-    close_->SetTooltipText(u"Close Side Panel");
+    close_->SetTooltipText(Tr("Close Side Panel"));
     web_view_ = AddChildView(std::make_unique<views::WebView>(profile));
     contents_->SetDelegate(this);
     web_view_->SetWebContents(contents_.get());

@@ -1,4 +1,5 @@
 #include "melon/desktop_shell/shell/capture_camera.h"
+#include "melon/desktop_shell/shell/i18n.h"
 
 #include <algorithm>
 #include <map>
@@ -231,7 +232,7 @@ class BubbleDelegate : public views::WidgetDelegate {
  public:
   BubbleDelegate() {
     SetCanResize(false);
-    SetTitle(u"Camera");
+    SetTitle(Tr("Camera"));
   }
   std::unique_ptr<views::FrameView> CreateFrameView(views::Widget*) override {
     return std::make_unique<BubbleFrame>();

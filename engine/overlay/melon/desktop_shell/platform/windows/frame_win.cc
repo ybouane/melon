@@ -3,6 +3,7 @@
 
 #include <windows.h>
 
+#include "base/i18n/rtl.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
 #include "ui/views/widget/desktop_aura/desktop_window_tree_host_win.h"
@@ -120,7 +121,8 @@ void StartWindowMove(views::Widget* widget) {
 }
 
 void StartWindowResizeLeft(views::Widget* widget) {
-  StartSystemDrag(widget, SC_SIZE | WMSZ_LEFT);
+  // The sidebar's edge: the right one in Arabic.
+  StartSystemDrag(widget, SC_SIZE | (base::i18n::IsRTL() ? WMSZ_RIGHT : WMSZ_LEFT));
 }
 
 }  // namespace melon

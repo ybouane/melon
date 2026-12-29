@@ -1,6 +1,7 @@
 // The overlay icon on the taskbar button (ITaskbarList3::SetOverlayIcon), as Chrome draws its own badges
 // (chrome/browser/taskbar/taskbar_decorator_win.cc).
 #include "melon/desktop_shell/platform/taskbar.h"
+#include "melon/desktop_shell/shell/i18n.h"
 
 #include <objbase.h>
 
@@ -151,10 +152,10 @@ void BuildJumpList(std::wstring exe) {
     return;
   }
   // The Mac's Dock menu has none of these; they are the Windows way of offering File > New Window.
-  if (auto link = TaskLink(exe, L"--melon-new-window", L"New Window")) {
+  if (auto link = TaskLink(exe, L"--melon-new-window", base::UTF16ToWide(Tr("New Window")).c_str())) {
     tasks->AddObject(link.Get());
   }
-  if (auto link = TaskLink(exe, L"--melon-new-private-window", L"New Private Window")) {
+  if (auto link = TaskLink(exe, L"--melon-new-private-window", base::UTF16ToWide(Tr("New Private Window")).c_str())) {
     tasks->AddObject(link.Get());
   }
   Microsoft::WRL::ComPtr<IObjectArray> array;

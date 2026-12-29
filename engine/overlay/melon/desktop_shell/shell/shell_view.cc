@@ -1,3 +1,4 @@
+#include "melon/desktop_shell/shell/i18n.h"
 #include "melon/desktop_shell/shell/shell_view.h"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include <cmath>
+#include "base/i18n/rtl.h"
 #include "base/no_destructor.h"
 #include "base/strings/escape.h"
 
@@ -392,7 +394,7 @@ void InstallPageAsApp(base::WeakPtr<ShellView> view, content::WebContents* conte
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
   web_app::WebAppProvider* provider = web_app::WebAppProvider::GetForWebApps(profile);
   if (!provider) {
-    view->SendEvent(EventOf("webapp.installed").Set("error", "Web apps are unavailable in this profile."));
+    view->SendEvent(EventOf("webapp.installed").Set("error", TrUtf8("Web apps are unavailable in this profile.")));
     return;
   }
   web_app::WebAppInstallDialogCallback dialog = base::BindOnce(
@@ -436,7 +438,7 @@ void InstallPageAsApp(base::WeakPtr<ShellView> view, content::WebContents* conte
             } else if (code == webapps::InstallResultCode::kUserInstallDeclined) {
               event.Set("cancelled", true);
             } else {
-              event.Set("error", "Install failed (" + base::NumberToString(static_cast<int>(code)) + ").");
+              event.Set("error", TrUtf8("Install failed.") + " (" + base::NumberToString(static_cast<int>(code)) + ")");
             }
             view->SendEvent(std::move(event));
           },
@@ -470,6 +472,11 @@ bool InNoDrag(const std::vector<gfx::Rect>& rects, const gfx::Point& point) {
     }
   }
   return false;
+}
+
+// The window edge the sidebar is on.
+[[maybe_unused]] int SidebarEdge() {
+  return base::i18n::IsRTL() ? HTRIGHT : HTLEFT;
 }
 
 // The floating sidebar is the one UI area from the window's top that is taller than the title strip. The top resize border
@@ -528,7 +535,7 @@ class FrameTargeter : public aura::WindowTargeter {
       const int edge = ResizeEdgeAt(widget, in_window, widget->GetNativeWindow()->bounds().size());
       // The left edge is the shell UI's while it asks for it (title_strip_ is the UI's targeter), as is the top of its
       // floating sidebar.
-      const bool ui_edge = title_strip_ && ((edge == HTLEFT && view_->ui_left_edge()) ||
+      const bool ui_edge = title_strip_ && ((edge == SidebarEdge() && view_->ui_left_edge()) ||
                                             (edge == HTTOP && UnderFloatingSidebar(view_->no_drag(), point)));
       if (edge != HTNOWHERE && !ui_edge) {
         return false;
@@ -1176,6 +1183,8 @@ class Page : public content::WebContentsObserver,
 
 ShellView::ShellView(Profile* profile, WindowRole role, const GURL& open)
     : profile_(profile), role_(role), open_(open) {
+  // The UI says where each page goes, already mirrored in Arabic: Views must not mirror it again.
+  SetMirrored(false);
   ShellViews().insert(ShellViews().begin(), this);
   SetCrossSiteLinkHook(&ShellView::PeekCrossSiteLink);
   SetBlockedBackHook(&ShellView::BackFromBlocked);
@@ -2564,7 +2573,7 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     Page* target = Find(command);
     Profile* target_profile = target ? Profile::FromBrowserContext(target->contents()->GetBrowserContext()) : nullptr;
     if (id.empty() || !target_profile) {
-      SendEvent(EventOf("extension.installed").Set("error", "Paste a Chrome Web Store address or a 32-letter extension ID."));
+      SendEvent(EventOf("extension.installed").Set("error", TrUtf8("Paste a Chrome Web Store address or a 32-letter extension ID.")));
     } else {
       InstallFromWebStore(target_profile, id, ExtensionAsker(),
                           base::BindOnce(&ShellView::OnExtensionInstalled, weak_factory_.GetWeakPtr()));
@@ -2888,6 +2897,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     if (!command.FindBool("inactiveOnly").value_or(false) || !in_front) {
       Notifier::Get().Show(String(command, "title"), String(command, "body"), weak_factory_.GetWeakPtr());
     }
+  } else if (type == "app.language") {
+    SaveLanguageChoice(String(command, "value"));
   } else if (type == "app.quit") {
     QuitAllWindows();
   } else if (type == "capture.stop") {
@@ -3519,7 +3530,7 @@ void ShellView::ApplyDockSide(const std::string& id) {
   if (side == "undocked" && !tools.window) {
     tools.window_delegate = std::make_unique<views::WidgetDelegate>();
     views::WidgetDelegate* delegate = tools.window_delegate.get();
-    delegate->SetTitle(u"Developer Tools");
+    delegate->SetTitle(Tr("Developer Tools"));
     delegate->SetCanResize(true);
     delegate->SetCanMaximize(true);
     delegate->SetCanMinimize(true);
@@ -3787,7 +3798,8 @@ void ShellView::Layout(PassKey) {
   if (side_panel_) {
     // Docked to the right edge under the title strip: the window buttons sit on this side here (on macOS they are on the
     // left, and the panel covers the full height).
-    side_panel_->SetBoundsRect(gfx::Rect(std::max(0, bounds.width() - kSidePanelWidth), kTitleBar,
+    // Arabic mirrors the window: the buttons and so the panel are on the left.
+    side_panel_->SetBoundsRect(gfx::Rect(base::i18n::IsRTL() ? 0 : std::max(0, bounds.width() - kSidePanelWidth), kTitleBar,
                                          std::min(bounds.width(), kSidePanelWidth), std::max(0, bounds.height() - kTitleBar)));
   }
   if (!fullscreen_page_.empty()) {
@@ -4226,7 +4238,7 @@ class ShellFrameView : public views::FrameView {
       // resize itself when pressed there.
       const views::Widget* widget = GetWidget();
       for (const ShellView* view : ShellView::All()) {
-        if (view->GetWidget() == widget && ((edge == HTLEFT && view->ui_left_edge()) ||
+        if (view->GetWidget() == widget && ((edge == SidebarEdge() && view->ui_left_edge()) ||
                                             (edge == HTTOP && UnderFloatingSidebar(view->no_drag(), p)))) {
           return HTCLIENT;
         }

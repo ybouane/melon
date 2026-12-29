@@ -99,6 +99,8 @@ source_set("melon_desktop") {
     "shell/downloads.h",
     "shell/hang_watchdog.cc",
     "shell/hang_watchdog.h",
+    "shell/i18n.cc",
+    "shell/i18n.h",
     "shell/host_browser.cc",
     "shell/import_browsers.cc",
     "shell/import_browsers.h",
@@ -136,6 +138,7 @@ source_set("melon_desktop") {
   data = [ "$root_out_dir/shell_ui/" ]
   deps = [
     "//base",
+    "//base:i18n",
     "//build:branding_buildflags",
     "//chrome/browser",
     "//chrome/browser:browser_process",

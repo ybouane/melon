@@ -35,6 +35,7 @@
 #include "url/origin.h"
 #include "melon/desktop_shell/shell/core_process.h"
 #include "melon/desktop_shell/shell/google_services.h"
+#include "melon/desktop_shell/shell/i18n.h"
 #include "melon/desktop_shell/shell/memory_relief.h"
 #include "melon/desktop_shell/shell/shell_view.h"
 #include "melon/embedder/melon_content_browser_client.h"
@@ -186,6 +187,7 @@ class ShellMainParts : public ChromeBrowserMainExtraParts {
         profile_, ProfileKeepAliveOrigin::kBrowserWindow);
     StartCore();
     StartMemoryRelief();
+    LoadStrings();
     ShowShellWindow(profile_, MaterialFromSwitch(),
                     base::BindOnce(&ShellMainParts::OnClosed,
                                    base::Unretained(this)));
@@ -289,6 +291,8 @@ std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
     IgnoreUnsafeLaunchOptions(*line);
   }
   if (!StockUI() && !line->HasSwitch(switches::kProcessType)) {
+    // The language chosen in Settings, before anything is read in one.
+    ApplyLanguageChoice(line);
     // No window of Chrome's own: the shell opens one.
     line->AppendSwitch(switches::kNoStartupWindow);
     // The shell always runs in its own profile (Spaces open theirs through it). Chrome would otherwise start in the one

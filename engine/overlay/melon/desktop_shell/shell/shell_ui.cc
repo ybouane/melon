@@ -33,6 +33,11 @@ std::string FileOf(const std::string& path) {
 
 bool IsFile(const std::string& full_path) {
   const std::string path = FileOf(full_path);
+  // The app and each language's catalog load as chunks of their own: chunk-<name>.js, no folders.
+  if (path.starts_with("chunk-") && path.ends_with(".js") &&
+      path.find('/') == std::string::npos && path.find("..") == std::string::npos) {
+    return true;
+  }
   return path.empty() || path == "index.html" || path == "shell.js" ||
          path == "shell.css" || path == "logo.png" || path == "appicon.png" ||
          path == "InstrumentSerif-Regular.woff2" ||
