@@ -5,7 +5,7 @@ import type { Space } from "../spaces.js";
 import { isToolURL, toolFor } from "../tools.js";
 import { hasShareableLink, titleOf, type CommandContext } from "./commands.js";
 import { isPinned, togglePinned } from "../pinnedExtensions.js";
-import { t as tr } from "@melon/i18n";
+import { t as tr, tn } from "@melon/i18n";
 
 /**
  * The sidebar's and the panes' right-click menus, item for item as macOS builds them (paths are
@@ -260,12 +260,12 @@ export function selectionMenu(ctx: MenuContext, ids: readonly string[], done: ()
       : []),
     { label: tr("Duplicate {noun}", { noun }), run: () => tabs.forEach((t) => duplicate(ctx, t)) },
     // Every selected page's link, one per line (tools have none).
-    ...(links.length ? [{ label: links.length === 1 ? tr("Copy Link") : tr("Copy {count} Links", { count: links.length }), run: () => copy(links.join("\n")) }] : []),
+    ...(links.length ? [{ label: tn(links.length, "Copy Link", "Copy {count} Links"), run: () => copy(links.join("\n")) }] : []),
     null,
     ...(archivable.length
       ? [
           {
-            label: archivable.length === 1 ? tr("Archive Tab") : tr("Archive {count} Tabs", { count: archivable.length }),
+            label: tn(archivable.length, "Archive Tab", "Archive {count} Tabs"),
             run: () => {
               archivable.forEach((t) => ctx.dispatch({ type: "archive", id: t.id, at: Date.now() }));
               done();

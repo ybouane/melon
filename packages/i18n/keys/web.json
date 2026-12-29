@@ -138,7 +138,10 @@
  "Archive Tabs Below",
  "Archive tabs after",
  "Archive the tabs under this line",
- "Archive {count} Tabs",
+ {
+  "one": "Archive Tab",
+  "other": "Archive {count} Tabs"
+ },
  "Archived Tabs…",
  "Arrow",
  "As it looked when you opened this",
@@ -399,7 +402,10 @@
  "Copy the report's number",
  "Copy the tunnel address",
  "Copy working directory",
- "Copy {count} Links",
+ {
+  "one": "Copy Link",
+  "other": "Copy {count} Links"
+ },
  "Copy {size} Paths",
  "Copy {size} Relative Paths",
  "Core",
@@ -964,8 +970,10 @@
  "Light",
  "Light text with a soft shadow",
  "Like a folder: each pane is a full tab row with its title, marked with where it sits in the split.",
- "Limited to 1 Space.",
- "Limited to {count} Spaces.",
+ {
+  "one": "Limited to {count} Space.",
+  "other": "Limited to {count} Spaces."
+ },
  "Line endings",
  "Lines",
  "Link copied",
@@ -2559,7 +2567,10 @@
   "one": "{count} Space",
   "other": "{count} Spaces"
  },
- "{count} Spaces only",
+ {
+  "one": "{count} Space only",
+  "other": "{count} Spaces only"
+ },
  {
   "one": "{count} changed file",
   "other": "{count} changed files"

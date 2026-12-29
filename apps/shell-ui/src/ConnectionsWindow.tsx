@@ -12,7 +12,7 @@ import { callCore } from "./core.js";
 import { Icon, type IconName } from "./icons.js";
 import { revokeDevice } from "./revokeDevice.js";
 import "./connections-window.css";
-import { locale, t as tr } from "@melon/i18n";
+import { locale, t as tr, tn } from "@melon/i18n";
 
 // MARK: - Wire types (ConnectionsModel.swift)
 
@@ -858,7 +858,7 @@ function DeviceRow({ d, m, rename, revoke }: { d: Device; m: Model; rename(): vo
   const parts: string[] = [];
   if (d.lastSeenAt > 0) parts.push(`last seen ${relative(d.lastSeenAt)}`);
   if (d.approvedBy) parts.push(`approved ${approver(d.approvedBy, m.devices)}`);
-  if (d.spaces) parts.push(d.spaces.length === 1 ? "1 Space only" : tr("{count} Spaces only", { count: d.spaces.length }));
+  if (d.spaces) parts.push(tn(d.spaces.length, "{count} Space only", "{count} Spaces only"));
   const all = d.scopes.includes("*");
   const setScope = (scope: string, on: boolean) => {
     const scopes = d.scopes.filter((s) => s !== scope);

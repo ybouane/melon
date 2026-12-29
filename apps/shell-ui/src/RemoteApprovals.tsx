@@ -21,7 +21,7 @@ import { displayHost } from "./RemoteHostSetup.js";
 import { Line, type LineName } from "./settingsKit.js";
 import "./remote-approvals.css";
 import { WINDOW_ROLE } from "./windowRole.js";
-import { t as tr } from "@melon/i18n";
+import { t as tr, tn } from "@melon/i18n";
 
 interface PasswordRequest {
   requestId: string;
@@ -511,7 +511,7 @@ function PairingCard({ request: r, approve, decline, close }: { request: Pairing
             )}
           </div>
         )}
-        {r.spaces && r.spaces.length > 0 && <small className="ac-note">{r.spaces.length === 1 ? tr("Limited to 1 Space.") : tr("Limited to {count} Spaces.", { count: r.spaces.length })}</small>}
+        {r.spaces && r.spaces.length > 0 && <small className="ac-note">{tn(r.spaces.length, "Limited to {count} Space.", "Limited to {count} Spaces.")}</small>}
       </div>
     </ApprovalCard>
   );
