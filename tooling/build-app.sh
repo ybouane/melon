@@ -186,6 +186,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>Melon</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array><string>en</string><string>fr</string><string>es</string><string>pt-BR</string><string>de</string><string>ru</string><string>zh-Hans</string><string>ja</string><string>ar</string></array>
   <key>CFBundleDisplayName</key><string>Melon</string>
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundleExecutable</key><string>Melon</string>
@@ -277,6 +280,8 @@ ${CLOUD_PLIST}  <!-- Declare Melon as a WEB BROWSER (handles http/https) so macO
   </array>
 </dict></plist>
 PLIST
+
+node "$ROOT/tooling/l10n-plist.mjs" "$APP"
 
 # ── Embed the Chromium engine framework (if built) ────────────────────────────────────────────
 # The framework carries Helpers/ (renderer/gpu/utility child apps + crashpad), Libraries/ (ANGLE +
