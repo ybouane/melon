@@ -6,6 +6,7 @@ import { AgentBadgeView, badgeForRun, EMPTY as EMPTY_BADGE, merge as mergeBadges
 import { Favicon, Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
 import { favoriteMenu, folderMenu as folderMenuOf, newSpaceMenu, selectionMenu, sidebarMenu, spaceMenu, splitMenu, tabMenu, type MenuContext } from "./menus/contextMenus.js";
+import { DropBar, DropMark, DropSplit, DropZone, useDropStore } from "./dropStore.js";
 import { useSetting } from "./settings.js";
 import type { Space } from "./spaces.js";
 import { SplitGroupBody } from "./SplitGroup.js";
@@ -165,7 +166,7 @@ const armSpring = (id: string, run: () => void) => {
 
 if (typeof window !== "undefined") for (const t of ["drop", "dragend"]) window.addEventListener(t, () => disarmSpring(), true);
 
-type Zone = "before" | "after" | "middle";
+export type Zone = "before" | "after" | "middle";
 /** The top and bottom 30% of a row put the drop before or after it; the band between splits or goes into a folder. */
 function zoneAt(e: React.DragEvent, hasMiddle: boolean): Zone {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -237,7 +238,8 @@ export function Sidebar(props: Props) {
   };
 
   // MARK: Drag and drop
-  const [over, setOver] = useState<{ key: string; zone: Zone | "into"; depth: number; leading?: boolean } | null>(null);
+  const drops = useDropStore();
+  const setOver = drops.set;
   const [dragging, setDragging] = useState(false);
   const [favOver, setFavOver] = useState(false);
   // A Favorite dragged over the grid: the order the grid previews, the dragged tile taking each tile's place it passes
@@ -626,10 +628,7 @@ export function Sidebar(props: Props) {
   const firstToday = rows[0]?.[0]?.id;
 
   /** The insertion bar a drop shows: white, with a dot, indented to where the item lands. */
-  const bar = (key: string, where: "top" | "bottom") =>
-    over?.key === key && ((where === "top" && over.zone === "before") || (where === "bottom" && over.zone === "after")) ? (
-      <i className={`sb-dropbar ${where}`} style={{ "--depth": over.depth } as React.CSSProperties} />
-    ) : null;
+  const bar = (key: string, where: "top" | "bottom") => <DropBar store={drops} target={key} where={where} />;
 
   // MARK: Rows
 
@@ -752,7 +751,7 @@ export function Sidebar(props: Props) {
         )}
         {bar(key, "top")}
         {bar(key, "bottom")}
-        {over?.key === key && over.zone === "middle" && <i className={`sb-splithint${over.leading ? " leading" : ""}`} />}
+        <DropSplit store={drops} target={key} />
       </li>
     );
   };
@@ -765,7 +764,7 @@ export function Sidebar(props: Props) {
         key={f.id}
         data-motion={f.id}
         data-enter={depth > 0 ? "drop" : undefined}
-        className={`row folder${over?.key === key && over.zone === "into" ? " into" : ""}${editing ? " editing" : ""}`}
+        className={`row folder${editing ? " editing" : ""}`}
         style={{ "--depth": depth } as React.CSSProperties}
         title={editing ? undefined : "Double-click to rename"}
         aria-expanded={!f.collapsed}
@@ -805,6 +804,7 @@ export function Sidebar(props: Props) {
         )}
         {bar(key, "top")}
         {bar(key, "bottom")}
+        <DropZone store={drops} target={key} />
       </li>
     );
   };
@@ -1085,7 +1085,7 @@ export function Sidebar(props: Props) {
                 <div
                   key={t.id}
                   data-cell={t.id}
-                  className={`fav-cell${over?.key === `v${t.id}` ? ` over-${over.zone}` : ""}`}
+                  className="fav-cell"
                   onDragOver={(e) => {
                     if (!accepts(e) || dragged?.kind === "folder") return;
                     e.preventDefault();
@@ -1122,6 +1122,7 @@ export function Sidebar(props: Props) {
                     for (const id of ids) if (id !== before) dispatch({ type: "reorder", id, before, favorite: true });
                   }}
                 >
+                  <DropZone store={drops} target={`v${t.id}`} />
                   <button
                     {...drag(t.id)}
                     title={label(t) + (isAwayFromHome(t) ? " — away from its pinned page (closing it goes back)" : "")}
@@ -1212,7 +1213,7 @@ export function Sidebar(props: Props) {
                     Clear
                   </button>
                 )}
-                {over?.key === "divider" && <i className="sb-dropbar top" />}
+                <DropMark store={drops} target="divider" className="sb-dropbar top" />
               </li>
               <li
                 className="sb-newtab"
@@ -1225,7 +1226,7 @@ export function Sidebar(props: Props) {
                   </span>
                   <span className="sb-title">New Tab</span>
                 </button>
-                {over?.key === "newtab" && <i className="sb-dropbar bottom" />}
+                <DropMark store={drops} target="newtab" className="sb-dropbar bottom" />
               </li>
               {rows.map((group, gi) => {
                 const main = group.find((t) => t.id === activeId) ?? group[0]!;
@@ -1293,7 +1294,7 @@ export function Sidebar(props: Props) {
                 {...target("end", (ids) => ids.forEach((id) => dispatch({ type: "reorder", id, favorite: false, pinned: false })))}
                 onClick={clearSelection}
               >
-                {over?.key === "end" && <i className="sb-dropbar top end" />}
+                <DropMark store={drops} target="end" className="sb-dropbar top end" />
               </li>
               <li className="sb-ghosts" aria-hidden="true" />
             </ul>

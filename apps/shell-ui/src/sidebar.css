@@ -123,8 +123,8 @@
   padding: 4px;
 }
 /* A Favorite dragged over another: a short bar on the side it will go. */
-.fav-cell.over-before::after,
-.fav-cell.over-after::after {
+.fav-cell:has(> .sb-drop-before)::after,
+.fav-cell:has(> .sb-drop-after)::after {
   content: "";
   position: absolute;
   top: 10px;
@@ -134,10 +134,10 @@
   background: color-mix(in srgb, var(--text) 90%, transparent);
   box-shadow: 0 0 4px rgb(0 0 0 / 25%);
 }
-.fav-cell.over-before::after {
+.fav-cell:has(> .sb-drop-before)::after {
   left: -1.5px;
 }
-.fav-cell.over-after::after {
+.fav-cell:has(> .sb-drop-after)::after {
   right: -1.5px;
 }
 .sidebar .tile {
@@ -665,7 +665,7 @@
 }
 
 /* A folder row: shaped like a tab row; a drop onto it fills it like the active pill. */
-.sidebar .row.folder.into::before {
+.sidebar .row.folder:has(> .sb-drop-into)::before {
   opacity: 1;
   background: var(--chosen);
 }
