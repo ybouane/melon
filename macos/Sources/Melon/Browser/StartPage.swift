@@ -6,13 +6,13 @@ import AppKit
 @MainActor
 enum StartPage {
     /// Built per load so the page wears the active Space's own color, and its recent sites are current.
-    static var html: String {
+    static func html(profile: String? = nil) -> String {
         let light = Theme.isLight
         let priv = Theme.look.isPrivate
         let p = palette(priv ? Theme.privateAccent : Theme.look.accentHex, light: light)
         let ink = light ? "22,22,28" : "255,255,255"
         let searchTemplate = Prefs.shared.searchURL("MELONQUERY").absoluteString
-        let recent = priv ? [] : recentSites(limit: 6)
+        let recent = priv ? [] : recentSites(limit: 6, profile: profile)
         let tiles = recent.map { s in
             """
             <a class="tile" href="\(esc(s.url))" title="\(esc(s.title))">\(iconHTML(s))<span class="nm">\(esc(s.name))</span></a>
@@ -213,10 +213,10 @@ enum StartPage {
     }
 
     /// The most recently visited sites, one per host (web pages only).
-    static func recentSites(limit: Int) -> [Site] {
+    static func recentSites(limit: Int, profile: String? = nil) -> [Site] {
         var seen = Set<String>()
         var out: [Site] = []
-        for e in HistoryStore.shared.items.sorted(by: { $0.date > $1.date }) {
+        for e in HistoryStore.shared.items(in: profile).sorted(by: { $0.date > $1.date }) {
             guard let u = URL(string: e.url), u.scheme == "http" || u.scheme == "https", var host = u.host, !host.isEmpty else { continue }
             if host.hasPrefix("www.") { host.removeFirst(4) }
             guard seen.insert(host).inserted else { continue }

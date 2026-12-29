@@ -91,6 +91,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self   // defines the zoom "standard frame" → reliable double-click maximize⇄restore
         browser.isPrivateWindow = isPrivate
         browser.history = isPrivate ? nil : history
+        browser.activeSpace = { [weak model] in model?.activeSpaceId }
         browser.session = role == .primary ? session : nil
         browser.onPrivateWindowEmptied = { [weak self] in self?.window?.performClose(nil) }
         browser.onSwitchSpaceForTab = { [weak self] sid in
@@ -3437,7 +3438,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // ones a fresh tab in this Space shows (OmniRanking), and keeps those only a stale or other-Space tab has.
         var seen = Set<String>()
         // All of history (capped at 2000 by the store), not just the latest pages: the ranking needs a site's visits.
-        for h in history.items where !seen.contains(CommandCandidate.pageKey(h.url)) {
+        for h in history.items(in: historyProfile) where !seen.contains(CommandCandidate.pageKey(h.url)) {
             seen.insert(CommandCandidate.pageKey(h.url))
             let u = h.url
             cands.append(CommandCandidate(icon: "clock", faviconURL: h.faviconURL,
@@ -3526,10 +3527,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // What the bar has learned about where this user goes (read as the bar opens, so results hold still while typing),
         // and the way a chosen result teaches it — never from a private window.
         let intentSpace = browser.currentSpaceId ?? model.activeSpaceId
-        omni.intent = OmniIntentStore.shared.snapshot(space: intentSpace)
+        omni.intent = OmniIntentStore.shared.snapshot(space: intentSpace, profile: historyProfile,
+                                                     spaceProfile: SpaceProfiles.profile(of:))
         if !isPrivate {
             omni.recordIntent = { input, url, source in
-                OmniIntentStore.shared.record(input: input, url: url, source: source, space: intentSpace)
+                OmniIntentStore.shared.record(input: input, url: url, source: source, space: intentSpace,
+                                              profile: SpaceProfiles.historyProfile(intentSpace))
             }
         }
 
@@ -4009,16 +4012,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Open a URL (used by History menu items via represented object).
+    /// The web profile whose history this window shows: the current Space's.
+    var historyProfile: String? { SpaceProfiles.historyProfile(browser.currentSpaceId ?? model.activeSpaceId) }
+
     @objc func openHistoryItem(_ sender: NSMenuItem) {
         if let s = sender.representedObject as? String { browser.go(s, newTab: true) }
     }
 
     @objc func clearHistoryCommand(_ sender: Any?) {
-        let a = NSAlert(); a.messageText = "Clear all browsing history?"
-        a.informativeText = "The pages you've visited are removed from History. This can't be undone."
+        let profile = historyProfile
+        let a = NSAlert(); a.messageText = "Clear this profile's browsing history?"
+        a.informativeText = "The pages visited in this Space's profile, and any from before history was kept per profile, are removed from History. This can't be undone."
         a.addButton(withTitle: "Clear History"); a.addButton(withTitle: "Cancel")
         a.buttons.first?.hasDestructiveAction = true
-        if let window { a.beginSheetModal(for: window) { [weak self] r in if r == .alertFirstButtonReturn { self?.history.clear() } } }
+        if let window { a.beginSheetModal(for: window) { [weak self] r in if r == .alertFirstButtonReturn { self?.history.clear(profile: profile) } } }
     }
     @objc func showChromeSettingsCommand(_ sender: Any?) { browser.go("chrome://settings") }
     @objc func showChromeFlagsCommand(_ sender: Any?) { browser.newTab(url: URL(string: "chrome://flags")) }

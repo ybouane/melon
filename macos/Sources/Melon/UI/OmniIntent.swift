@@ -27,6 +27,14 @@ struct IntentEvent: Codable, Equatable {
     /// The Space the navigation happened in.
     var space: String?
     var source: IntentSource
+    /// The web profile it happened in (older events have none: their Space's profile stands in).
+    var profile: String?
+
+    /// Whether `of` may learn from it: its own, and what belongs to no profile. nil learns from everything.
+    func belongs(to of: String?, spaceProfile: (String) -> String) -> Bool {
+        guard let of, let mine = profile ?? space.map(spaceProfile) else { return true }
+        return mine == of
+    }
 }
 
 /// Every coefficient of the ranking, in one place (the spec asks for them to stay configurable internally).

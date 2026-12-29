@@ -364,7 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.items.filter { $0.tag == dynamicTag }.forEach { menu.removeItem($0) }
         let rows: [LinkEntry]
         switch menu.title {
-        case "History": rows = wc.history.recent(15)
+        case "History": rows = wc.history.recent(15, profile: wc.historyProfile)
         default: return
         }
         if rows.isEmpty {

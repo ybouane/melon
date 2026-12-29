@@ -509,6 +509,7 @@ final class BrowserModel: ObservableObject {
 
     /// Stores (set by the window controller) so navigation feeds history.
     var history: HistoryStore?
+    var activeSpace: (() -> String?)?
     var session: SessionStore?
     /// Every tab in this window is off the record: nothing reaches history, the session file or per-site zoom, and
     /// workspace tools (which belong to a Space) aren't available. Fixed for the window's life.
@@ -601,8 +602,10 @@ final class BrowserModel: ObservableObject {
         }
         if url.scheme == "melon", let h = url.host, Self.nativePages.contains(h) {
             // Perform any history management action (?remove/?clear) and render the clean page.
-            let clean = MelonScheme.applyAction(url)
-            host.loadHTML(MelonScheme.html(for: clean), baseURL: clean)
+            // A private window's tabs have no Space: these pages show the active one's profile, as its command bar does.
+            let profile = SpaceProfiles.historyProfile(host.info.spaceId ?? activeSpace?())
+            let clean = MelonScheme.applyAction(url, profile: profile)
+            host.loadHTML(MelonScheme.html(for: clean, profile: profile), baseURL: clean)
         } else {
             // chrome:// pages (settings/history/downloads/version/flags/…) load IN this tab like any page:
             // every web tab's WebContents now lives in a per-profile host Browser, so FindBrowserWithTab +
@@ -2500,7 +2503,8 @@ final class BrowserModel: ObservableObject {
         // back/forward and restored sessions don't count).
         if info.kind == .web, !info.incognito, !isPrivateWindow, !waking.contains(info.id),
            let link = navClassifier.report(info.id, url: info.url, loading: info.isLoading) {
-            OmniIntentStore.shared.record(input: "", url: link, source: .link, space: merged.spaceId)
+            OmniIntentStore.shared.record(input: "", url: link, source: .link, space: merged.spaceId,
+                                          profile: SpaceProfiles.historyProfile(merged.spaceId))
         }
         if info.kind == .web, webFinishedLoading || urlChanged {
             PageTranslator.shared.pageChanged(info.id, in: self, finished: webFinishedLoading)
@@ -2514,13 +2518,15 @@ final class BrowserModel: ObservableObject {
             if let prev = recordedURL[info.id], let sep = prev.firstIndex(of: "\u{1}") {
                 let prevURL = String(prev[..<sep]), prevTitle = String(prev[prev.index(after: sep)...])
                 if prevURL != info.url, prevTitle.isEmpty || prevTitle == "New Tab",
-                   let e = history?.items.first(where: { $0.url == prevURL }), now - e.date < 10 {
+                   let e = history?.items.first(where: { $0.url == prevURL && $0.profile == SpaceProfiles.historyProfile(info.spaceId) }),
+                   now - e.date < 10 {
                     history?.remove(e, forgetIntent: false)
                 }
             }
             let renamed = recordedURL[info.id]?.hasPrefix(info.url + "\u{1}") == true
             recordedURL[info.id] = key
-            history?.record(url: info.url, title: info.title, favicon: info.faviconURL, now: now, visit: !renamed)
+            history?.record(url: info.url, title: info.title, favicon: info.faviconURL, now: now, visit: !renamed,
+                            profile: SpaceProfiles.historyProfile(info.spaceId))
             FaviconCache.shared.warm(for: info.url)   // so the back/forward history menu has its favicon
             FaviconStore.shared.warm(pageURL: info.url) // the site's own icon, for the start page's recent tiles
         }

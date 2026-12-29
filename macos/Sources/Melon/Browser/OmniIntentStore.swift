@@ -24,40 +24,45 @@ final class OmniIntentStore {
     }
 
     /// Counts a navigation. Searches (no page) and addresses that aren't web pages aren't recorded.
-    func record(input: String, url: String, source: IntentSource, space: String?, now: Double = Date().timeIntervalSince1970) {
+    func record(input: String, url: String, source: IntentSource, space: String?, profile: String? = nil,
+                now: Double = Date().timeIntervalSince1970) {
         guard let u = URL(string: url), u.scheme == "http" || u.scheme == "https" else { return }
         let host = OmniRanking.host(url)
         guard !host.isEmpty else { return }
         let e = IntentEvent(input: source == .link ? "" : OmniIntentSnapshot.normalizeInput(input), url: url, host: host,
-                            time: now, space: space, source: source)
+                            time: now, space: space, source: source, profile: profile)
         lock.lock()
         // The same link followed twice in a row is one click, not two (a page that re-reports itself).
-        if source == .link, let last = events.last, last.source == .link, last.url == url, now - last.time < 5 { lock.unlock(); return }
+        if source == .link, let last = events.last, last.source == .link, last.url == url, last.profile == profile, now - last.time < 5 { lock.unlock(); return }
         events.append(e)
         trim(now: now)
         lock.unlock()
         scheduleSave()
     }
 
-    /// What the bar ranks with: the decayed scores as of `now`, in `space`.
-    func snapshot(space: String?, now: Double = Date().timeIntervalSince1970) -> OmniIntentSnapshot {
+    /// What the bar ranks with: the decayed scores as of `now`, in `space`, from what was learned in `profile`.
+    func snapshot(space: String?, profile: String? = nil, spaceProfile: (String) -> String = { $0 },
+                  now: Double = Date().timeIntervalSince1970) -> OmniIntentSnapshot {
         lock.lock(); let list = events; lock.unlock()
-        return OmniIntentSnapshot(events: list, space: space, now: now, config: config)
+        return OmniIntentSnapshot(events: list.filter { $0.belongs(to: profile, spaceProfile: spaceProfile) },
+                                  space: space, now: now, config: config)
     }
 
     var count: Int { lock.lock(); defer { lock.unlock() }; return events.count }
 
     /// History for these pages was deleted: what was learned about them goes too.
-    func forget(urls: [String]) {
+    func forget(urls: [String], profile: String? = nil, spaceProfile: (String) -> String = { $0 }) {
         let keys = Set(urls.map(OmniRanking.pageKey))
         guard !keys.isEmpty else { return }
-        lock.lock(); events.removeAll { keys.contains(OmniRanking.pageKey($0.url)) }; lock.unlock()
+        lock.lock()
+        events.removeAll { $0.belongs(to: profile, spaceProfile: spaceProfile) && keys.contains(OmniRanking.pageKey($0.url)) }
+        lock.unlock()
         scheduleSave()
     }
 
-    /// All history was cleared: everything learned goes.
-    func clear() {
-        lock.lock(); events = []; lock.unlock()
+    /// History was cleared: everything learned (in that profile) goes.
+    func clear(profile: String? = nil, spaceProfile: (String) -> String = { $0 }) {
+        lock.lock(); events.removeAll { $0.belongs(to: profile, spaceProfile: spaceProfile) }; lock.unlock()
         scheduleSave()
     }
 

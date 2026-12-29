@@ -1519,8 +1519,8 @@ const PAGE_RADIUS = settings.pageCorners;
           <div className="scrim dim" onPointerDown={() => setClearAsk(false)} />
           <ConfirmDialog
             ref={card as unknown as RefObject<HTMLDivElement>}
-            title="Clear all browsing history?"
-            message="The pages you've visited are removed from History. This can't be undone."
+            title="Clear this profile's browsing history?"
+            message="The pages visited in this Space's profile are removed from History. This can't be undone."
             action="Clear History"
             close={() => setClearAsk(false)}
             confirm={() => {

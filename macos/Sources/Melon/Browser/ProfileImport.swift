@@ -231,6 +231,7 @@ struct ImportPayload {
         var logins: [ImportedLogin] = []
         var cookies: [ImportedCookie] = []
         var extensions: [ImportedExtension] = []
+        var history: [ImportedHistory] = []
     }
     var bookmarks: [ImportedBookmark] = []
     var tabs: [ImportedTab] = []
@@ -672,7 +673,8 @@ enum ProfileImport {
             progress("Reading extensions…")
             p.extensions = chromiumExtensions(profileDir: base)
         }
-        p.perProfile[profile.id] = ImportPayload.ProfileData(logins: p.logins, cookies: p.cookies, extensions: p.extensions)
+        p.perProfile[profile.id] = ImportPayload.ProfileData(logins: p.logins, cookies: p.cookies, extensions: p.extensions,
+                                                                 history: p.history)
         if kinds.contains(.spaces), source == .arc {
             progress("Reading Arc Spaces…")
             do { p.arc = try parseArcSidebar(readFile(userData.deletingLastPathComponent().appendingPathComponent("StorableSidebar.json"), what: "Arc's sidebar"), dark: systemIsDark) }

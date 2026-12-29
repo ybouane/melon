@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A visited history entry (and, in files from before bookmarks became pinned tabs, a bookmark).
 struct LinkEntry: Identifiable, Codable, Equatable {
-    var id: String { url }
+    var id: String { profile.map { "\($0)\n\(url)" } ?? url }
     var url: String
     var title: String
     var faviconURL: String?
@@ -12,6 +12,8 @@ struct LinkEntry: Identifiable, Codable, Equatable {
     var visitCount: Int? = nil
     /// Bookmark folder path ("Bookmarks Bar/Dev"), in files from before bookmarks became pinned tabs.
     var folder: String? = nil
+    /// History only: the web profile it was visited in; nil (older history) shows in every profile.
+    var profile: String? = nil
 }
 
 /// A copy started with any of its own folders (a test, a smoke run) is isolated in everything. With only some set, the
@@ -188,7 +190,7 @@ final class SessionStore: ObservableObject {
     }
 }
 
-/// Persisted browsing history. Deduped by URL (keeps most-recent visit on top), capped.
+/// Persisted browsing history, one list for every web profile. Deduped by URL and profile (most recent visit on top), capped.
 @MainActor
 final class HistoryStore: ObservableObject {
     @Published private(set) var items: [LinkEntry] = []
@@ -201,33 +203,54 @@ final class HistoryStore: ObservableObject {
     init() { load() }
 
     /// `visit: false` when the page was only renamed (its title came in, or changed while it is open).
-    func record(url: String, title: String, favicon: String?, now: Double, visit: Bool = true) {
+    func record(url: String, title: String, favicon: String?, now: Double, visit: Bool = true, profile: String? = nil) {
         guard let u = URL(string: url), u.scheme == "http" || u.scheme == "https" else { return }
-        let visits = items.first { $0.url == url }.map { ($0.visitCount ?? 1) + (visit ? 1 : 0) } ?? 1
-        items.removeAll { $0.url == url }
-        items.insert(LinkEntry(url: url, title: title.isEmpty ? url : title, faviconURL: favicon, date: now, visitCount: visits), at: 0)
+        let same: (LinkEntry) -> Bool = { $0.url == url && $0.profile == profile }
+        let visits = items.first(where: same).map { ($0.visitCount ?? 1) + (visit ? 1 : 0) } ?? 1
+        items.removeAll(where: same)
+        items.insert(LinkEntry(url: url, title: title.isEmpty ? url : title, faviconURL: favicon, date: now, visitCount: visits, profile: profile), at: 0)
         if items.count > cap { items.removeLast(items.count - cap) }
         save()
     }
 
-    /// Deleting history deletes what the omnibar learned from it too (OmniIntentStore).
-    func clear() { items = []; save(); OmniIntentStore.shared.clear() }
-    /// `forgetIntent: false` for housekeeping that isn't the user deleting a visit (a placeholder entry replaced by the real one).
-    func remove(_ entry: LinkEntry, forgetIntent: Bool = true) {
-        items.removeAll { $0.id == entry.id }; save()
-        if forgetIntent { OmniIntentStore.shared.forget(urls: [entry.url]) }
+    /// What `profile` sees: its own visits and those from before history was per profile, one row per page.
+    /// nil sees everything.
+    func items(in profile: String?) -> [LinkEntry] {
+        guard let profile else { return items }
+        var seen = Set<String>()
+        return items.filter { ($0.profile == nil || $0.profile == profile) && seen.insert($0.url).inserted }
     }
 
-    /// Merge imported history (dedupe on URL: keep the newest visit time, the larger visit count and a
+    /// Deleting history deletes what the omnibar learned from it too (OmniIntentStore). With a profile, only what
+    /// that profile sees goes; without one, everything.
+    func clear(profile: String? = nil) {
+        if let profile {
+            items.removeAll { $0.profile == nil || $0.profile == profile }
+            OmniIntentStore.shared.clear(profile: profile, spaceProfile: SpaceProfiles.profile(of:))
+        } else {
+            items = []
+            OmniIntentStore.shared.clear()
+        }
+        save()
+    }
+    /// `forgetIntent: false` for housekeeping that isn't the user deleting a visit (a placeholder entry replaced by the real one).
+    func remove(_ entry: LinkEntry, forgetIntent: Bool = true) {
+        // A deleted page's older profile-less copy goes with it, or it would show in its place.
+        items.removeAll { $0.id == entry.id || (forgetIntent && $0.url == entry.url && $0.profile == nil) }
+        save()
+        if forgetIntent { OmniIntentStore.shared.forget(urls: [entry.url], profile: entry.profile, spaceProfile: SpaceProfiles.profile(of:)) }
+    }
+
+    /// Merge imported history (dedupe on URL and profile: keep the newest visit time, the larger visit count and a
     /// non-empty title), newest first, within the store cap. Returns (added, merged into existing, dropped by cap).
     func merge(_ incoming: [LinkEntry]) -> (added: Int, updated: Int, trimmed: Int) {
         // Built in a local copy and published once: a large import appended to the @Published array one entry at a
         // time copies the whole array per entry and hangs the app.
         var list = items
-        var index = Dictionary(list.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { a, _ in a })
+        var index = Dictionary(list.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         var added = 0, updated = 0
         for e in incoming {
-            if let i = index[e.url] {
+            if let i = index[e.id] {
                 var cur = list[i]
                 // The newer visit's title (else two Macs that saw a page under different titles traded them forever).
                 if e.title != e.url, !e.title.isEmpty, cur.title == cur.url || e.date >= cur.date { cur.title = e.title }
@@ -235,7 +258,7 @@ final class HistoryStore: ObservableObject {
                 cur.visitCount = max(cur.visitCount ?? 1, e.visitCount ?? 1)
                 if cur != list[i] { list[i] = cur; updated += 1 }
             } else {
-                index[e.url] = list.count; list.append(e); added += 1
+                index[e.id] = list.count; list.append(e); added += 1
             }
         }
         list.sort { $0.date > $1.date }
@@ -246,7 +269,7 @@ final class HistoryStore: ObservableObject {
     }
 
     /// Most recent N for the History menu.
-    func recent(_ n: Int) -> [LinkEntry] { Array(items.prefix(n)) }
+    func recent(_ n: Int, profile: String? = nil) -> [LinkEntry] { Array(items(in: profile).prefix(n)) }
 
     private func load() {
         let list = SavedFile.list(LinkEntry.self, at: file)

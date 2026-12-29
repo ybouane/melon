@@ -6,6 +6,10 @@ import Combine
 /// cookies/cache/extensions across spaces with the same profileId) instead of by space. Populated from
 /// the Core's spaces list; `EngineWebTab` reads it when creating a WebContents.
 @MainActor enum SpaceProfiles { static var map: [String: String] = [:]
+    /// The web profile a Space uses: the one it shares, else its own id.
+    static func profile(of spaceId: String) -> String { map[spaceId].flatMap { $0.isEmpty ? nil : $0 } ?? spaceId }
+    /// The profile browsing history is kept under; nil (no Space) means history of no particular profile.
+    static func historyProfile(_ spaceId: String?) -> String? { spaceId.map(profile(of:)) }
     static let changed = Notification.Name("melonSpaceProfilesChanged")
     /// A Space (its id, the object) is being deleted: favorites of every Space move out of it.
     static let deleted = Notification.Name("melonSpaceDeleted")

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { CloudService } from "../src/cloud/service.js";
-import { historyToWrite, passwordNaturalKey, recordIdFor, storedForm } from "../src/cloud/extras.js";
+import { historyToWrite, passwordNaturalKey, profileOfRecord, recordIdFor, storedForm } from "../src/cloud/extras.js";
 import type { ExtraCollection, RecordData, RemoteChange, SyncHost, SyncSnapshot } from "../src/cloud/host.js";
 import { loadOrCreateDevice } from "../src/remote/device.js";
 import { openRecord, sealRecord, type Keyring } from "../src/secure/vault.js";
@@ -322,4 +322,11 @@ test("a visit is only written when it is newer than what the account has", () =>
   assert.deepEqual(historyToWrite({ url: "https://a/", title: "A!", date: 101, visits: 2 }, agreed), { url: "https://a/", title: "A!", date: 101, visits: 4 });
   assert.deepEqual(historyToWrite({ url: "https://b/", title: "B", date: 7.9 }, null), { url: "https://b/", title: "B", date: 7 });
   assert.equal(historyToWrite({ title: "no url", date: 1 }, null), null);
+});
+
+test("a visit keeps its profile, so a Space excluded from the sync excludes its history too", () => {
+  const rec = historyToWrite({ profileId: "work", url: "https://a/", title: "A", date: 5 }, null);
+  assert.deepEqual(rec, { profileId: "work", url: "https://a/", title: "A", date: 5 });
+  assert.equal(profileOfRecord("history", rec), "work");
+  assert.equal(profileOfRecord("history", { url: "https://a/", date: 5 }), undefined);
 });

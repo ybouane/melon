@@ -3,7 +3,8 @@
  * history, each profile's extensions, saved passwords and the account's device directory (`prefs`). The record formats, ids
  * and merge rules here MUST stay byte-compatible with the Mac and iOS clients:
  *
- *   history/<opaque>     { url, title, date (epoch seconds), visits? }               natural key: the URL
+ *   history/<opaque>     { profileId?, url, title, date (epoch seconds), visits? }   natural key: `<profileId>\n<url>`,
+ *                        or the URL alone for visits from before history was per profile (no profileId)
  *   extensions/<opaque>  { profileId, extId, name }                                  natural key: `<profileId>:<extId>`
  *   passwords/<opaque>   { profileId, origin, username, password, blocked }          natural key: `<profileId>\n<origin>\n<username>`
  *   prefs/<opaque>       { key: "melon.device/<id>", deviceId, name, serverId, home?, platform? }   natural key: the `key`
@@ -54,14 +55,15 @@ export function historyToWrite(local: RecordData, agreed: RecordData | null): Re
   if (typeof local.url !== "string" || !local.url) return null;
   const date = Math.floor(num(local.date));
   const rec: RecordData = { url: local.url, title: typeof local.title === "string" ? local.title : local.url, date };
+  if (typeof local.profileId === "string") rec.profileId = local.profileId;
   if (typeof local.visits === "number") rec.visits = Math.floor(local.visits);
   if (agreed && num(agreed.date) >= date) return agreed;
   if (agreed && typeof agreed.visits === "number" && (rec.visits === undefined || agreed.visits > (rec.visits as number))) rec.visits = agreed.visits;
   return rec;
 }
 
-/** The profile an extras record belongs to (a Space excluded from the sync excludes its profile's passwords and extensions). */
+/** The profile an extras record belongs to (a Space excluded from the sync excludes its profile's history, passwords and extensions). */
 export const profileOfRecord = (collection: string, data: RecordData | null): string | undefined =>
-  (collection === "extensions" || collection === "passwords") && typeof data?.profileId === "string" ? data.profileId : undefined;
+  (collection === "history" || collection === "extensions" || collection === "passwords") && typeof data?.profileId === "string" ? data.profileId : undefined;
 
 export const historyCutoff = (now = Date.now()): number => Math.floor(now / 1000) - HISTORY_DAYS * 86_400;

@@ -9,8 +9,9 @@ import SwiftUI
 ///
 /// Like every record they're sealed with the account keyring (docs/SYNC-E2E.md), and their ids are keyed hashes of
 /// their natural keys (`Vault.opaqueId`), which travel inside the encrypted data:
-/// - history: the last 500 visits from the past 30 days, one record per URL. Visits from other Macs are merged in;
-///   clearing history isn't carried over.
+/// - history: the last 500 visits from the past 30 days, one record per profile and URL (`<profile>\n<url>`; visits from
+///   before history was per profile: the URL alone, no profileId). Visits from other devices are merged into the
+///   profile they name; clearing history isn't carried over.
 /// - extensions: per profile (`<profileId>:<extensionId>`), so profiles never share extensions. A profile's list is
 ///   read while its Space is active, and only profiles read this run are compared, so a profile that isn't loaded
 ///   never looks like it lost its extensions. Missing Web Store extensions are installed when their Space is opened.
@@ -28,6 +29,19 @@ final class SyncExtras: ObservableObject {
     weak var model: AppModel?
     /// Asks CloudSync to look for changes again (a password or extension list arrived).
     var onChange: (() -> Void)?
+
+    nonisolated static func historyKey(profile wire: String?, url: String) -> String { wire.map { "\($0)\n\(url)" } ?? url }
+
+    /// A synced visit as this Mac keeps it; nil for one that doesn't come in (not a web address, or a profile whose
+    /// Spaces don't sync).
+    nonisolated static func syncedVisit(_ d: [String: Any], defaultId: String, excluded: Set<String>) -> LinkEntry? {
+        guard let url = d["url"] as? String, CloudSync.isSyncableURL(url) else { return nil }
+        let profile = (d["profileId"] as? String).map { localProfile($0, defaultId: defaultId) }
+        if let profile, excluded.contains(profile) { return nil }
+        return LinkEntry(url: url, title: d["title"] as? String ?? url, faviconURL: nil,
+                         date: (d["date"] as? Double) ?? Double(d["date"] as? Int ?? 0), visitCount: d["visits"] as? Int,
+                         profile: profile)
+    }
 
     // MARK: The Default profile
 
@@ -49,6 +63,7 @@ final class SyncExtras: ObservableObject {
             defaultProfileId = id
             for (col, rid, data, previous) in waiting { apply(col: col, id: rid, data: data, previous: previous) }
             waiting = []
+            finishApply()
             onChange?()
         }
     }
@@ -70,8 +85,12 @@ final class SyncExtras: ObservableObject {
         if history, let items = browser?.history?.items {
             let since = Date().timeIntervalSince1970 - 30 * 86_400
             for e in items.prefix(500) where e.date >= since {
-                guard let id = rid("history", e.url) else { continue }
+                // A profile's visits wait for the Default profile's id, which names it on other devices.
+                if let p = e.profile, defaultId.isEmpty || excluded.contains(p) { continue }
+                let wire = e.profile.map { Self.wireProfile($0, defaultId: defaultId) }
+                guard let id = rid("history", Self.historyKey(profile: wire, url: e.url)) else { continue }
                 var d: [String: Any] = ["url": e.url, "title": e.title, "date": Int(e.date)]
+                if let wire { d["profileId"] = wire }
                 if let v = e.visitCount { d["visits"] = v }
                 out["history/\(id)"] = CloudSync.canonical(d)
             }
@@ -121,7 +140,7 @@ final class SyncExtras: ObservableObject {
     // MARK: Applying remote changes
 
     func apply(col: String, id: String, data: [String: Any]?, previous: [String: Any]?) {
-        if col != "history", defaultProfileId == nil {
+        if defaultProfileId == nil, col != "history" || data?["profileId"] != nil {
             waiting.append((col, id, data, previous))
             readDefaultProfile()
             return
@@ -130,9 +149,7 @@ final class SyncExtras: ObservableObject {
         switch col {
         case "history":
             // A trimmed or cleared visit stays here; only web addresses come in.
-            guard let d = data, let url = d["url"] as? String, CloudSync.isSyncableURL(url) else { return }
-            let e = LinkEntry(url: url, title: d["title"] as? String ?? url, faviconURL: nil,
-                              date: (d["date"] as? Double) ?? Double(d["date"] as? Int ?? 0), visitCount: d["visits"] as? Int)
+            guard let d = data, let e = Self.syncedVisit(d, defaultId: defaultId, excluded: excludedProfiles()) else { return }
             pendingHistory.append(e)
         case "extensions":
             let d = data ?? previous

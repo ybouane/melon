@@ -23,11 +23,11 @@ final class MelonSchemeHandler: NSObject, WKURLSchemeHandler {
 }
 
 enum MelonScheme {
-    @MainActor static func html(for url: URL) -> String {
+    @MainActor static func html(for url: URL, profile: String? = nil) -> String {
         switch url.host {
-        case "history":   return listPage("History", kind: "history", rows: HistoryStore.shared.items)
+        case "history":   return listPage("History", kind: "history", rows: HistoryStore.shared.items(in: profile))
         case "settings":  return settingsPage()
-        default:          return StartPage.html
+        default:          return StartPage.html(profile: profile)
         }
     }
 
@@ -37,7 +37,7 @@ enum MelonScheme {
 
     /// Perform any `?remove=`/`?clear=1` management action encoded in the URL, then return the CLEAN page
     /// URL to load. Called by BrowserModel.navigate before rendering an internal page.
-    @MainActor static func applyAction(_ url: URL) -> URL {
+    @MainActor static func applyAction(_ url: URL, profile: String? = nil) -> URL {
         guard let host = url.host, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         let q = comps.queryItems ?? []
         if host == "start", let id = q.first(where: { $0.name == "dismiss" })?.value {
@@ -48,11 +48,11 @@ enum MelonScheme {
         let clean = URL(string: "melon://\(host)")!
         guard q.contains(where: { $0.name == "key" && $0.value == actionKey }) else { return clean }
         if q.contains(where: { $0.name == "clear" }) {
-            HistoryStore.shared.clear()
+            HistoryStore.shared.clear(profile: profile)
             return clean
         }
         if let target = q.first(where: { $0.name == "remove" })?.value {
-            let s = HistoryStore.shared; s.items.first { $0.url == target }.map { s.remove($0) }
+            let s = HistoryStore.shared; s.items(in: profile).first { $0.url == target }.map { s.remove($0) }
             return clean
         }
         return url

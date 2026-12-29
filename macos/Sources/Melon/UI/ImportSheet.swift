@@ -414,7 +414,7 @@ final class ImportViewModel: ObservableObject {
                 if err.isPermissionDenied { needsFullDiskAccess = true }
                 continue
             }
-            if [.passwords, .cookies, .extensions].contains(k), profileMap.isEmpty, chosen.count > 1 {
+            if [.history, .passwords, .cookies, .extensions].contains(k), profileMap.isEmpty, chosen.count > 1 {
                 profileMap = await melonProfiles(for: Array(p.perProfile.keys), chosen: chosen, create: false)
             }
             switch k {
@@ -438,7 +438,12 @@ final class ImportViewModel: ObservableObject {
                 steps[k] = .done(r.added == 0 ? "Already here" : "\(r.added.formatted()) in “\(r.folder)”")
             case .history:
                 guard let store = c.history else { steps[k] = .failed("Melon isn't ready yet."); continue }
-                let r = store.merge(p.history.map { LinkEntry(url: $0.url, title: $0.title, faviconURL: nil, date: $0.lastVisit, visitCount: $0.visitCount) })
+                // Each source profile's pages go into its Melon profile's history (no Space to tell: every profile's).
+                let dests: [(String?, [ImportedHistory])] = destinations(p)?.map { ($0.profileId, $0.data.history) } ?? []
+                let parts = dests.contains { !$0.1.isEmpty } ? dests : [(dests.first?.0, p.history)]
+                let r = store.merge(parts.flatMap { profile, pages in
+                    pages.map { LinkEntry(url: $0.url, title: $0.title, faviconURL: nil, date: $0.lastVisit, visitCount: $0.visitCount, profile: profile) }
+                })
                 imported[k] = r.added + r.updated
                 // Melon keeps a capped history, so a long one comes over as its most recent pages.
                 steps[k] = .done(r.trimmed > 0 ? "Your \(store.items.count.formatted()) most recent pages" : "\((r.added + r.updated).formatted()) pages")
@@ -479,14 +484,14 @@ final class ImportViewModel: ObservableObject {
         guard let model, let space = model.spaces.first(where: { $0.id == spaceId }) ?? model.spaces.first else { return nil }
         let fallback = SpaceProfiles.map[space.id] ?? space.profileId
         guard !profileMap.isEmpty else {
-            return [(fallback, ImportPayload.ProfileData(logins: p.logins, cookies: p.cookies, extensions: p.extensions))]
+            return [(fallback, ImportPayload.ProfileData(logins: p.logins, cookies: p.cookies, extensions: p.extensions, history: p.history))]
         }
         var out: [(profileId: String, data: ImportPayload.ProfileData)] = []
         for dir in p.perProfile.keys.sorted() {
             guard let d = p.perProfile[dir] else { continue }
             let pid = profileMap[dir] ?? profileMap["Default"] ?? fallback
             if let i = out.firstIndex(where: { $0.profileId == pid }) {
-                out[i].data.logins += d.logins; out[i].data.cookies += d.cookies; out[i].data.extensions += d.extensions
+                out[i].data.history += d.history; out[i].data.logins += d.logins; out[i].data.cookies += d.cookies; out[i].data.extensions += d.extensions
             } else {
                 out.append((pid, d))
             }
