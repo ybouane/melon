@@ -80,9 +80,9 @@ struct AgentRowView: View, Equatable {
             .contentShape(.rect)
             .contextMenu {
                 if !streaming {
-                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+                    Button(L("Copy"), systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
                     if model.canFork {
-                        Button("Fork from Here", systemImage: "arrow.triangle.branch") { Task { await model.fork(atItemId: item.itemId) } }
+                        Button(L("Fork from Here"), systemImage: "arrow.triangle.branch") { Task { await model.fork(atItemId: item.itemId) } }
                     }
                 }
             }
@@ -175,7 +175,7 @@ struct SteerBubble: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("You steered: \(text)")
+        .accessibilityLabel(L("You steered: {text}", ["text": text]))
     }
 }
 
@@ -221,7 +221,7 @@ private struct UserBubble: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("You: \(text)\(files.isEmpty ? "" : ", \(files.count) attached")")
+        .accessibilityLabel(L("You: {text}{value}", ["text": text, "value": files.isEmpty ? "" : LN(files.count, ", {count} attached", ", {count} attached")]))
     }
 }
 
@@ -238,15 +238,15 @@ private struct EarlierAttempt: View {
             Button { withAnimation(.snappy) { open.toggle() } } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "clock.arrow.circlepath").foregroundStyle(.tertiary).frame(width: 18)
-                    Text("Earlier attempt").font(.callout).foregroundStyle(.secondary)
-                    Text("\(items.count) step\(items.count == 1 ? "" : "s")").font(.caption).foregroundStyle(.tertiary)
+                    Text(L("Earlier attempt")).font(.callout).foregroundStyle(.secondary)
+                    Text(LN(items.count, "{count} step", "{count} steps")).font(.caption).foregroundStyle(.tertiary)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(.tertiary).rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityValue(open ? "Expanded" : "Collapsed")
+            .accessibilityValue(open ? L("Expanded") : L("Collapsed"))
             if open {
                 ForEach(items) { it in
                     if it.type == "assistant_message" || it.type == "user_message" {
@@ -299,8 +299,8 @@ private struct WorkGroupView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(summary)
-            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
-            .accessibilityHint(tookMs.map { "Worked for \(AgentPresentation.formatElapsed($0))" } ?? "")
+            .accessibilityValue(isOpen ? L("Expanded") : L("Collapsed"))
+            .accessibilityHint(tookMs.map { L("Worked for {value}", ["value": AgentPresentation.formatElapsed($0)]) } ?? "")
             if isOpen {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(items) { it in StepRow(item: it, cwd: cwd, model: model, openOutput: openOutput) }
@@ -390,17 +390,17 @@ private struct StepRow: View {
                 ForEach(children) { c in StepRow(item: c, cwd: cwd, model: model, openOutput: openOutput) }
                 if children.isEmpty, let out = p.output, !out.isEmpty { OutputPreview(text: out) }
                 if item.isActive {
-                    Button("Stop Subagent", role: .destructive) { Task { await model.stopTask(item.itemId) } }
+                    Button(L("Stop Subagent"), role: .destructive) { Task { await model.stopTask(item.itemId) } }
                         .font(.caption.weight(.medium)).buttonStyle(.borderless)
                 }
             }
         case "hook":
-            if let out = p.hookOutput, !out.isEmpty { OutputPreview(text: out) } else { Text("No output").font(.caption).foregroundStyle(.secondary) }
+            if let out = p.hookOutput, !out.isEmpty { OutputPreview(text: out) } else { Text(L("No output")).font(.caption).foregroundStyle(.secondary) }
         case "system_notice":
             Text(p.text ?? "").font(.caption).foregroundStyle(.secondary)
         default:
             if let out = p.output, !out.isEmpty { OutputPreview(text: out) }
-            else { Text(item.isActive ? "Running…" : "No output").font(.caption).foregroundStyle(.secondary) }
+            else { Text(item.isActive ? L(L("Running…")) : L("No output")).font(.caption).foregroundStyle(.secondary) }
         }
     }
 }
@@ -428,7 +428,7 @@ private struct TodoCard: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         Image(systemName: "checklist").foregroundStyle(.secondary).frame(width: 18)
-                        Text("Tasks \(s.done)/\(s.total)").font(.callout.weight(.medium)).monospacedDigit()
+                        Text(L("Tasks {done}/{total}", ["done": s.done, "total": s.total])).font(.callout.weight(.medium)).monospacedDigit()
                         if let c = s.current { Text(c).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(.tertiary).rotationEffect(.degrees(open ? 90 : 0))
@@ -438,7 +438,7 @@ private struct TodoCard: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Tasks, \(s.done) of \(s.total) done\(s.current.map { ", now: \($0)" } ?? "")")
+            .accessibilityLabel(L("Tasks, {done} of {total} done{value}", ["done": s.done, "total": s.total, "value": s.current.map { L(", now: {step}", ["step": $0]) } ?? ""]))
             if open {
                 if let e = explanation, !e.isEmpty { Text(e).font(.caption).foregroundStyle(.secondary) }
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
@@ -468,19 +468,19 @@ private struct PlanCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Plan", systemImage: "list.bullet.clipboard").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)
+            Label(L("Plan"), systemImage: "list.bullet.clipboard").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)
             MarkdownText(plan)
             if pending {
                 if revising {
-                    TextField("What should change?", text: $feedback, axis: .vertical).textFieldStyle(.roundedBorder)
+                    TextField(L("What should change?"), text: $feedback, axis: .vertical).textFieldStyle(.roundedBorder)
                 }
                 AdaptiveStack(spacing: 8) {
-                    Button(revising ? "Send Feedback" : "Keep Planning") {
+                    Button(revising ? L("Send Feedback") : L("Keep Planning")) {
                         if revising { decide(false, false, feedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : feedback) } else { revising = true }
                     }
                     .buttonStyle(.glass)
-                    Button("Build, Ask First") { decide(true, true, nil) }.buttonStyle(.glass)
-                    Button("Build") { decide(true, false, nil) }.buttonStyle(.glassProminent)
+                    Button(L("Build, Ask First")) { decide(true, true, nil) }.buttonStyle(.glass)
+                    Button(L("Build")) { decide(true, false, nil) }.buttonStyle(.glassProminent)
                 }
                 .controlSize(.regular)
             }
@@ -523,7 +523,7 @@ private struct FilesRow: View {
             Button { withAnimation(.snappy) { open.toggle() } } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "plusminus").foregroundStyle(.secondary).frame(width: 18)
-                    Text("\(files.count) file\(files.count == 1 ? "" : "s") changed").font(.callout.weight(.medium))
+                    Text(LN(files.count, "{count} file changed", "{count} files changed")).font(.callout.weight(.medium))
                     Text("+\(add)").foregroundStyle(.green).font(.caption.monospacedDigit())
                     Text("−\(del)").foregroundStyle(.red).font(.caption.monospacedDigit())
                     Spacer(minLength: 4)
@@ -561,7 +561,7 @@ private struct FilesRow: View {
                         VStack(alignment: .leading, spacing: 0) {
                             DiffLines(lines: shown)
                             if all.count > shown.count {
-                                Text("\(all.count - shown.count) more lines")
+                                Text(LN(all.count - shown.count, "{count} more line", "{count} more lines"))
                                     .font(.caption).foregroundStyle(.secondary).padding(8)
                             }
                         }
@@ -604,14 +604,14 @@ private struct LiveRow: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint(action.item.type == "command_execution" ? "Shows the command's output" : "")
+                .accessibilityHint(action.item.type == "command_execution" ? L("Shows the command's output") : "")
             }
             if let thought, !thought.lines.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Image(systemName: "brain").font(.caption)
-                        if thought.live, let since = thought.startedAt { ElapsedText(since: since, prefix: "Thinking · ").font(.caption) }
-                        else { Text(thought.live ? "Thinking" : "Thought").font(.caption) }
+                        if thought.live, let since = thought.startedAt { ElapsedText(since: since, prefix: L("Thinking · ")).font(.caption) }
+                        else { Text(thought.live ? L("Thinking") : L("Thought")).font(.caption) }
                     }
                     .foregroundStyle(.secondary)
                     ForEach(Array(thought.lines.enumerated()), id: \.offset) { i, line in
@@ -637,8 +637,8 @@ private struct WorkingRow: View {
         HStack(spacing: 8) {
             WorkingDot()
             Group {
-                if let since { ElapsedText(since: since, prefix: "Working for ", suffix: hint.map { " · \($0)" } ?? "") }
-                else { Text("Working" + (hint.map { " · \($0)" } ?? "")) }
+                if let since { ElapsedText(since: since, prefix: L("Working for "), suffix: hint.map { " · \($0)" } ?? "") }
+                else { Text(L("Working") + (hint.map { " · \($0)" } ?? "")) }
             }
             .font(.callout.weight(.medium))
             .foregroundStyle(.secondary)
@@ -748,16 +748,16 @@ struct SubagentBar: View {
                         let p = it.payload
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.mini)
-                            Text(p.subagentType ?? (it.type == "background_task" ? "Background" : "Subagent")).font(.caption.weight(.semibold))
+                            Text(p.subagentType ?? (it.type == "background_task" ? L("Background") : L("Subagent"))).font(.caption.weight(.semibold))
                             if let what = p.summary ?? p.description ?? p.lastTool {
                                 Text(what).font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 160, alignment: .leading)
                             }
-                            if let n = p.toolUses { Text("\(n) tools").font(.caption2).foregroundStyle(.tertiary) }
+                            if let n = p.toolUses { Text(LN(n, "{count} tool", "{count} tools")).font(.caption2).foregroundStyle(.tertiary) }
                             if let since = it.startedAt { ElapsedText(since: since).font(.caption2).foregroundStyle(.tertiary) }
                             if let stop {
                                 Button { stop(it.itemId) } label: { Image(systemName: "stop.fill").font(.caption2) }
                                     .buttonStyle(.plain).foregroundStyle(.red)
-                                    .accessibilityLabel("Stop \(p.subagentType ?? "subagent")")
+                                    .accessibilityLabel(L("Stop {subagentType}", ["subagentType": p.subagentType ?? "subagent"]))
                             }
                         }
                         .padding(.horizontal, 10).padding(.vertical, 6)
@@ -766,7 +766,7 @@ struct SubagentBar: View {
                 }
                 .padding(.horizontal, 12)
             }
-            .accessibilityLabel("Subagents")
+            .accessibilityLabel(L("Subagents"))
         }
     }
 }
@@ -789,34 +789,34 @@ struct QueueStrip: View {
                             .background(.quaternary.opacity(0.6), in: .capsule)
                         Text(q.text).font(.footnote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                         Menu {
-                            if model.canEditQueue { Button("Edit…", systemImage: "pencil") { editText = q.text; editing = q } }
+                            if model.canEditQueue { Button(L(L("Edit…")), systemImage: "pencil") { editText = q.text; editing = q } }
                             if q.gate != "external_free" {
-                                if model.isBusy { Button("Steer Now", systemImage: "arrow.up.forward.circle") { Task { await model.steerNow(q.turnId) } } }
-                                else if model.canEditQueue { Button("Send Now", systemImage: "paperplane") { Task { await model.sendNow(q.turnId) } } }
+                                if model.isBusy { Button(L("Steer Now"), systemImage: "arrow.up.forward.circle") { Task { await model.steerNow(q.turnId) } } }
+                                else if model.canEditQueue { Button(L("Send Now"), systemImage: "paperplane") { Task { await model.sendNow(q.turnId) } } }
                             }
                             if model.canEditQueue && queue.count > 1 {
-                                Button("Move Up", systemImage: "arrow.up") { Task { await model.moveQueued(q.turnId, by: -1) } }.disabled(i == 0)
-                                Button("Move Down", systemImage: "arrow.down") { Task { await model.moveQueued(q.turnId, by: 1) } }.disabled(i == queue.count - 1)
+                                Button(L("Move Up"), systemImage: "arrow.up") { Task { await model.moveQueued(q.turnId, by: -1) } }.disabled(i == 0)
+                                Button(L("Move Down"), systemImage: "arrow.down") { Task { await model.moveQueued(q.turnId, by: 1) } }.disabled(i == queue.count - 1)
                             }
-                            Button("Remove", systemImage: "xmark", role: .destructive) { Task { await model.cancelQueued(q.turnId) } }
+                            Button(L("Remove"), systemImage: "xmark", role: .destructive) { Task { await model.cancelQueued(q.turnId) } }
                         } label: {
                             Image(systemName: "ellipsis").font(.footnote.weight(.semibold)).frame(width: 30, height: 30).contentShape(.rect)
                         }
-                        .accessibilityLabel("Queued message actions")
+                        .accessibilityLabel(L("Queued message actions"))
                     }
                     .padding(.leading, 10).padding(.trailing, 2).padding(.vertical, 2)
                     .glassEffect(.regular, in: .rect(cornerRadius: 14, style: .continuous))
                 }
             }
             .padding(.horizontal, 12)
-            .alert("Edit Queued Message", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-                TextField("Message", text: $editText)
-                Button("Save") {
+            .alert(L("Edit Queued Message"), isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+                TextField(L("Message"), text: $editText)
+                Button(L("Save")) {
                     let id = editing?.turnId, text = editText.trimmingCharacters(in: .whitespacesAndNewlines)
                     if let id, !text.isEmpty { Task { await model.editQueued(id, text: text) } }
                     editing = nil
                 }
-                Button("Cancel", role: .cancel) { editing = nil }
+                Button(L("Cancel"), role: .cancel) { editing = nil }
             }
         }
     }
@@ -833,7 +833,7 @@ struct BackgroundWaitLine: View {
                 ProgressView().controlSize(.mini)
                 let title = AgentPresentation.waitingTitle(background.tasks.count)
                 if background.since > 0 {
-                    ElapsedText(since: background.since, prefix: title + " · for ").lineLimit(1)
+                    ElapsedText(since: background.since, prefix: title + " · ").lineLimit(1)
                 } else {
                     Text(title).lineLimit(1)
                 }
@@ -865,9 +865,9 @@ struct AgentStatusLine: View {
             case let .working(since, hint):
                 WorkingDot()
                 if let since {
-                    ElapsedText(since: since, prefix: "Working for ", suffix: hint.map { " · \($0)" } ?? "").lineLimit(1)
+                    ElapsedText(since: since, prefix: L("Working for "), suffix: hint.map { " · \($0)" } ?? "").lineLimit(1)
                 } else {
-                    Text("Working" + (hint.map { " · \($0)" } ?? "")).lineLimit(1)
+                    Text(L("Working") + (hint.map { " · \($0)" } ?? "")).lineLimit(1)
                 }
             case .background(let bg):
                 BackgroundWaitLine(background: bg)
@@ -878,7 +878,7 @@ struct AgentStatusLine: View {
                 Image(systemName: failed ? "exclamationmark.triangle.fill" : "stop.circle").foregroundStyle(failed ? .red : .secondary)
                 Text(text).lineLimit(1)
                 if canContinue {
-                    Button("Continue") { Task { await model.continueTurn() } }.font(.caption.weight(.semibold)).buttonStyle(.borderless)
+                    Button(L("Continue")) { Task { await model.continueTurn() } }.font(.caption.weight(.semibold)).buttonStyle(.borderless)
                 }
             case .none:
                 EmptyView()
@@ -911,7 +911,7 @@ struct CommandOutputSheet: View {
                             header(item)
                             let text = output?.text ?? item.payload.output ?? ""
                             ScrollView(.horizontal) {
-                                Text(text.isEmpty ? (item.isActive ? "Waiting for output…" : "No output") : AnsiText.attributed(text))
+                                Text(text.isEmpty ? AttributedString(item.isActive ? L("Waiting for output…") : L("No output")) : AnsiText.attributed(text))
                                     .font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(text.isEmpty ? .secondary : .primary)
                                     .fixedSize()
@@ -920,7 +920,7 @@ struct CommandOutputSheet: View {
                             }
                             .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 12, style: .continuous))
                             if let bytes = item.payload.outputBytes, bytes > text.utf8.count {
-                                Text("Showing the start and end of \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)).")
+                                Text(L("Showing the start and end of {size}.", ["size": ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)]))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -930,17 +930,17 @@ struct CommandOutputSheet: View {
                 }
                 .onChange(of: output?.text) { proxy.scrollTo("end", anchor: .bottom) }
             }
-            .navigationTitle("Command")
+            .navigationTitle(L("Command"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } }
                 if let item, item.isActive, item.payload.background || item.type == "background_task", model.client.mode == .v2 {
                     ToolbarItem(placement: .destructiveAction) {
-                        Button("Stop", systemImage: "stop.fill", role: .destructive) { Task { await model.stopTask(itemId) } }
+                        Button(L("Stop"), systemImage: "stop.fill", role: .destructive) { Task { await model.stopTask(itemId) } }
                     }
                 }
                 ToolbarItem(placement: .secondaryAction) {
-                    Button("Copy Output", systemImage: "doc.on.doc") { UIPasteboard.general.string = output?.text ?? item?.payload.output ?? "" }
+                    Button(L("Copy Output"), systemImage: "doc.on.doc") { UIPasteboard.general.string = output?.text ?? item?.payload.output ?? "" }
                 }
             }
         }
@@ -960,15 +960,15 @@ struct CommandOutputSheet: View {
             HStack(spacing: 8) {
                 if item.isActive {
                     ProgressView().controlSize(.mini)
-                    if let since = item.startedAt { ElapsedText(since: since, prefix: "Running · ") } else { Text("Running") }
+                    if let since = item.startedAt { ElapsedText(since: since, prefix: L("Running · ")) } else { Text(L("Running")) }
                 } else {
                     if let c = p.exitCode {
-                        Label(c == 0 ? "Exit 0" : "Exit \(c)", systemImage: c == 0 ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        Label(c == 0 ? L("Exit 0") : L("Exit {c}", ["c": c]), systemImage: c == 0 ? "checkmark.circle.fill" : "xmark.circle.fill")
                             .foregroundStyle(c == 0 ? .green : .red)
                     } else if item.status == "failed" {
-                        Label("Failed", systemImage: "xmark.circle.fill").foregroundStyle(.red)
+                        Label(L("Failed"), systemImage: "xmark.circle.fill").foregroundStyle(.red)
                     } else if item.status == "interrupted" {
-                        Label("Stopped", systemImage: "stop.circle")
+                        Label(L("Stopped"), systemImage: "stop.circle")
                     }
                     if let ms = p.durationMs { Text(AgentPresentation.formatElapsed(ms)).monospacedDigit() }
                 }

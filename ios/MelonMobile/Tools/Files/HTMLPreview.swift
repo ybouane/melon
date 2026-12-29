@@ -28,7 +28,7 @@ struct HTMLPreview: UIViewRepresentable {
         web.uiDelegate = context.coordinator
         web.isOpaque = true
         web.backgroundColor = .systemBackground
-        web.accessibilityLabel = "HTML preview"
+        web.accessibilityLabel = L("HTML preview")
         web.accessibilityIdentifier = "html-preview"
         return web
     }

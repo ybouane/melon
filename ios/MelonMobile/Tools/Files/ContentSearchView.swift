@@ -10,22 +10,22 @@ struct ContentSearchSections: View {
         Section {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    chip("Aa", "Match case", $model.options.caseSensitive)
-                    chip("ab", "Whole word", $model.options.word)
-                    chip(".*", "Regular expression", $model.options.regex)
+                    chip("Aa", L("Match case"), $model.options.caseSensitive)
+                    chip("ab", L("Whole word"), $model.options.word)
+                    chip(".*", L("Regular expression"), $model.options.regex)
                     typeMenu
-                    Button { folders.toggle() } label: { Label("Folders", systemImage: folders ? "chevron.up" : "chevron.down") }
+                    Button { folders.toggle() } label: { Label(L("Folders"), systemImage: folders ? "chevron.up" : "chevron.down") }
                         .buttonStyle(.bordered)
                         .tint(model.options.include.isEmpty && model.options.exclude.isEmpty && !model.options.ignored ? .secondary : .accentColor)
                 }
                 .font(.footnote)
             }
             if folders {
-                TextField("Only in: src, *.test.ts", text: $model.options.include)
+                TextField(L("Only in: src, *.test.ts"), text: $model.options.include)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("Leave out: dist, *.min.js", text: $model.options.exclude)
+                TextField(L("Leave out: dist, *.min.js"), text: $model.options.exclude)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Toggle("Ignored files", isOn: $model.options.ignored)
+                Toggle(L("Ignored files"), isOn: $model.options.ignored)
             }
         } footer: {
             Text(model.summary)
@@ -36,8 +36,8 @@ struct ContentSearchSections: View {
                     ForEach(file.matches, id: \.line) { m in
                         NavigationLink(value: FsFile(path: file.path, line: m.line)) { row(m) }
                             .contextMenu {
-                                Button("Copy Line", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text }
-                                Button("Copy Path", systemImage: "link") { UIPasteboard.general.string = file.path }
+                                Button(L("Copy Line"), systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text }
+                                Button(L("Copy Path"), systemImage: "link") { UIPasteboard.general.string = file.path }
                             }
                     }
                 }
@@ -56,14 +56,14 @@ struct ContentSearchSections: View {
     private var typeMenu: some View {
         let picked = model.options.types
         return Menu {
-            Button("All Types") { model.options.types = [] }
+            Button(L("All Types")) { model.options.types = [] }
             ForEach(model.types, id: \.ext) { t in
                 Toggle(".\(t.ext) (\(t.count))", isOn: Binding(
                     get: { picked.contains(t.ext) },
                     set: { on in if on { model.options.types.insert(t.ext) } else { model.options.types.remove(t.ext) } }))
             }
         } label: {
-            Label(picked.isEmpty ? "All types" : picked.sorted().map { ".\($0)" }.joined(separator: " "), systemImage: "chevron.up.chevron.down")
+            Label(picked.isEmpty ? L("All types") : picked.sorted().map { ".\($0)" }.joined(separator: " "), systemImage: "chevron.up.chevron.down")
         }
         .menuActionDismissBehavior(.disabled)
         .buttonStyle(.bordered)

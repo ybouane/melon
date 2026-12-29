@@ -70,27 +70,27 @@ struct FileEditorView: View {
         .sheet(item: $htmlLink) { link in
             NavigationStack {
                 FileEditorView(ctx: ctx, path: link.path)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { htmlLink = nil } } }
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { htmlLink = nil } } }
             }
         }
     }
 
     private var htmlWebBar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(htmlWeb ? (htmlWebAlways ? "Web content is allowed in this Space." : "Web content is allowed.")
-                         : "This page tried to load content from the web.")
+            Text(htmlWeb ? (htmlWebAlways ? L("Web content is allowed in this Space.") : L("Web content is allowed."))
+                         : L("This page tried to load content from the web."))
                 .font(.footnote).foregroundStyle(.secondary)
             HStack {
                 if htmlWeb {
-                    Button("Stop Allowing") {
+                    Button(L("Stop Allowing")) {
                         HTMLPage.setAllowsWeb(false, spaceId: ctx.spaceId)
                         htmlWebAlways = false
                         htmlWebOnce = false
                         htmlBlocked = false
                     }
                 } else {
-                    Button("Allow Once") { htmlWebOnce = true }
-                    Button("Always in This Space") {
+                    Button(L("Allow Once")) { htmlWebOnce = true }
+                    Button(L("Always in This Space")) {
                         HTMLPage.setAllowsWeb(true, spaceId: ctx.spaceId)
                         htmlWebAlways = true
                     }
@@ -126,7 +126,7 @@ struct FileEditorView: View {
             case .loading:
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed(let why):
-                StateView(symbol: "doc.questionmark", title: "Can't Open File", message: why, actionTitle: "Try Again") { Task { await load() } }
+                StateView(symbol: "doc.questionmark", title: L("Can't Open File"), message: why, actionTitle: L("Try Again")) { Task { await load() } }
             case .text:
                 ZStack {
                     // While editing, the editor stays under the preview: it holds the unsaved text, its undo and caret.
@@ -146,8 +146,8 @@ struct FileEditorView: View {
                 }
             case .confirm:
                 StateView(symbol: FileTypes.symbol(forPath: shownPath, isDirectory: false), title: name,
-                          message: "\(bytes(model.file?.size ?? 0)). Melon copies it from \(ctx.computer) to show it on this phone.",
-                          actionTitle: "Preview") { model.startDownload() }
+                          message: L("{size}. Melon copies it from {computer} to show it on this phone.", ["size": bytes(model.file?.size ?? 0), "computer": ctx.computer]),
+                          actionTitle: L("Preview")) { model.startDownload() }
             case .downloading(let received):
                 DownloadProgressView(name: name, received: received, total: model.file?.size ?? 0) { model.cancelDownload() }
             case .preview(let url):
@@ -157,20 +157,20 @@ struct FileEditorView: View {
             case .missing:
                 MissingFileView(path: shownPath, computer: ctx.computer, suggestions: model.suggestions) { suggestion = $0 }
             case .noPreview(let url):
-                StateView(symbol: FileTypes.symbol(forPath: shownPath, isDirectory: false), title: "No Preview",
-                          message: "The phone can't show this kind of file. Save it to Files or share it to open it in another app.",
-                          actionTitle: "Save to Files") { actions.perform(.saveToFiles, path: shownPath, ctx: ctx, local: url) }
+                StateView(symbol: FileTypes.symbol(forPath: shownPath, isDirectory: false), title: L("No Preview"),
+                          message: L("The phone can't show this kind of file. Save it to Files or share it to open it in another app."),
+                          actionTitle: L("Save to Files")) { actions.perform(.saveToFiles, path: shownPath, ctx: ctx, local: url) }
             }
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
-        .confirmationDialog("This file changed on \(ctx.computer) since you opened it.", isPresented: $model.conflict, titleVisibility: .visible) {
-            Button("Reload Their Version", role: .destructive) { Task { await load() } }
-            Button("Overwrite With Mine") { Task { await save(force: true) } }
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog(L("This file changed on {computer} since you opened it.", ["computer": ctx.computer]), isPresented: $model.conflict, titleVisibility: .visible) {
+            Button(L("Reload Their Version"), role: .destructive) { Task { await load() } }
+            Button(L("Overwrite With Mine")) { Task { await save(force: true) } }
+            Button(L("Cancel"), role: .cancel) {}
         }
-        .alert("Files", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
+        .alert(L("Files"), isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(model.message ?? "") }
         .fileActions(actions)
@@ -220,25 +220,25 @@ struct FileEditorView: View {
                     } label: {
                         Image(systemName: showsMarkdownPreview ? "doc.plaintext" : "doc.richtext")
                     }
-                    .accessibilityLabel(showsMarkdownPreview ? "Show Source" : "Show Preview")
+                    .accessibilityLabel(showsMarkdownPreview ? L("Show Source") : L("Show Preview"))
                 }
             }
             if model.isHTML, !editing {
                 ToolbarItem(placement: .primaryAction) {
                     Button { htmlPreview.toggle() } label: { Image(systemName: htmlPreview ? "doc.plaintext" : "safari") }
-                        .accessibilityLabel(htmlPreview ? "Show Source" : "Show Preview")
+                        .accessibilityLabel(htmlPreview ? L("Show Source") : L("Show Preview"))
                 }
             }
             ToolbarItem(placement: .primaryAction) {
                 if model.saving { ProgressView() }
                 else if model.lossy {
-                    Text("Read-only").font(.footnote).foregroundStyle(.secondary)
-                        .accessibilityHint("This file isn't UTF-8 text")
+                    Text(L("Read-only")).font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityHint(L("This file isn't UTF-8 text"))
                 }
                 else if editing {
-                    Button("Save") { Task { await save(force: false) } }.disabled(!controller.isDirty)
+                    Button(L("Save")) { Task { await save(force: false) } }.disabled(!controller.isDirty)
                 } else {
-                    Button("Edit") {
+                    Button(L("Edit")) {
                         let fromPreview = showsMarkdownPreview
                         markdownEditPreview = false
                         editing = true
@@ -257,19 +257,19 @@ struct FileEditorView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     if !showsMarkdownPreview {
-                        Button("Find", systemImage: "magnifyingglass") { controller.find() }
-                        Toggle(isOn: $wraps) { Label("Wrap Lines", systemImage: "text.word.spacing") }
-                        Toggle(isOn: $lineNumbers) { Label("Line Numbers", systemImage: "list.number") }
+                        Button(L("Find"), systemImage: "magnifyingglass") { controller.find() }
+                        Toggle(isOn: $wraps) { Label(L("Wrap Lines"), systemImage: "text.word.spacing") }
+                        Toggle(isOn: $lineNumbers) { Label(L("Line Numbers"), systemImage: "list.number") }
                         Divider()
                     }
-                    Button("Save to Files", systemImage: "square.and.arrow.down") { actions.exportURL = textFileURL().map { IdentifiedURL(url: $0) } }
+                    Button(L("Save to Files"), systemImage: "square.and.arrow.down") { actions.exportURL = textFileURL().map { IdentifiedURL(url: $0) } }
                     if model.isMarkdown || model.isHTML {
-                        Button("Print…", systemImage: "printer") { printFile() }
+                        Button(L(L("Print…")), systemImage: "printer") { printFile() }
                     }
-                    Button("Share", systemImage: "square.and.arrow.up") { actions.shareURL = textFileURL().map { IdentifiedURL(url: $0) } }
+                    Button(L("Share"), systemImage: "square.and.arrow.up") { actions.shareURL = textFileURL().map { IdentifiedURL(url: $0) } }
                     if editing, controller.isDirty {
                         Divider()
-                        Button("Revert Changes", systemImage: "arrow.uturn.backward", role: .destructive) {
+                        Button(L("Revert Changes"), systemImage: "arrow.uturn.backward", role: .destructive) {
                             editing = false
                             model.revert()
                             // Previewing, the editor is gone before it can reload: nothing is unsaved any more.
@@ -279,7 +279,7 @@ struct FileEditorView: View {
                 } label: {
                     Image(systemName: "ellipsis")
                 }
-                .accessibilityLabel("More")
+                .accessibilityLabel(L("More"))
             }
         } else if let source = model.saveSource {
             ToolbarItem(placement: .primaryAction) { saveMenu(source.local) }
@@ -290,22 +290,22 @@ struct FileEditorView: View {
     /// progress (a streamed video, a big file not previewed yet).
     private func saveMenu(_ url: URL?) -> some View {
         Menu {
-            Button("Save to Files", systemImage: "square.and.arrow.down") { actions.perform(.saveToFiles, path: shownPath, ctx: ctx, local: url) }
+            Button(L("Save to Files"), systemImage: "square.and.arrow.down") { actions.perform(.saveToFiles, path: shownPath, ctx: ctx, local: url) }
             if model.kind.savesToPhotos {
-                Button(model.kind == .video ? "Save to Photos" : "Save Image to Photos", systemImage: "photo.badge.plus") {
+                Button(model.kind == .video ? L("Save to Photos") : L("Save Image to Photos"), systemImage: "photo.badge.plus") {
                     actions.perform(.saveToPhotos, path: shownPath, ctx: ctx, local: url)
                 }
             }
-            Button("Share…", systemImage: "square.and.arrow.up") { actions.perform(.share, path: shownPath, ctx: ctx, local: url) }
+            Button(L(L("Share…")), systemImage: "square.and.arrow.up") { actions.perform(.share, path: shownPath, ctx: ctx, local: url) }
             if model.canShowAsText {
                 Divider()
-                Button("Show as Text", systemImage: "doc.plaintext") { Task { await model.showAsText() } }
+                Button(L("Show as Text"), systemImage: "doc.plaintext") { Task { await model.showAsText() } }
             }
         } label: {
             Image(systemName: "ellipsis")
         }
         .disabled(actions.transfer != nil)
-        .accessibilityLabel("Save or Share")
+        .accessibilityLabel(L("Save or Share"))
     }
 
     // MARK: Saving
@@ -414,8 +414,8 @@ private struct MissingFileView: View {
             Section {
                 VStack(spacing: 10) {
                     Image(systemName: "doc.questionmark").font(.system(size: 40, weight: .light)).foregroundStyle(.secondary)
-                    Text("File Not Found").font(.title3.weight(.semibold))
-                    Text("\(path) isn't on \(computer). It may have moved or been deleted.")
+                    Text(L("File Not Found")).font(.title3.weight(.semibold))
+                    Text(L("{path} isn't on {computer}. It may have moved or been deleted.", ["path": path, "computer": computer]))
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .textSelection(.enabled)
                 }
@@ -425,7 +425,7 @@ private struct MissingFileView: View {
             }
             if let suggestions {
                 if !suggestions.isEmpty {
-                    Section("Did You Mean") {
+                    Section(L("Did You Mean")) {
                         ForEach(suggestions, id: \.self) { p in
                             Button { open(p) } label: {
                                 HStack(spacing: 12) {
@@ -434,7 +434,7 @@ private struct MissingFileView: View {
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text((p as NSString).lastPathComponent).foregroundStyle(.primary).lineLimit(1)
                                         let dir = (p as NSString).deletingLastPathComponent
-                                        Text(dir.isEmpty ? "Space folder" : dir).font(.caption).foregroundStyle(.secondary)
+                                        Text(dir.isEmpty ? L("Space folder") : dir).font(.caption).foregroundStyle(.secondary)
                                             .lineLimit(1).truncationMode(.head)
                                     }
                                     Spacer(minLength: 0)
@@ -450,7 +450,7 @@ private struct MissingFileView: View {
                 Section {
                     HStack(spacing: 10) {
                         ProgressView()
-                        Text("Looking for files with this name…").foregroundStyle(.secondary)
+                        Text(L("Looking for files with this name…")).foregroundStyle(.secondary)
                     }
                 }
             }

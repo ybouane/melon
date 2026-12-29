@@ -29,8 +29,8 @@ final class AccountService: AccountImpl {
     func startSignIn(email: String, account: MelonAccount) async throws {
         let email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard email.contains("@"), email.contains(".") else {
-            account.lastError = "Enter a valid email address."
-            throw MelonKitError.server(code: "invalid_email", message: "Enter a valid email address.")
+            account.lastError = L("Enter a valid email address.")
+            throw MelonKitError.server(code: "invalid_email", message: L("Enter a valid email address."))
         }
         account.lastError = nil
         do {
@@ -47,8 +47,8 @@ final class AccountService: AccountImpl {
         guard case .awaitingCode = account.state, let challengeId else { throw MelonKitError.notSignedIn }
         let digits = code.filter(\.isNumber)
         guard digits.count == 6 else {
-            account.lastError = "The code has 6 digits."
-            throw MelonKitError.server(code: "invalid_code", message: "The code has 6 digits.")
+            account.lastError = L("The code has 6 digits.")
+            throw MelonKitError.server(code: "invalid_code", message: L("The code has 6 digits."))
         }
         account.lastError = nil
         do {
@@ -112,7 +112,7 @@ final class AccountService: AccountImpl {
 
     private func signedOutElsewhere() {
         account?.state = .signedOut
-        account?.lastError = "You were signed out of Melon."
+        account?.lastError = L("You were signed out of Melon.")
         onChange?()
     }
 }

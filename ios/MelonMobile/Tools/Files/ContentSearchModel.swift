@@ -59,7 +59,7 @@ final class ContentSearchModel {
             if !Task.isCancelled {
                 files = []
                 let text = error.localizedDescription
-                state = FsGrepState(failed: text.contains("no handler") ? "Update Melon on \(ctx.computer) to search inside files." : text)
+                state = FsGrepState(failed: text.contains("no handler") ? L("Update Melon on {computer} to search inside files.", ["computer": ctx.computer]) : text)
             }
         }
         if !finished {
@@ -69,11 +69,11 @@ final class ContentSearchModel {
     }
 
     var summary: String {
-        guard let s = state else { return "Searching…" }
+        guard let s = state else { return L(L("Searching…")) }
         if let e = s.error { return e }
-        if s.total == 0 { return s.done ? "No results" : "Searching…" }
-        let found = "\(s.total.formatted()) \(s.total == 1 ? "line" : "lines") in \(s.files.formatted()) \(s.files == 1 ? "file" : "files")"
-        if !s.done { return "\(found) · still searching…" }
-        return s.truncated ? "\(found) · too many to show them all" : found
+        if s.total == 0 { return s.done ? L("No results") : L(L("Searching…")) }
+        let found = L("{lines} in {files}", ["lines": LN(s.total, "{count} line", "{count} lines", ["count": s.total.formatted()]), "files": LN(s.files, "{count} file", "{count} files", ["count": s.files.formatted()])])
+        if !s.done { return L("{found} · still searching…", ["found": found]) }
+        return s.truncated ? L("{found} · too many to show them all", ["found": found]) : found
     }
 }

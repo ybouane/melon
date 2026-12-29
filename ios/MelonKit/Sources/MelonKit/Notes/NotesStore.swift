@@ -164,7 +164,7 @@ public final class NotesStore {
     }
 
     @discardableResult
-    public func createFolder(spaceId: String, parentId: String?, title: String = "New Folder", icon: String? = nil) -> NoteNode {
+    public func createFolder(spaceId: String, parentId: String?, title: String = L("New Folder"), icon: String? = nil) -> NoteNode {
         create(kind: .folder, spaceId: spaceId, parentId: parentId, title: title, icon: icon)
     }
 

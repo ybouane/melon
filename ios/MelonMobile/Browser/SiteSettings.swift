@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import MelonKit
 
 /// What the person chose for one website (Arc's Site Settings): its page zoom and whether it opens as the desktop site.
 struct SiteSetting: Codable, Equatable {
@@ -15,8 +16,8 @@ enum SitePermission: String, CaseIterable {
     case camera, microphone, motion, location, notifications, clipboard
     var title: String {
         switch self {
-        case .camera: "Camera"; case .microphone: "Microphone"; case .motion: "Motion & Orientation"
-        case .location: "Location"; case .notifications: "Notifications"; case .clipboard: "Clipboard"
+        case .camera: L("Camera"); case .microphone: L("Microphone"); case .motion: L("Motion & Orientation")
+        case .location: L("Location"); case .notifications: L("Notifications"); case .clipboard: L("Clipboard")
         }
     }
     var symbol: String {

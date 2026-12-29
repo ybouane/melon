@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import MelonKit
 
 /// The terminal keyboard without its drawing: which keys each layer has and what pressing them does. The iPhone's
 /// `TerminalKeyboardView` and Android's draw these rows and report the touches.
@@ -192,11 +193,11 @@ final class TerminalKeyboardModel {
     static func shortcut(_ id: String) -> (label: String, key: TerminalKey) {
         if id.hasPrefix("^"), let c = id.dropFirst().first { return (id, .control(Character(c.lowercased()))) }
         switch id {
-        case "copy": return ("Copy", .copy)
-        case "paste": return ("Paste", .paste)
-        case "selectall": return ("Select", .selectAll)
-        case "home": return ("Home", .home)
-        case "end": return ("End", .end)
+        case "copy": return (L("Copy"), .copy)
+        case "paste": return (L("Paste"), .paste)
+        case "selectall": return (L("Select"), .selectAll)
+        case "home": return (L("Home"), .home)
+        case "end": return (L("End"), .end)
         case "pgup": return ("PgUp", .pageUp)
         case "pgdn": return ("PgDn", .pageDown)
         case "del": return ("Del", .delete)
@@ -227,7 +228,7 @@ final class TerminalKeyboardModel {
 
     private func padRows() -> [TerminalKeyRow] {
         let fnOn = state(.fn) != .off
-        var fRow: [KeyDef] = [Self.send("esc", "esc", .esc, weight: 1.5, a11y: "Escape")]
+        var fRow: [KeyDef] = [Self.send("esc", "esc", .esc, weight: 1.5, a11y: L("Escape"))]
         if fnOn {
             fRow += shortcutKeys()
         } else {
@@ -237,57 +238,57 @@ final class TerminalKeyboardModel {
                 fRow.append(k)
             }
         }
-        var board = Self.send("board", "", .systemKeyboard, weight: 1.5, symbol: "keyboard", a11y: "Letters keyboard, hold to hide")
+        var board = Self.send("board", "", .systemKeyboard, weight: 1.5, symbol: "keyboard", a11y: L("Letters keyboard, hold to hide"))
         board.longPress = .hide
         fRow.append(board)
 
         let numbers: [(String, String)] = [("`", "~"), ("1", "!"), ("2", "@"), ("3", "#"), ("4", "$"), ("5", "%"), ("6", "^"), ("7", "&"),
                                            ("8", "*"), ("9", "("), ("0", ")"), ("-", "_"), ("=", "+")]
         var r1 = numbers.map { Self.key($0.0, flick: $0.1) }
-        r1.append(Self.send("delete", "", .backspace, weight: 2, symbol: "delete.left", a11y: "Delete", repeats: true))
+        r1.append(Self.send("delete", "", .backspace, weight: 2, symbol: "delete.left", a11y: L("Delete"), repeats: true))
 
-        var r2: [KeyDef] = [Self.send("tab", "tab", .tab, weight: 1.5, a11y: "Tab")]
+        var r2: [KeyDef] = [Self.send("tab", "tab", .tab, weight: 1.5, a11y: L("Tab"))]
         r2 += Self.letters("qwertyuiop")
         r2 += [Self.key("[", flick: "{"), Self.key("]", flick: "}"), Self.key("\\", flick: "|", weight: 1.5)]
 
         var caps = KeyDef(id: "caps", label: capsLabel, action: .caps, weight: 1.75)
         caps.isModifier = true
-        caps.a11y = "Caps lock"
+        caps.a11y = L("Caps lock")
         var r3: [KeyDef] = [caps]
         r3 += Self.letters("asdfghjkl")
         r3 += [Self.key(";", flick: ":"), Self.key("'", flick: "\"")]
-        r3.append(Self.send("return", "return", .enter, weight: 2.25, a11y: "Return"))
+        r3.append(Self.send("return", "return", .enter, weight: 2.25, a11y: L("Return")))
 
-        var r4: [KeyDef] = [Self.mod("shift.l", .shift, label: "", symbol: "shift", weight: 2.25, a11y: "Shift")]
+        var r4: [KeyDef] = [Self.mod("shift.l", .shift, label: "", symbol: "shift", weight: 2.25, a11y: L("Shift"))]
         r4 += Self.letters("zxcvbnm")
         r4 += [Self.key(",", flick: "<"), Self.key(".", flick: ">"), Self.key("/", flick: "?")]
-        r4.append(Self.mod("shift.r", .shift, label: "", symbol: "shift", weight: 2.75, a11y: "Shift"))
+        r4.append(Self.mod("shift.r", .shift, label: "", symbol: "shift", weight: 2.75, a11y: L("Shift")))
 
         var space = KeyDef(id: "space", label: "", action: .space, weight: 5.5)
-        space.a11y = "Space"
-        var up = Self.send("up", "", .up, symbol: "chevron.up", a11y: "Up arrow", repeats: true)
-        var down = Self.send("down", "", .down, symbol: "chevron.down", a11y: "Down arrow", repeats: true)
+        space.a11y = L("Space")
+        var up = Self.send("up", "", .up, symbol: "chevron.up", a11y: L("Up arrow"), repeats: true)
+        var down = Self.send("down", "", .down, symbol: "chevron.down", a11y: L("Down arrow"), repeats: true)
         up.isModifier = false; down.isModifier = false
         var cluster = KeyDef(id: "ud", label: "", action: .spacer, weight: 1)
         cluster.stack = [up, down]
-        var left = Self.send("left", "", .left, symbol: "chevron.left", a11y: "Left arrow", repeats: true)
-        var right = Self.send("right", "", .right, symbol: "chevron.right", a11y: "Right arrow", repeats: true)
+        var left = Self.send("left", "", .left, symbol: "chevron.left", a11y: L("Left arrow"), repeats: true)
+        var right = Self.send("right", "", .right, symbol: "chevron.right", a11y: L("Right arrow"), repeats: true)
         left.isModifier = false; right.isModifier = false
         let r5: [KeyDef] = [
-            Self.mod("fn", .fn, label: "fn", weight: 1, a11y: "Function layer"),
-            Self.mod("ctrl", .ctrl, label: "control", top: "⌃", weight: 1, a11y: "Control"),
-            Self.mod("alt.l", .alt, label: "option", top: "⌥", weight: 1, a11y: "Option"),
-            Self.mod("cmd.l", .cmd, label: "command", top: "⌘", weight: 1.25, a11y: "Command"),
+            Self.mod("fn", .fn, label: "fn", weight: 1, a11y: L("Function layer")),
+            Self.mod("ctrl", .ctrl, label: "control", top: "⌃", weight: 1, a11y: L("Control")),
+            Self.mod("alt.l", .alt, label: "option", top: "⌥", weight: 1, a11y: L("Option")),
+            Self.mod("cmd.l", .cmd, label: "command", top: "⌘", weight: 1.25, a11y: L("Command")),
             space,
-            Self.mod("cmd.r", .cmd, label: "command", top: "⌘", weight: 1.25, a11y: "Command"),
-            Self.mod("alt.r", .alt, label: "option", top: "⌥", weight: 1, a11y: "Option"),
+            Self.mod("cmd.r", .cmd, label: "command", top: "⌘", weight: 1.25, a11y: L("Command")),
+            Self.mod("alt.r", .alt, label: "option", top: "⌥", weight: 1, a11y: L("Option")),
             left, cluster, right,
         ]
         return [TerminalKeyRow(keys: fRow, height: 0.62), TerminalKeyRow(keys: r1), TerminalKeyRow(keys: r2), TerminalKeyRow(keys: r3), TerminalKeyRow(keys: r4), TerminalKeyRow(keys: r5)]
     }
 
     private var capsLabel: String {
-        switch capsAction { case "ctrl": return "control"; case "esc": return "esc"; default: return "caps lock" }
+        switch capsAction { case "ctrl": return "control"; case "esc": return "esc"; default: return L("caps lock") }
     }
 
     private func phoneRows() -> [TerminalKeyRow] {
@@ -301,14 +302,14 @@ final class TerminalKeyboardModel {
                 return k
             }
         } else {
-            top = [Self.send("esc", "esc", .esc, a11y: "Escape"), Self.send("tab", "tab", .tab, a11y: "Tab"),
-                   Self.mod("ctrl", .ctrl, label: "ctrl", weight: 1, a11y: "Control"),
-                   Self.mod("alt", .alt, label: "alt", weight: 1, a11y: "Alt"),
+            top = [Self.send("esc", "esc", .esc, a11y: L("Escape")), Self.send("tab", "tab", .tab, a11y: L("Tab")),
+                   Self.mod("ctrl", .ctrl, label: "ctrl", weight: 1, a11y: L("Control")),
+                   Self.mod("alt", .alt, label: "alt", weight: 1, a11y: L("Alt")),
                    Self.key("/"), Self.key("|"), Self.key("~")]
             for i in top.indices where i >= 4 { top[i].isModifier = true }
         }
         var rowsOut: [TerminalKeyRow] = [TerminalKeyRow(keys: top, scrolls: true)]
-        let del = Self.send("delete", "", .backspace, weight: 1.5, symbol: "delete.left", a11y: "Delete", repeats: true)
+        let del = Self.send("delete", "", .backspace, weight: 1.5, symbol: "delete.left", a11y: L("Delete"), repeats: true)
         switch page {
         case 1:
             rowsOut.append(TerminalKeyRow(keys: "1234567890".map { Self.key(String($0)) }))
@@ -325,29 +326,29 @@ final class TerminalKeyboardModel {
         default:
             rowsOut.append(TerminalKeyRow(keys: Self.letters("qwertyuiop", digits: true)))
             rowsOut.append(TerminalKeyRow(keys: [spacer(0.5, "sp1")] + Self.letters("asdfghjkl") + [spacer(0.5, "sp2")]))
-            let shift = Self.mod("shift", .shift, label: "", symbol: "shift", weight: 1.5, a11y: "Shift")
+            let shift = Self.mod("shift", .shift, label: "", symbol: "shift", weight: 1.5, a11y: L("Shift"))
             rowsOut.append(TerminalKeyRow(keys: [shift] + Self.letters("zxcvbnm") + [del]))
         }
         var layer = KeyDef(id: "page", label: page == 0 ? "123" : "ABC", action: .page(page == 0 ? 1 : 0), weight: 1.4)
         layer.isModifier = true
         var space = KeyDef(id: "space", label: "space", action: .space, weight: 4.4)
-        space.a11y = "Space"
-        let ret = Self.send("return", "return", .enter, weight: 2.2, a11y: "Return")
+        space.a11y = L("Space")
+        let ret = Self.send("return", "return", .enter, weight: 2.2, a11y: L("Return"))
         var comma = Self.key(","); comma.isModifier = true
         var dot = Self.key("."); dot.isModifier = true
         rowsOut.append(TerminalKeyRow(keys: [layer, comma, space, dot, ret]))
 
-        var nav: [KeyDef] = [Self.mod("fn", .fn, label: "fn", weight: fnOn ? 1 : 1.6, a11y: "Function layer")]
+        var nav: [KeyDef] = [Self.mod("fn", .fn, label: "fn", weight: fnOn ? 1 : 1.6, a11y: L("Function layer"))]
         if fnOn {
-            nav += [Self.send("home", "Home", .home), Self.send("end", "End", .end), Self.send("pgup", "PgUp", .pageUp, a11y: "Page up"),
-                    Self.send("pgdn", "PgDn", .pageDown, a11y: "Page down"), Self.send("del", "Del", .delete, a11y: "Forward delete")]
+            nav += [Self.send("home", L("Home"), .home), Self.send("end", L("End"), .end), Self.send("pgup", "PgUp", .pageUp, a11y: L("Page up")),
+                    Self.send("pgdn", "PgDn", .pageDown, a11y: L("Page down")), Self.send("del", "Del", .delete, a11y: L("Forward delete"))]
         } else {
-            var board = Self.send("board", "", .systemKeyboard, weight: 2, symbol: "keyboard", a11y: "Letters keyboard, hold to hide")
+            var board = Self.send("board", "", .systemKeyboard, weight: 2, symbol: "keyboard", a11y: L("Letters keyboard, hold to hide"))
             board.longPress = .hide
-            let arrows: [KeyDef] = [Self.send("left", "", .left, weight: 1.6, symbol: "chevron.left", a11y: "Left arrow", repeats: true),
-                                    Self.send("down", "", .down, weight: 1.6, symbol: "chevron.down", a11y: "Down arrow", repeats: true),
-                                    Self.send("up", "", .up, weight: 1.6, symbol: "chevron.up", a11y: "Up arrow", repeats: true),
-                                    Self.send("right", "", .right, weight: 1.6, symbol: "chevron.right", a11y: "Right arrow", repeats: true)]
+            let arrows: [KeyDef] = [Self.send("left", "", .left, weight: 1.6, symbol: "chevron.left", a11y: L("Left arrow"), repeats: true),
+                                    Self.send("down", "", .down, weight: 1.6, symbol: "chevron.down", a11y: L("Down arrow"), repeats: true),
+                                    Self.send("up", "", .up, weight: 1.6, symbol: "chevron.up", a11y: L("Up arrow"), repeats: true),
+                                    Self.send("right", "", .right, weight: 1.6, symbol: "chevron.right", a11y: L("Right arrow"), repeats: true)]
             nav += arrows + [board]
         }
         rowsOut.append(TerminalKeyRow(keys: nav))
@@ -458,8 +459,8 @@ final class TerminalKeyboardModel {
     }
 
     /// What a shortcut key can be set to: the groups of its menu, as (id, title).
-    static let clipboardChoices = [("copy", "Copy"), ("paste", "Paste"), ("selectall", "Select All")]
-    static let navigationChoices = [("home", "Home"), ("end", "End"), ("pgup", "Page Up"), ("pgdn", "Page Down"), ("del", "Delete"),
-                                    ("tab", "Tab"), ("esc", "Escape")]
+    static let clipboardChoices = [("copy", L("Copy")), ("paste", L("Paste")), ("selectall", L("Select All"))]
+    static let navigationChoices = [("home", L("Home")), ("end", L("End")), ("pgup", L("Page Up")), ("pgdn", L("Page Down")), ("del", L("Delete")),
+                                    ("tab", L("Tab")), ("esc", L("Escape"))]
     static let controlChoices = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { ("^\($0)", "Ctrl-\($0)") }
 }

@@ -97,6 +97,9 @@ final class CodeEditorHost: UIView, UIScrollViewDelegate {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        // Code reads left to right in every language.
+        semanticContentAttribute = .forceLeftToRight
+        hScroll.semanticContentAttribute = .forceLeftToRight
         backgroundColor = .systemBackground
         hScroll.delegate = self
         hScroll.showsVerticalScrollIndicator = false
@@ -163,6 +166,7 @@ final class CodeTextView: UITextView {
         ps.defaultTabInterval = charWidth * 4
         ps.tabStops = []
         ps.lineHeightMultiple = 1.08
+        ps.baseWritingDirection = .leftToRight
         return [.font: codeFont, .foregroundColor: SyntaxTheme.text, .paragraphStyle: ps]
     }
 
@@ -176,6 +180,7 @@ final class CodeTextView: UITextView {
         container.lineFragmentPadding = 0
         layout.addTextContainer(container)
         super.init(frame: .zero, textContainer: container)
+        semanticContentAttribute = .forceLeftToRight
 
         backgroundColor = .systemBackground
         isEditable = false
@@ -249,8 +254,8 @@ final class CodeTextView: UITextView {
 
     private func makeAccessoryBar() -> UIView {
         let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-        let tab = UIBarButtonItem(title: "Tab", primaryAction: UIAction { [weak self] _ in self?.insertIndent() })
-        tab.accessibilityLabel = "Insert indent"
+        let tab = UIBarButtonItem(title: L("Tab"), primaryAction: UIAction { [weak self] _ in self?.insertIndent() })
+        tab.accessibilityLabel = L("Insert indent")
         let done = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.resignFirstResponder() })
         bar.items = [tab, .flexibleSpace(), done]
         bar.sizeToFit()

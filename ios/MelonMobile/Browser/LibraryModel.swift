@@ -33,8 +33,8 @@ enum HistoryList {
             var day = f.string(from: e.visitedAt)
             #if !canImport(Darwin)
             // Android's Foundation has no relative dates.
-            if Calendar.current.isDateInToday(e.visitedAt) { day = "Today" }
-            if Calendar.current.isDateInYesterday(e.visitedAt) { day = "Yesterday" }
+            if Calendar.current.isDateInToday(e.visitedAt) { day = L("Today") }
+            if Calendar.current.isDateInYesterday(e.visitedAt) { day = L("Yesterday") }
             #endif
             if out.last?.0 == day { out[out.count - 1].1.append(e) } else { out.append((day, [e])) }
         }
@@ -47,9 +47,9 @@ enum HistoryList {
 
         var title: String {
             switch self {
-            case .hour: "Last hour"
-            case .today: "Today"
-            case .all: "All history"
+            case .hour: L("Last hour")
+            case .today: L("Today")
+            case .all: L("All history")
             }
         }
 
@@ -91,9 +91,9 @@ extension PhoneStore {
             let added = addFavorites(file.bookmarks.map {
                 Favorite(url: $0.url, title: $0.title, folder: $0.path.isEmpty ? nil : $0.path.joined(separator: " / "))
             })
-            var text = added == 0 ? "They're all in your favorites already." : "Added \(added.formatted()) to your favorites."
-            if file.truncated { text += " Only the first \(BookmarksFile.maxItems.formatted()) bookmarks were read." }
-            if file.skipped > 0 { text += file.skipped == 1 ? " Left out 1 that isn't a web page." : " Left out \(file.skipped.formatted()) that aren't web pages." }
+            var text = added == 0 ? L("They're all in your favorites already.") : L("Added {added} to your favorites.", ["added": added.formatted()])
+            if file.truncated { text += L(" Only the first {maxItems} bookmarks were read.", ["maxItems": BookmarksFile.maxItems.formatted()]) }
+            if file.skipped > 0 { text += " " + LN(file.skipped, "Left out 1 that isn't a web page.", "Left out {count} that aren't web pages.", ["count": file.skipped.formatted()]) }
             return text
         }
     }

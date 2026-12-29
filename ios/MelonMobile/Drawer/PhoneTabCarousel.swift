@@ -42,10 +42,10 @@ struct TabCarousel<Leading: View>: View {
                 VStack(alignment: .leading, spacing: 16) {
                     leading
                     if tabs.isEmpty {
-                        ContentUnavailableView(isPrivate ? "No Private Tabs" : "No Open Tabs",
+                        ContentUnavailableView(isPrivate ? L("No Private Tabs") : L("No Open Tabs"),
                                                systemImage: isPrivate ? "eye.slash" : "square.on.square",
-                                               description: Text(isPrivate ? "Pages you open here aren't saved, synced or added to history."
-                                                                           : "Pages you open on this \(ThisDevice.noun) show up here, newest first."))
+                                               description: Text(isPrivate ? L("Pages you open here aren't saved, synced or added to history.")
+                                                                           : (ThisDevice.isPad ? L("Pages you open on this iPad show up here, newest first.") : L("Pages you open on this phone show up here, newest first."))))
                             .frame(maxWidth: .infinity, minHeight: geo.size.height * 0.6)
                             .transition(.opacity)
                     } else {
@@ -243,16 +243,16 @@ private struct TabCard: View {
         .contextMenu {
             if isPrivate {
                 if let url {
-                    Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+                    Button(L("Copy Link"), systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
                 }
-                Button("Close Tab", systemImage: "xmark", role: .destructive) { close(toward: -1) }
+                Button(L("Close Tab"), systemImage: "xmark", role: .destructive) { close(toward: -1) }
             } else {
                 PhoneTabMenu(tab: tab) { close(toward: -1) }
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(shownTitle == address ? address : "\(shownTitle), \(address)")
-        .accessibilityValue(selected ? "Current tab" : "")
+        .accessibilityValue(selected ? L("Current tab") : "")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.open(ref); model.isDrawerPresented = false }
         .accessibilityAction(named: "Close Tab") { close(toward: -1) }
@@ -286,7 +286,7 @@ private struct TabCard: View {
                     .contentShape(.circle)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Close tab")
+            .accessibilityLabel(L("Close tab"))
         }
         .padding(.leading, 12)
         .padding(.trailing, 10)
@@ -375,16 +375,16 @@ struct PhoneTabMenu: View {
 
     var body: some View {
         let ref = TabRef.phone(tab.id)
-        Button(tab.pinned ? "Unpin" : "Pin", systemImage: tab.pinned ? "pin.slash" : "pin") { Haptics.tap(); model.phone.setPinned(!tab.pinned, id: tab.id) }
+        Button(tab.pinned ? L("Unpin") : L("Pin"), systemImage: tab.pinned ? "pin.slash" : "pin") { Haptics.tap(); model.phone.setPinned(!tab.pinned, id: tab.id) }
         if URL(string: tab.url)?.scheme?.hasPrefix("http") == true {
             let fav = model.phone.isFavorite(tab.url)
-            Button(fav ? "Remove from Favorites" : "Add to Favorites", systemImage: fav ? "star.slash" : "star") {
+            Button(fav ? L("Remove from Favorites") : L("Add to Favorites"), systemImage: fav ? "star.slash" : "star") {
                 Haptics.tap(); model.phone.toggleFavorite(url: tab.url, title: tab.title)
             }
         }
         if let url = URL(string: tab.url) {
             ShareLink(item: url)
-            Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+            Button(L("Copy Link"), systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
         }
         if URL(string: tab.url)?.scheme?.hasPrefix("http") == true, !model.moveTargets.isEmpty {
             Menu {
@@ -394,11 +394,11 @@ struct PhoneTabMenu: View {
                     }
                 }
             } label: {
-                Label("Move to Space", systemImage: "arrow.right.square")
+                Label(L("Move to Space"), systemImage: "arrow.right.square")
             }
         }
-        Button("Archive", systemImage: "archivebox") { model.archivePhoneTab(id: tab.id) }
-        Button("Close Tab", systemImage: "xmark", role: .destructive) {
+        Button(L("Archive"), systemImage: "archivebox") { model.archivePhoneTab(id: tab.id) }
+        Button(L("Close Tab"), systemImage: "xmark", role: .destructive) {
             if let close { close() } else { model.close(ref) }
         }
     }

@@ -109,7 +109,7 @@ extension AppModel {
     func openNewTool(_ kind: ToolKind, in spaceId: String, sid: String? = nil, runId: String? = nil, title: String? = nil) {
         guard let dir = directory as? PhoneToolDirectory else { return }
         let sid = kind == .terminal ? (sid ?? "\(phoneTerminalSidPrefix)\(UUID().uuidString)") : nil
-        let title = title ?? kind.title
+        let title = title ?? kind.recordTitle
         // Mobile is just another device: in a synced Space the tab syncs, and the Space's computer opens it as well.
         if let tab = dir.openToolTab(spaceId: spaceId, kind: kind, sid: sid, runId: runId, title: title) {
             open(synced: tab)
@@ -130,7 +130,7 @@ extension AppModel {
             "model": .string(agent.model),
             "request": ["cwd": ".", "prompt": .string(prompt), "extra": ["permissionMode": "auto"]],
         ])
-        guard let runId = run["id"]?.string else { throw MelonKitError.server(code: "agent", message: "The agent didn't start.") }
+        guard let runId = run["id"]?.string else { throw MelonKitError.server(code: "agent", message: L("The agent didn't start.")) }
         openNewTool(.agents, in: spaceId, runId: runId, title: String(prompt.prefix(60)))
     }
 

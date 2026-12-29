@@ -97,7 +97,7 @@ struct BottomToolbar: View {
 
     private var tabCountLabel: String {
         let n = model.tabCount(spaceId: model.spaceId(of: page.ref))
-        return "Spaces and tabs, \(n) \(n == 1 ? "tab" : "tabs")"
+        return LN(n, "Spaces and tabs, {count} tab", "Spaces and tabs, {count} tabs")
     }
 
     private var tabsButton: some View {
@@ -131,7 +131,7 @@ struct BottomToolbar: View {
                 } else if page.url?.scheme == "https" {
                     Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary)
                 }
-                Text(page.blockedHostLocalURL != nil ? URLInput.display(page.url) : (page.displayHost.isEmpty ? "Search or enter address" : page.displayHost))
+                Text(page.blockedHostLocalURL != nil ? URLInput.display(page.url) : (page.displayHost.isEmpty ? L("Search or enter address") : page.displayHost))
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
                     .truncationMode(.address(page.url, whole: page.blockedHostLocalURL != nil))
@@ -149,8 +149,8 @@ struct BottomToolbar: View {
         .glassEffect(.regular.tint(tint).interactive(), in: .capsule)
         .glassEffectID("address", in: glass)
         .simultaneousGesture(swipe)
-        .accessibilityLabel("Address, \(page.displayHost.isEmpty ? "empty" : page.displayHost)")
-        .accessibilityHint("Double-tap to search or enter an address. Swipe left or right to switch tabs.")
+        .accessibilityLabel(L("Address, {value}", ["value": page.displayHost.isEmpty ? "empty" : page.displayHost]))
+        .accessibilityHint(L("Double-tap to search or enter an address. Swipe left or right to switch tabs."))
         .accessibilityAction(named: "Next tab") { model.switchTab(by: 1) }
         .accessibilityAction(named: "Previous tab") { model.switchTab(by: -1) }
     }
@@ -190,48 +190,48 @@ struct BottomToolbar: View {
         .contextMenu { pageMenu }
         .glassEffect(.regular.tint(tint).interactive(), in: .circle)
         .glassEffectID("menu", in: glass)
-        .accessibilityLabel("Page options")
+        .accessibilityLabel(L("Page options"))
     }
 
     // MARK: ••• menu
 
     @ViewBuilder private var pageMenu: some View {
         ControlGroup {
-            Button("Back", systemImage: "chevron.backward") { page.goBack() }.disabled(!page.canGoBack)
-            Button("Forward", systemImage: "chevron.forward") { page.goForward() }.disabled(!page.canGoForward)
+            Button(L("Back"), systemImage: "chevron.backward") { page.goBack() }.disabled(!page.canGoBack)
+            Button(L("Forward"), systemImage: "chevron.forward") { page.goForward() }.disabled(!page.canGoForward)
             if page.isLoading {
-                Button("Stop", systemImage: "xmark") { page.stop() }
+                Button(L("Stop"), systemImage: "xmark") { page.stop() }
             } else {
-                Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
+                Button(L("Reload"), systemImage: "arrow.clockwise") { page.reload() }
             }
         }
         if let url = page.url, page.blockedHostLocalURL == nil {
             Section {
-                ShareLink(item: url, subject: Text(page.title)) { Label("Share", systemImage: "square.and.arrow.up") }
-                Button("Reader", systemImage: "doc.plaintext") { model.sheet = .reader }
-                Button("Find on Page", systemImage: "doc.text.magnifyingglass") {
+                ShareLink(item: url, subject: Text(page.title)) { Label(L("Share"), systemImage: "square.and.arrow.up") }
+                Button(L("Reader"), systemImage: "doc.plaintext") { model.sheet = .reader }
+                Button(L("Find on Page"), systemImage: "doc.text.magnifyingglass") {
                     page.webView.findInteraction?.presentFindNavigator(showingReplace: false)
                 }
                 if !page.ref.isPrivate {
                     let fav = model.phone.isFavorite(url.absoluteString)
-                    Button(fav ? "Remove from Favorites" : "Add to Favorites", systemImage: fav ? "star.slash" : "star") {
+                    Button(fav ? L("Remove from Favorites") : L("Add to Favorites"), systemImage: fav ? "star.slash" : "star") {
                         model.phone.toggleFavorite(url: url.absoluteString, title: page.title)
                         Haptics.success()
                     }
                 }
-                Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+                Button(L("Copy Link"), systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
             }
         }
         Section {
-            Button("New Tab", systemImage: "plus") { model.newTabPanel() }
+            Button(L("New Tab"), systemImage: "plus") { model.newTabPanel() }
             if !page.ref.isPrivate {
-                Button("New Private Tab", systemImage: "eye.slash") { model.enterPrivate() }
+                Button(L("New Private Tab"), systemImage: "eye.slash") { model.enterPrivate() }
             }
-            Button("Downloads", systemImage: "arrow.down.circle") { model.downloads.markSeen(); model.sheet = .downloads }
-            Button("History", systemImage: "clock") { model.sheet = .history }
+            Button(L("Downloads"), systemImage: "arrow.down.circle") { model.downloads.markSeen(); model.sheet = .downloads }
+            Button(L("History"), systemImage: "clock") { model.sheet = .history }
         }
         Section {
-            Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(page.ref) }
+            Button(L("Close Tab"), systemImage: "xmark", role: .destructive) { model.close(page.ref) }
         }
     }
 }
@@ -300,8 +300,8 @@ struct MiniAddressBar: View {
         .padding(.top, 2)
         .padding(.bottom, 6)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel("Address, \(page.displayHost.isEmpty ? "empty" : page.displayHost)")
-        .accessibilityHint("Shows the toolbar")
+        .accessibilityLabel(L("Address, {value}", ["value": page.displayHost.isEmpty ? "empty" : page.displayHost]))
+        .accessibilityHint(L("Shows the toolbar"))
     }
 }
 

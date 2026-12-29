@@ -1,6 +1,7 @@
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
+import MelonKit
 
 extension View {
     /// The progress card, the Save to Files and Share sheets, and errors of `actions`.
@@ -29,7 +30,7 @@ private struct FileActionsPresenter: ViewModifier {
             .sheet(item: $actions.shareURL) { item in
                 ActivityView(items: [item.url]).presentationDetents([.medium, .large])
             }
-            .alert("Files", isPresented: Binding(get: { actions.message != nil }, set: { if !$0 { actions.message = nil } })) {
+            .alert(L("Files"), isPresented: Binding(get: { actions.message != nil }, set: { if !$0 { actions.message = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(actions.message ?? "") }
     }
@@ -53,7 +54,7 @@ private struct TransferCard: View {
                 Image(systemName: "xmark").font(.subheadline.weight(.semibold)).frame(width: 36, height: 36)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Stop")
+            .accessibilityLabel(L("Stop"))
         }
         .padding(14)
         .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))

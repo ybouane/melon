@@ -95,7 +95,7 @@ public enum AgentLegacyAdapter {
             case .toolResult:
                 continue
             case .permission(let rid, let tool, let summary):
-                var p: [String: JSON] = ["requestId": .string(rid), "tool": .string(tool.isEmpty ? "A tool" : tool)]
+                var p: [String: JSON] = ["requestId": .string(rid), "tool": .string(tool.isEmpty ? L("A tool") : tool)]
                 let ev = raw(item.id)
                 p["input"] = ev?["args"] ?? .string(summary)
                 if let reason = ev?["reason"]?.string { p["text"] = .string(reason) }

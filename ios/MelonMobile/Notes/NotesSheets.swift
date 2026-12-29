@@ -19,14 +19,14 @@ struct NoteIconPicker: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
                         if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                            if !recent.isEmpty { section("Recent", id: "Recent", recent) }
+                            if !recent.isEmpty { section(L("Recent"), id: "Recent", recent) }
                             ForEach(EmojiCatalog.groups) { g in section(g.name, id: g.name, g.emoji.map(\.e)) }
                         } else {
                             let hits = EmojiCatalog.search(query)
                             if hits.isEmpty {
                                 ContentUnavailableView.search(text: query).padding(.top, 40)
                             } else {
-                                section("\(hits.count) Match\(hits.count == 1 ? "" : "es")", id: "Results", hits)
+                                section(LN(hits.count, "{count} Match", "{count} Matches"), id: "Results", hits)
                             }
                         }
                     }
@@ -38,27 +38,27 @@ struct NoteIconPicker: View {
                     if query.isEmpty { categoryBar(proxy) }
                 }
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search emoji")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("Search emoji"))
             .onChange(of: query) { _, t in
                 // An emoji typed from the emoji keyboard picks it.
                 if !t.contains(where: \.isLetter), let last = t.last, let icon = NotesIds.validIcon(String(last)) { choose(icon) }
             }
-            .navigationTitle("Change Icon")
+            .navigationTitle(L("Change Icon"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button("Random Emoji", systemImage: "shuffle") {
+                        Button(L("Random Emoji"), systemImage: "shuffle") {
                             if let e = EmojiCatalog.groups.randomElement()?.emoji.randomElement()?.e { choose(e) }
                         }
                         if current != nil {
-                            Button("Remove Icon", systemImage: "xmark.circle", role: .destructive) { pick(nil); dismiss() }
+                            Button(L("Remove Icon"), systemImage: "xmark.circle", role: .destructive) { pick(nil); dismiss() }
                         }
                     } label: {
                         Image(systemName: "ellipsis")
                     }
-                    .accessibilityLabel("More")
+                    .accessibilityLabel(L("More"))
                 }
             }
         }
@@ -93,7 +93,7 @@ struct NoteIconPicker: View {
 
     private func categoryBar(_ proxy: ScrollViewProxy) -> some View {
         HStack(spacing: 0) {
-            let tabs = (recent.isEmpty ? [] : [("Recent", "clock")]) + EmojiCatalog.groups.map { ($0.name, $0.symbol) }
+            let tabs = (recent.isEmpty ? [] : [(L("Recent"), "clock")]) + EmojiCatalog.groups.map { ($0.name, $0.symbol) }
             ForEach(tabs, id: \.0) { t in
                 Button {
                     withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(t.0, anchor: .top) }
@@ -129,14 +129,14 @@ struct NoteMoveSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                row(title: "Top Level", depth: 0, folder: nil, selected: node.parentId == nil)
+                row(title: L("Top Level"), depth: 0, folder: nil, selected: node.parentId == nil)
                 ForEach(model.notes.moveRows(for: node, spaceId: spaceId), id: \.node.id) { item in
                     row(title: item.node.shownTitle, depth: item.depth, folder: item.node, selected: node.parentId == item.node.id)
                 }
             }
-            .navigationTitle("Move “\(node.shownTitle)”")
+            .navigationTitle(L("Move “{shownTitle}”", ["shownTitle": node.shownTitle]))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Cancel")) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
     }
@@ -156,6 +156,6 @@ struct NoteMoveSheet: View {
             }
             .padding(.leading, CGFloat(depth) * 18)
         }
-        .accessibilityLabel(selected ? "\(title), current location" : title)
+        .accessibilityLabel(selected ? L("{title}, current location", ["title": title]) : title)
     }
 }

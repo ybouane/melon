@@ -24,7 +24,7 @@ struct AgentFolderPicker: View {
         NavigationStack {
             List {
                 Section {
-                    Button { goUp() } label: { Label("Up", systemImage: "arrow.up.left") }
+                    Button { goUp() } label: { Label(L("Up"), systemImage: "arrow.up.left") }
                         .disabled(!FsPaths.hasParent(dir))
                 }
                 Section {
@@ -34,17 +34,17 @@ struct AgentFolderPicker: View {
                     if loading { ProgressView() }
                     else if let error {
                         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-                        Button("Try Again", systemImage: "arrow.clockwise") { Task { await load() } }
+                        Button(L("Try Again"), systemImage: "arrow.clockwise") { Task { await load() } }
                     }
-                    else if dirs.isEmpty { Text("No folders in here").foregroundStyle(.secondary) }
-                } header: { Text(dir.isEmpty ? "This Space's folder" : dir).textCase(nil) }
+                    else if dirs.isEmpty { Text(L("No folders in here")).foregroundStyle(.secondary) }
+                } header: { Text(dir.isEmpty ? L("This Space's folder") : dir).textCase(nil) }
             }
-            .navigationTitle("Folder")
+            .navigationTitle(L("Folder"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Use This Folder") { folder = dir; dismiss() }
+                    Button(L("Use This Folder")) { folder = dir; dismiss() }
                 }
             }
             .task(id: dir) { await load() }

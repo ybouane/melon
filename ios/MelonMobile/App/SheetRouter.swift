@@ -1,4 +1,5 @@
 import SwiftUI
+import MelonKit
 
 extension View {
     /// Presents `AppModel.sheet` from here. The root presents it while the drawer is closed, the drawer while it's open,
@@ -44,5 +45,5 @@ private struct SheetRouter: ViewModifier {
 /// "Done" for a sheet whose content is also pushed elsewhere (and so doesn't carry its own close button).
 private struct SheetDoneButton: View {
     @Environment(\.dismiss) private var dismiss
-    var body: some View { Button("Done") { dismiss() } }
+    var body: some View { Button(L("Done")) { dismiss() } }
 }

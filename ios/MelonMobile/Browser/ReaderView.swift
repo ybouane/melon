@@ -1,4 +1,5 @@
 import SwiftUI
+import MelonKit
 
 struct ReaderView: View {
     @Environment(AppModel.self) private var model
@@ -22,21 +23,21 @@ struct ReaderView: View {
                             .frame(maxWidth: .infinity)
                     }
                 } else {
-                    ContentUnavailableView("Reader Unavailable", systemImage: "doc.plaintext",
-                                           description: Text("Melon couldn't find an article on this page."))
+                    ContentUnavailableView(L("Reader Unavailable"), systemImage: "doc.plaintext",
+                                           description: Text(L("Melon couldn't find an article on this page.")))
                 }
             }
-            .navigationTitle(article?.site ?? "Reader")
+            .navigationTitle(article?.site ?? L("Reader"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } }
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
-                        Button("Larger Text", systemImage: "textformat.size.larger") { fontScale = min(1.8, fontScale + 0.1) }
-                        Button("Smaller Text", systemImage: "textformat.size.smaller") { fontScale = max(0.8, fontScale - 0.1) }
-                        Toggle("Serif", systemImage: "textformat", isOn: $serif)
+                        Button(L("Larger Text"), systemImage: "textformat.size.larger") { fontScale = min(1.8, fontScale + 0.1) }
+                        Button(L("Smaller Text"), systemImage: "textformat.size.smaller") { fontScale = max(0.8, fontScale - 0.1) }
+                        Toggle(L("Serif"), systemImage: "textformat", isOn: $serif)
                     } label: { Image(systemName: "textformat.size") }
-                    .accessibilityLabel("Text options")
+                    .accessibilityLabel(L("Text options"))
                 }
             }
         }
@@ -81,7 +82,7 @@ struct ReaderView: View {
                 case .image(let url, let alt):
                     AsyncImage(url: url) { img in img.resizable().scaledToFit() } placeholder: { Color.secondary.opacity(0.1).frame(height: 160) }
                         .clipShape(.rect(cornerRadius: 10))
-                        .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+                        .accessibilityLabel(alt.isEmpty ? L("Image") : alt)
                 }
             }
         }

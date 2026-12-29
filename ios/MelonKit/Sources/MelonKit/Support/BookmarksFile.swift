@@ -35,9 +35,9 @@ public enum BookmarksFile {
         case tooBig, unreadable, empty
         public var errorDescription: String? {
             switch self {
-            case .tooBig: return "That file is too big to be a bookmarks file."
-            case .unreadable: return "That file isn't a bookmarks file."
-            case .empty: return "No web bookmarks were found in that file."
+            case .tooBig: return L("That file is too big to be a bookmarks file.")
+            case .unreadable: return L("That file isn't a bookmarks file.")
+            case .empty: return L("No web bookmarks were found in that file.")
             }
         }
     }
@@ -87,7 +87,7 @@ public enum BookmarksFile {
         mutating func enter(_ path: [String], _ name: String) -> [String] {
             guard path.count < maxDepth else { return path }
             let n = clean(name, maxFolderName)
-            let next = path + [n.isEmpty ? "Folder" : n]
+            let next = path + [n.isEmpty ? L("Folder") : n]
             let key = next.joined(separator: "\u{1F}")
             if !folders.contains(key) {
                 guard folders.count < maxFolders else { return path }

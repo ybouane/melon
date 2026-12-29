@@ -50,9 +50,9 @@ final class AgentResumeModel {
     static func runDetail(_ r: AgentRun) -> String {
         let who = agentProviderName(r.adapter)
         switch r.state {
-        case "thinking", "running": return "\(who) · Working"
-        case "waiting": return "\(who) · Needs you"
-        case "error": return "\(who) · Failed"
+        case "thinking", "running": return L("{who} · Working", ["who": who])
+        case "waiting": return L("{who} · Needs you", ["who": who])
+        case "error": return L("{who} · Failed", ["who": who])
         default: return who
         }
     }
@@ -64,7 +64,7 @@ final class AgentResumeModel {
     static func status(_ s: EarlierSession, _ a: EarlierSession.Action) -> String {
         switch a {
         case .blocked(let short, _): return short
-        case .moveToSpace: return "Folder gone"
+        case .moveToSpace: return L("Folder gone")
         case .pick: return s.heldText ?? s.detail
         }
     }
@@ -119,7 +119,7 @@ final class AgentResumeModel {
             error = nil
         } catch {
             guard my == searchSeq else { return }
-            self.error = "Couldn't list earlier sessions: \(error.localizedDescription)"
+            self.error = L("Couldn't list earlier sessions: {localizedDescription}", ["localizedDescription": error.localizedDescription])
         }
     }
 }

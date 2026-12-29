@@ -90,6 +90,7 @@
 				A10000000000000000000006 /* Sources */,
 				A10000000000000000000005 /* Frameworks */,
 				A10000000000000000000007 /* Resources */,
+				A10000000000000000000090 /* Translations */,
 			);
 			buildRules = (
 			);
@@ -143,6 +144,14 @@
 			knownRegions = (
 				en,
 				Base,
+				fr,
+				es,
+				"pt-BR",
+				de,
+				ru,
+				"zh-Hans",
+				ja,
+				ar,
 			);
 			mainGroup = A10000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
@@ -176,6 +185,24 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A10000000000000000000090 /* Translations */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = Translations;
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/tooling/copy-translations.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A10000000000000000000006 /* Sources */ = {
@@ -251,6 +278,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = XVSWBMK947;
 				GENERATE_INFOPLIST_FILE = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Melon;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Melon uses the camera to scan the pairing code shown on your computer, and for websites you allow to use it.";
@@ -289,6 +317,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = XVSWBMK947;
 				GENERATE_INFOPLIST_FILE = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Melon;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Melon uses the camera to scan the pairing code shown on your computer, and for websites you allow to use it.";

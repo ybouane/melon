@@ -112,7 +112,7 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
         }
         isAccessibilityElement = true
         accessibilityTraits = [.allowsDirectInteraction, .updatesFrequently]
-        accessibilityLabel = "Terminal"
+        accessibilityLabel = L("Terminal")
         updateFont()
         accessory = TerminalAccessoryBar { [weak self] key in self?.accessoryKey(key) }
         terminalKeyboard = TerminalKeyboardView { [weak self] key in self?.accessoryKey(key) }
@@ -522,11 +522,11 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
                              suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard selection != nil else { return nil }
         var items: [UIMenuElement] = [
-            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copy(nil) },
-            UIAction(title: "Select All", image: UIImage(systemName: "selection.pin.in.out")) { [weak self] _ in self?.selectAll(nil) },
+            UIAction(title: L("Copy"), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copy(nil) },
+            UIAction(title: L("Select All"), image: UIImage(systemName: "selection.pin.in.out")) { [weak self] _ in self?.selectAll(nil) },
         ]
         if UIPasteboard.general.hasStrings {
-            items.append(UIAction(title: "Paste", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
+            items.append(UIAction(title: L("Paste"), image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
                 self?.clearSelection(); self?.paste(nil)
             })
         }

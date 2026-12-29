@@ -17,7 +17,7 @@ struct AgentAttachment: Identifiable, Hashable {
     enum AttachmentError: LocalizedError {
         case tooLarge(String)
         var errorDescription: String? {
-            switch self { case .tooLarge(let n): "\(n) is larger than \(AgentAttachment.maxBytes / 1024 / 1024) MB." }
+            switch self { case .tooLarge(let n): L("{n} is larger than {value} MB.", ["n": n, "value": AgentAttachment.maxBytes / 1024 / 1024]) }
         }
     }
 

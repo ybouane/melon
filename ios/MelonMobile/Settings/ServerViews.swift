@@ -11,7 +11,7 @@ struct ServerRow: View {
         LabeledContent {
             if case .notConnected = status {
                 // Nothing on the phone is using it: no connection is kept open for it (one opens when a Space needs it).
-                Text("Not in use").font(.subheadline).foregroundStyle(.tertiary)
+                Text(L("Not in use")).font(.subheadline).foregroundStyle(.tertiary)
             } else {
                 ConnectionStatusLabel(status: status, link: link, font: .subheadline)
             }
@@ -46,22 +46,22 @@ struct ServerDetailView: View {
                         .listRowInsets(EdgeInsets())
                 } else if server.needsPairing {
                     Section {
-                        NoticeCard(symbol: "qrcode.viewfinder", tint: .accentColor, title: "Pair Again",
-                                   message: "\(server.name) was paired by an older version of Melon. Create a new pairing code on it and scan it with this phone.")
+                        NoticeCard(symbol: "qrcode.viewfinder", tint: .accentColor, title: L("Pair Again"),
+                                   message: L("{name} was paired by an older version of Melon. Create a new pairing code on it and scan it with this phone.", ["name": server.name]))
                     }
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
                 Section {
-                    LabeledContent("Status") { ConnectionStatusLabel(status: status, link: link, font: .body) }
+                    LabeledContent(L("Status")) { ConnectionStatusLabel(status: status, link: link, font: .body) }
                     if let summary = RouteText.summary(link) {
-                        LabeledContent("Route") {
+                        LabeledContent(L("Route")) {
                             Text(summary).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                         }
                         .accessibilityIdentifier("server-active-route")
                     }
                     if let fp = server.fingerprint {
-                        LabeledContent("Identity") {
+                        LabeledContent(L("Identity")) {
                             Text(fp).font(.footnote.monospaced()).multilineTextAlignment(.trailing).textSelection(.enabled)
                         }
                     }
@@ -73,12 +73,12 @@ struct ServerDetailView: View {
                     Section {
                         ForEach(link.entries) { entry in RouteRow(entry: entry, link: link) }
                     } header: {
-                        Text("Routes")
+                        Text(L("Routes"))
                     } footer: {
-                        Text("The phone uses the best route that answers and moves to a better one when it becomes reachable, such as when you get home. Every route is end-to-end encrypted and checked against the server's identity.")
+                        Text(L("The phone uses the best route that answers and moves to a better one when it becomes reachable, such as when you get home. Every route is end-to-end encrypted and checked against the server's identity."))
                     }
                 } else if !server.addresses.isEmpty {
-                    Section("Addresses") {
+                    Section(L("Addresses")) {
                         ForEach(server.addresses, id: \.url) { route in
                             VStack(alignment: .leading, spacing: 2) {
                                 Label(route.url, systemImage: RouteText.symbol(route))
@@ -96,43 +96,43 @@ struct ServerDetailView: View {
                 Section {
                     if server.keyChanged || server.needsPairing {
                         NavigationLink { PairView(initialLink: nil, embedded: true) } label: {
-                            Label("Pair Again", systemImage: "qrcode.viewfinder")
+                            Label(L("Pair Again"), systemImage: "qrcode.viewfinder")
                         }
                     } else {
                         NavigationLink { UpdateAddressView(serverId: server.id, serverName: server.name) } label: {
-                            Label("Update Server Address", systemImage: "arrow.triangle.2.circlepath")
+                            Label(L("Update Server Address"), systemImage: "arrow.triangle.2.circlepath")
                         }
                         Button {
                             Task { await model.directory.reconnectAll() }
                         } label: {
-                            Label("Reconnect", systemImage: "arrow.clockwise")
+                            Label(L("Reconnect"), systemImage: "arrow.clockwise")
                         }
                     }
                 } footer: {
                     if !server.keyChanged && !server.needsPairing {
-                        Text("If the server moved (a new network, a new tunnel), scan its pairing code again or paste its address. This doesn't pair the phone again.")
+                        Text(L("If the server moved (a new network, a new tunnel), scan its pairing code again or paste its address. This doesn't pair the phone again."))
                     }
                 }
                 Section {
-                    Button("Forget Server", role: .destructive) { confirmForget = true }
+                    Button(L("Forget Server"), role: .destructive) { confirmForget = true }
                 } footer: {
-                    Text("This phone stays authorized on the server until it is removed there.")
+                    Text(L("This phone stays authorized on the server until it is removed there."))
                 }
             } else {
-                ContentUnavailableView("Server Forgotten", systemImage: "desktopcomputer")
+                ContentUnavailableView(L("Server Forgotten"), systemImage: "desktopcomputer")
             }
         }
-        .navigationTitle(server?.name ?? "Server")
+        .navigationTitle(server?.name ?? L("Server"))
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Forget \(server?.name ?? "this server")?", isPresented: $confirmForget, titleVisibility: .visible) {
-            Button("Forget", role: .destructive) {
+        .confirmationDialog(L("Forget {value}?", ["value": server?.name ?? L("this server")]), isPresented: $confirmForget, titleVisibility: .visible) {
+            Button(L("Forget"), role: .destructive) {
                 Task {
                     if !model.isDemo { await model.services?.environments.forget(environmentId: serverId) }
                     dismiss()
                 }
             }
         } message: {
-            Text("Its Spaces stop opening on this phone until you pair again.")
+            Text(L("Its Spaces stop opening on this phone until you pair again."))
         }
     }
 }
@@ -179,8 +179,8 @@ struct RouteRow: View {
 struct KeyChangedCard: View {
     var name: String
     var body: some View {
-        NoticeCard(symbol: "exclamationmark.shield.fill", tint: .orange, title: "Server Identity Changed",
-                   message: "\(name) answered with a different identity key than the one this phone paired with. The server may have been reinstalled, or something may be impersonating it. Melon stopped connecting to it. Check the server, then pair again with a new code.")
+        NoticeCard(symbol: "exclamationmark.shield.fill", tint: .orange, title: L("Server Identity Changed"),
+                   message: L("{name} answered with a different identity key than the one this phone paired with. The server may have been reinstalled, or something may be impersonating it. Melon stopped connecting to it. Check the server, then pair again with a new code.", ["name": name]))
             .accessibilityIdentifier("key-changed-warning")
     }
 }
@@ -230,18 +230,18 @@ struct UpdateAddressView: View {
                     save()
                 } denied: {
                     scanning = false
-                    error = "Allow camera access in Settings to scan, or paste the address."
+                    error = L("Allow camera access in Settings to scan, or paste the address.")
                 }
                 .aspectRatio(1, contentMode: .fit)
                 .clipShape(.rect(cornerRadius: 28, style: .continuous))
                 .padding(.horizontal, 20)
             }
-            Text("Paste the server's pairing link or its address (wss://…). The phone keeps its pairing; only the way to reach \(serverName) changes.")
+            Text(L("Paste the server's pairing link or its address (wss://…). The phone keeps its pairing; only the way to reach {serverName} changes.", ["serverName": serverName]))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
-            TextField("melon://pair… or wss://…", text: $text)
+            TextField(L("melon://pair… or wss://…"), text: $text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
@@ -255,12 +255,12 @@ struct UpdateAddressView: View {
                 Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal, 28)
             }
             HStack(spacing: 12) {
-                Button(scanning ? "Stop Scanning" : "Scan Code", systemImage: "qrcode.viewfinder") { scanning.toggle() }
+                Button(scanning ? L("Stop Scanning") : L("Scan Code"), systemImage: "qrcode.viewfinder") { scanning.toggle() }
                     .buttonStyle(.glass)
                 Button {
                     save()
                 } label: {
-                    if busy { ProgressView() } else { Text("Update") }
+                    if busy { ProgressView() } else { Text(L("Update")) }
                 }
                 .buttonStyle(.glassProminent)
                 .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || busy)
@@ -269,7 +269,7 @@ struct UpdateAddressView: View {
         }
         .padding(.top, 16)
         .animation(.smooth, value: scanning)
-        .navigationTitle("Server Address")
+        .navigationTitle(L("Server Address"))
         .navigationBarTitleDisplayMode(.inline)
     }
 

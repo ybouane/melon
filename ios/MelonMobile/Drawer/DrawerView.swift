@@ -175,7 +175,7 @@ struct DrawerPanel: View {
                         }
                     }
             )
-            .accessibilityLabel("Close Spaces")
+            .accessibilityLabel(L("Close Spaces"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { model.isDrawerPresented = false }
     }
@@ -268,19 +268,19 @@ struct SpacePage: View {
             VStack(alignment: .leading, spacing: 10) {
                 PadSpaceHeader(spaceId: spaceId)
                 if !pinned.isEmpty {
-                    DrawerSection(title: "Pinned") { ForEach(pinned) { PhoneTabRow(tab: $0, isPrivate: false) } }
+                    DrawerSection(title: L("Pinned")) { ForEach(pinned) { PhoneTabRow(tab: $0, isPrivate: false) } }
                 }
-                DrawerSection(title: "Tabs") {
+                DrawerSection(title: L("Tabs")) {
                     NewTabRow(spaceId: spaceId)
                     ForEach(recent) { PhoneTabRow(tab: $0, isPrivate: isPrivate) }
                 }
                 if isPrivate {
-                    Text("Not saved, synced or added to history. Closing Private Browsing clears its cookies and website data.")
+                    Text(L("Not saved, synced or added to history. Closing Private Browsing clears its cookies and website data."))
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 10)
-                    Button(role: .destructive) { model.exitPrivate() } label: { Text("Close Private Browsing").font(.subheadline.weight(.semibold)) }
+                    Button(role: .destructive) { model.exitPrivate() } label: { Text(L("Close Private Browsing")).font(.subheadline.weight(.semibold)) }
                         .buttonStyle(.glass).padding(.horizontal, 10)
                 } else if !model.phone.archive.isEmpty {
-                    Button { model.sheet = .archive } label: { Label("Archive", systemImage: "archivebox").font(.subheadline) }
+                    Button { model.sheet = .archive } label: { Label(L("Archive"), systemImage: "archivebox").font(.subheadline) }
                         .buttonStyle(.plain).foregroundStyle(.secondary).padding(.horizontal, 10)
                 }
             }
@@ -296,7 +296,7 @@ struct SpacePage: View {
         VStack(alignment: .leading, spacing: 12) {
             SpaceHeader(spaceId: spaceId)
             HStack(spacing: 10) {
-                Text(count == 0 ? "TABS" : "TABS · \(count)")
+                Text(count == 0 ? L("TABS") : L("TABS · {count}", ["count": count]))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .tracking(0.6)
@@ -304,7 +304,7 @@ struct SpacePage: View {
                 Spacer(minLength: 0)
                 if showsArchive {
                     Button { model.sheet = .archive } label: {
-                        Label("Archive", systemImage: "archivebox").font(.subheadline)
+                        Label(L("Archive"), systemImage: "archivebox").font(.subheadline)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
@@ -313,7 +313,7 @@ struct SpacePage: View {
                     model.isDrawerPresented = false
                     model.newTabPanel(in: spaceId)
                 } label: {
-                    Label("New Tab", systemImage: "plus")
+                    Label(L("New Tab"), systemImage: "plus")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 12)
                         .frame(minHeight: 34)
@@ -338,16 +338,16 @@ struct SpacePage: View {
             pageBar(count: recent.count, showsArchive: false)
             TabCarousel(tabs: recent, isPrivate: true) {
             HStack(alignment: .center, spacing: 12) {
-                Text("Not saved, synced or added to history. Closing Private Browsing clears its cookies and website data.")
+                Text(L("Not saved, synced or added to history. Closing Private Browsing clears its cookies and website data."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Button(role: .destructive) { model.exitPrivate(); model.isDrawerPresented = false } label: {
-                    Text("Close All").font(.subheadline.weight(.semibold))
+                    Text(L("Close All")).font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.glass)
-                .accessibilityLabel("Close Private Browsing")
+                .accessibilityLabel(L("Close Private Browsing"))
             }
             .padding(.horizontal, 6)
             }
@@ -362,11 +362,11 @@ struct SpacePage: View {
             SyncedFavoritesStrip(tabs: s.favorites, reorder: drag)
         }
         if !s.pinned.isEmpty {
-            DrawerSection(title: "Pinned") {
+            DrawerSection(title: L("Pinned")) {
                 rows(s.pinned, depth: 0, group: .pinned(folderId: nil))
             }
         }
-        DrawerSection(title: "Tabs") {
+        DrawerSection(title: L("Tabs")) {
             rows(s.tabs, depth: 0, group: .today)
             NewTabRow(spaceId: spaceId)
         }
@@ -418,7 +418,7 @@ struct SpaceHeader: View {
                 // A synced Space's name opens its settings (where it runs, its connection, who may open it).
                 Button { model.sheet = .spaceSettings(spaceId) } label: { titleBlock.contentShape(.rect) }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Opens Space Settings")
+                    .accessibilityHint(L("Opens Space Settings"))
             } else {
                 titleBlock
             }
@@ -465,16 +465,16 @@ struct SpaceMenu: View {
     var body: some View {
         Menu {
             Section {
-                Button("New Tab", systemImage: "plus") {
+                Button(L("New Tab"), systemImage: "plus") {
                     model.isDrawerPresented = false
                     model.newTabPanel(in: spaceId)
                 }
                 if model.spaceHasTools(spaceId) {
-                    Button("New Terminal", systemImage: ToolKind.terminal.symbol) { model.openNewTool(.terminal, in: spaceId) }
-                    Button("New Agent Session", systemImage: ToolKind.agents.symbol) { model.openNewTool(.agents, in: spaceId) }
+                    Button(L("New Terminal"), systemImage: ToolKind.terminal.symbol) { model.openNewTool(.terminal, in: spaceId) }
+                    Button(L("New Agent Session"), systemImage: ToolKind.agents.symbol) { model.openNewTool(.agents, in: spaceId) }
                 }
                 if model.spaceHasNotes(spaceId) {
-                    Button("Notes", systemImage: ToolKind.notes.symbol) { model.openNotes(in: spaceId) }
+                    Button(L("Notes"), systemImage: ToolKind.notes.symbol) { model.openNotes(in: spaceId) }
                 }
                 if let title = model.drawerConnectTitle(for: spaceId) {
                     Button(title, systemImage: "arrow.clockwise") { model.reconnect(spaceId: spaceId) }
@@ -482,28 +482,28 @@ struct SpaceMenu: View {
             }
             Section {
                 if model.isPrivateActive {
-                    Button("Close Private Browsing", systemImage: "eye.slash") { model.exitPrivate(); model.isDrawerPresented = false }
+                    Button(L("Close Private Browsing"), systemImage: "eye.slash") { model.exitPrivate(); model.isDrawerPresented = false }
                 } else {
-                    Button("Private Browsing", systemImage: "eye.slash") { model.enterPrivate(); model.isDrawerPresented = false }
+                    Button(L("Private Browsing"), systemImage: "eye.slash") { model.enterPrivate(); model.isDrawerPresented = false }
                 }
             }
             Section {
-                Button("History", systemImage: "clock") { model.sheet = .history }
-                Button("Favorites", systemImage: "star") { model.sheet = .favorites }
-                Button("Downloads", systemImage: "arrow.down.circle") { model.sheet = .downloads }
-                Button("Archive", systemImage: "archivebox") { model.sheet = .archive }
+                Button(L("History"), systemImage: "clock") { model.sheet = .history }
+                Button(L("Favorites"), systemImage: "star") { model.sheet = .favorites }
+                Button(L("Downloads"), systemImage: "arrow.down.circle") { model.sheet = .downloads }
+                Button(L("Archive"), systemImage: "archivebox") { model.sheet = .archive }
             }
             if spaceId == AppModel.phoneSpaceId, model.phone.tabs.contains(where: { !$0.pinned }) {
                 Section {
-                    Button("Close All Tabs", systemImage: "xmark.square", role: .destructive) { model.closeAllPhoneTabs() }
+                    Button(L("Close All Tabs"), systemImage: "xmark.square", role: .destructive) { model.closeAllPhoneTabs() }
                 }
             }
             Section {
                 if model.directory.space(id: spaceId) != nil {
-                    Button("Space Settings…", systemImage: "slider.horizontal.3") { model.sheet = .spaceSettings(spaceId) }
+                    Button(L("Space Settings…"), systemImage: "slider.horizontal.3") { model.sheet = .spaceSettings(spaceId) }
                 }
                 signInItem
-                Button("Settings…", systemImage: "gearshape") { model.sheet = .settings }
+                Button(L(L("Settings…")), systemImage: "gearshape") { model.sheet = .settings }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -512,16 +512,16 @@ struct SpaceMenu: View {
                 .contentShape(.circle)
         }
         .modifier(SpaceMenuStyle(flat: model.padLayout))
-        .accessibilityLabel("\(model.name(for: spaceId)) options")
+        .accessibilityLabel(L("{value} options", ["value": model.name(for: spaceId)]))
     }
 
     /// Only while there's something to do (signed in: the account lives in Settings).
     @ViewBuilder private var signInItem: some View {
         switch model.services?.account.state {
         case .awaitingCode(let email):
-            Button { model.sheet = .account } label: { Label("Enter the code sent to \(email)", systemImage: "envelope.badge") }
+            Button { model.sheet = .account } label: { Label(L("Enter the code sent to {email}", ["email": email]), systemImage: "envelope.badge") }
         case .signedOut:
-            Button { model.sheet = .account } label: { Label("Sign In to Melon", systemImage: "person.crop.circle") }
+            Button { model.sheet = .account } label: { Label(L("Sign In to Melon"), systemImage: "person.crop.circle") }
         default:
             EmptyView()
         }
@@ -629,7 +629,7 @@ private struct SyncedTabRow: View {
         .buttonStyle(.plain)
         .sidebarDragSource()
         .contextMenu { SyncedTabMenu(tab: tab) }
-        .accessibilityHint(tab.isPhoneOnly ? "Opened on this \(ThisDevice.noun), not synced" : "")
+        .accessibilityHint(tab.isPhoneOnly ? (ThisDevice.isPad ? L("Opened on this iPad, not synced") : L("Opened on this phone, not synced")) : "")
     }
 
     private var isSelected: Bool { model.isShowing(tabId: tab.id) }
@@ -645,12 +645,12 @@ struct SyncedTabMenu: View {
     var body: some View {
         if let url = tab.webURL {
             ShareLink(item: url)
-            Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+            Button(L("Copy Link"), systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
             PlacementMenu(tab: tab)
             EverywhereToggle(tab: tab)
-            Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(.synced(tab.id)) }
+            Button(L("Close Tab"), systemImage: "xmark", role: .destructive) { model.close(.synced(tab.id)) }
         } else {
-            Button("Close Tab", systemImage: "xmark", role: .destructive) { model.closeSyncedTool(tab) }
+            Button(L("Close Tab"), systemImage: "xmark", role: .destructive) { model.closeSyncedTool(tab) }
         }
     }
 }
@@ -677,8 +677,8 @@ private struct SplitRow: View {
         }
         .buttonStyle(.plain)
         .sidebarDragSource()
-        .accessibilityLabel("Split view: \(leaves.map(model.shownTitle).joined(separator: ", "))")
-        .accessibilityHint("Choose which view to open")
+        .accessibilityLabel(L("Split view: {value}", ["value": leaves.map(model.shownTitle).joined(separator: ", ")]))
+        .accessibilityHint(L("Choose which view to open"))
         .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             SplitPicker(leaves: leaves) { leaf in
                 isPresented = false
@@ -702,7 +702,7 @@ struct SplitPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Select a view")
+            Text(L("Select a view"))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
@@ -746,8 +746,8 @@ private struct FolderRow: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Folder \(folder.name), \(count == 1 ? "1 item" : "\(count) items")")
-        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+        .accessibilityLabel(LN(count, "Folder {name}, 1 item", "Folder {name}, {count} items", ["name": folder.name]))
+        .accessibilityValue(collapsed ? L("Collapsed") : L("Expanded"))
     }
 }
 
@@ -760,7 +760,7 @@ private struct NewTabRow: View {
             model.isDrawerPresented = false
             model.newTabPanel(in: spaceId)
         } label: {
-            RowChrome(title: "New Tab", selected: false) {
+            RowChrome(title: L("New Tab"), selected: false) {
                 Image(systemName: "plus").font(.body.weight(.medium))
             } trailing: { EmptyView() }
             .foregroundStyle(.secondary)
@@ -779,7 +779,7 @@ private func closeButton(_ action: @escaping () -> Void) -> some View {
             .contentShape(.rect)
     }
     .buttonStyle(.plain)
-    .accessibilityLabel("Close tab")
+    .accessibilityLabel(L("Close tab"))
 }
 
 // MARK: - Pinned chips and synced favorites
@@ -853,13 +853,13 @@ private struct PlacementMenu: View {
 
     var body: some View {
         if tab.pinned || tab.listPinned || tab.folderId != nil {
-            Button("Unpin", systemImage: "pin.slash") { Haptics.tap(); model.directory.setPlacement(id: tab.id, .today) }
+            Button(L("Unpin"), systemImage: "pin.slash") { Haptics.tap(); model.directory.setPlacement(id: tab.id, .today) }
         }
         if !tab.listPinned || tab.pinned {
-            Button("Pin", systemImage: "pin") { Haptics.tap(); model.directory.setPlacement(id: tab.id, .pinned) }
+            Button(L("Pin"), systemImage: "pin") { Haptics.tap(); model.directory.setPlacement(id: tab.id, .pinned) }
         }
         if !(tab.pinned && !tab.listPinned) {
-            Button("Add to Favorites", systemImage: "star") { Haptics.tap(); model.directory.setPlacement(id: tab.id, .favorite) }
+            Button(L("Add to Favorites"), systemImage: "star") { Haptics.tap(); model.directory.setPlacement(id: tab.id, .favorite) }
         }
     }
 }
@@ -870,7 +870,7 @@ private struct EverywhereToggle: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Button(tab.isEverywhere ? "Show in This Space Only" : "Add to Favorites in All Spaces",
+        Button(tab.isEverywhere ? L("Show in This Space Only") : L("Add to Favorites in All Spaces"),
                systemImage: tab.isEverywhere ? "star.slash" : "star") {
             model.directory.setEverywhere(id: tab.id, !tab.isEverywhere)
         }
@@ -1125,7 +1125,7 @@ private struct UndoCloseToast: View {
                 .frame(width: 28, height: 28)
                 .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
-                Text("Tab Closed").font(.subheadline.weight(.semibold))
+                Text(L("Tab Closed")).font(.subheadline.weight(.semibold))
                 Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -1133,7 +1133,7 @@ private struct UndoCloseToast: View {
                 Haptics.success()
                 withAnimation(.spring(duration: 0.55, bounce: 0.2)) { model.undoClose() }
             } label: {
-                Label("Undo", systemImage: "arrow.uturn.backward")
+                Label(L("Undo"), systemImage: "arrow.uturn.backward")
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 14)
                     .frame(minHeight: 36)
@@ -1141,7 +1141,7 @@ private struct UndoCloseToast: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.tint(model.theme(for: c.isPrivate ? AppModel.privateSpaceId : AppModel.phoneSpaceId).accent.opacity(0.35)).interactive(),
                          in: .capsule)
-            .accessibilityLabel("Undo Close Tab")
+            .accessibilityLabel(L("Undo Close Tab"))
             .accessibilityIdentifier("undo-close")
         }
         .padding(.leading, 10)

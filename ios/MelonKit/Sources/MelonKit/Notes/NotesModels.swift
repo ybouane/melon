@@ -37,7 +37,7 @@ public struct NoteNode: Codable, Hashable, Sendable, Identifiable {
     /// The title as the tree shows it.
     public var shownTitle: String {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? "Untitled" : t
+        return t.isEmpty ? L("Untitled") : t
     }
 
     /// From a record's (opened) data; `id` is the record id (the data's own `id` is advisory).

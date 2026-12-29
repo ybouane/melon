@@ -42,7 +42,7 @@ struct AgentNewSession {
     /// Starts the session: uploads the attachments, then `agents.start`. Returns the run's id and remembers the choice.
     func start(_ text: String, attachments: [AgentAttachment], folder: String, thinking: Bool, ctx: ToolContext) async throws
         -> (id: String, model: String, effort: String) {
-        guard let modelId else { throw MelonKitError.server(code: "agent", message: "No model to start with.") }
+        guard let modelId else { throw MelonKitError.server(code: "agent", message: L("No model to start with.")) }
         let caps = self.caps
         let level = effort
         let provider = catalog.provider(of: modelId)?.id
@@ -53,7 +53,7 @@ struct AgentNewSession {
             "spaceId": .string(ctx.spaceId), "model": .string(modelId),
             "request": ["cwd": .string(folder.isEmpty ? "." : folder), "prompt": .string(message), "extra": .object(extra)],
         ])
-        guard let id = run["id"]?.string else { throw MelonKitError.server(code: "agent", message: "The agent didn't start.") }
+        guard let id = run["id"]?.string else { throw MelonKitError.server(code: "agent", message: L("The agent didn't start.")) }
         if let provider { catalog.phone.note(provider: provider, model: modelId, effort: level) }
         return (id, modelId, level)
     }

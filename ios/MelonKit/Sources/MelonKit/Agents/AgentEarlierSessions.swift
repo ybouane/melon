@@ -61,11 +61,11 @@ public struct EarlierSession: Codable, Hashable, Sendable, Identifiable {
     }
 
     public var action: Action {
-        if let openIn { return .blocked(short: "Open in \(openIn)", reason: "Already open in \(openIn). Carry it on there.") }
+        if let openIn { return .blocked(short: L("Open in {openIn}", ["openIn": openIn]), reason: L("Already open in {openIn}. Carry it on there.", ["openIn": openIn])) }
         if missing == true {
             let f = folder ?? cwd
             if provider == "codex" { return .moveToSpace(folder: f) }
-            return .blocked(short: "Folder gone", reason: "\(f) no longer exists, and Claude Code can only carry on a session in the folder it ran in.")
+            return .blocked(short: L("Folder gone"), reason: L("{f} no longer exists, and Claude Code can only carry on a session in the folder it ran in.", ["f": f]))
         }
         return .pick
     }
@@ -114,7 +114,7 @@ public extension RemoteSession {
         var p: [String: JSON] = ["spaceId": .string(spaceId), "provider": .string(s.provider), "sessionId": .string(s.sessionId)]
         if inSpaceFolder { p["inSpaceFolder"] = .bool(true) }
         let r = try await call("agents.importSession", .object(p))
-        guard let id = r["runId"]?.string else { throw MelonKitError.server(code: "agent", message: "That session couldn't be opened.") }
+        guard let id = r["runId"]?.string else { throw MelonKitError.server(code: "agent", message: L("That session couldn't be opened.")) }
         return id
     }
 }

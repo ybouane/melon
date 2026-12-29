@@ -14,7 +14,7 @@ struct PageOptionsSheet: View {
             if let page = model.currentPage {
                 content(page)
             } else {
-                ContentUnavailableView("No page", systemImage: "globe")
+                ContentUnavailableView(L("No page"), systemImage: "globe")
             }
         }
         .presentationDetents([.medium, .large])
@@ -31,19 +31,19 @@ struct PageOptionsSheet: View {
                 if isWeb { displayGroup(page) }
                 if isWeb {
                     NavigationLink { SiteSettingsView(page: page) } label: {
-                        row("gearshape", "Site Settings", trailing: AnyView(Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)))
+                        row("gearshape", L("Site Settings"), trailing: AnyView(Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)))
                     }
                     .buttonStyle(.plain)
                     .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 16, style: .continuous))
                 }
                 group {
-                    action("plus", "New Tab") { model.newTabPanel() }
-                    if !page.ref.isPrivate { action("eye.slash", "New Private Tab") { model.enterPrivate() } }
-                    action("arrow.down.circle", "Downloads") { model.downloads.markSeen(); model.sheet = .downloads }
-                    action("clock", "History") { model.sheet = .history }
+                    action("plus", L("New Tab")) { model.newTabPanel() }
+                    if !page.ref.isPrivate { action("eye.slash", L("New Private Tab")) { model.enterPrivate() } }
+                    action("arrow.down.circle", L("Downloads")) { model.downloads.markSeen(); model.sheet = .downloads }
+                    action("clock", L("History")) { model.sheet = .history }
                 }
                 Button(role: .destructive) { dismiss(); model.close(page.ref) } label: {
-                    Label("Close Tab", systemImage: "xmark").frame(maxWidth: .infinity).padding(.vertical, 14)
+                    Label(L("Close Tab"), systemImage: "xmark").frame(maxWidth: .infinity).padding(.vertical, 14)
                 }
                 .buttonStyle(.plain).foregroundStyle(.red)
                 .background(.quaternary.opacity(0.55), in: .rect(cornerRadius: 16, style: .continuous))
@@ -57,22 +57,22 @@ struct PageOptionsSheet: View {
 
     private func addressRow(_ page: WebPage) -> some View {
         HStack(spacing: 4) {
-            circleButton("chevron.backward", "Back", disabled: !page.canGoBack) { page.goBack() }
-            circleButton("chevron.forward", "Forward", disabled: !page.canGoForward) { page.goForward() }
-            Text(page.displayHost.isEmpty ? "New Tab" : page.displayHost)
+            circleButton("chevron.backward", L("Back"), disabled: !page.canGoBack) { page.goBack() }
+            circleButton("chevron.forward", L("Forward"), disabled: !page.canGoForward) { page.goForward() }
+            Text(page.displayHost.isEmpty ? L("New Tab") : page.displayHost)
                 .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity)
             if let url = page.url {
-                circleButton(copied ? "checkmark" : "link", "Copy Link") {
+                circleButton(copied ? "checkmark" : "link", L("Copy Link")) {
                     UIPasteboard.general.url = url
                     Haptics.success()
                     withAnimation { copied = true }
                 }
             }
             if page.isLoading {
-                circleButton("xmark", "Stop") { page.stop() }
+                circleButton("xmark", L("Stop")) { page.stop() }
             } else {
-                circleButton("arrow.clockwise", "Reload") { page.reload(); dismiss() }
+                circleButton("arrow.clockwise", L("Reload")) { page.reload(); dismiss() }
             }
         }
         .padding(.horizontal, 6).frame(height: 52)
@@ -81,21 +81,21 @@ struct PageOptionsSheet: View {
 
     private func tiles(_ page: WebPage, _ url: URL) -> some View {
         HStack(spacing: 10) {
-            tile("doc.text.magnifyingglass", "Find on Page") {
+            tile("doc.text.magnifyingglass", L("Find on Page")) {
                 dismiss()
                 // The find bar comes up once the sheet is gone (it attaches to the page, under the sheet otherwise).
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { page.webView.findInteraction?.presentFindNavigator(showingReplace: false) }
             }
-            tile("doc.plaintext", "Reader") { model.sheet = .reader }
+            tile("doc.plaintext", L("Reader")) { model.sheet = .reader }
             if !page.ref.isPrivate {
                 let fav = model.phone.isFavorite(url.absoluteString)
-                tile(fav ? "star.fill" : "star", fav ? "Favorite" : "Favorite") {
+                tile(fav ? "star.fill" : "star", fav ? L("Favorite") : L("Favorite")) {
                     model.phone.toggleFavorite(url: url.absoluteString, title: page.title)
                     Haptics.success()
                 }
             }
             ShareLink(item: url, subject: Text(page.title)) {
-                tileLabel("square.and.arrow.up", "Share")
+                tileLabel("square.and.arrow.up", L("Share"))
             }
             .buttonStyle(.plain)
         }
@@ -105,19 +105,19 @@ struct PageOptionsSheet: View {
         group {
             HStack(spacing: 12) {
                 Image(systemName: "textformat.size").frame(width: 26)
-                Text("Page Zoom")
+                Text(L("Page Zoom"))
                 Spacer()
                 HStack(spacing: 0) {
                     Button { page.zoomOut() } label: { Image(systemName: "minus").frame(width: 48, height: 40).contentShape(Rectangle()) }
                         .disabled(page.zoom <= SiteSettings.zoomSteps.first! + 0.001)
-                        .accessibilityLabel("Zoom out")
+                        .accessibilityLabel(L("Zoom out"))
                     Button { page.setZoom(1) } label: {
                         Text("\(Int((page.zoom * 100).rounded()))%").font(.callout.monospacedDigit()).frame(minWidth: 54, minHeight: 40).contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Reset zoom")
+                    .accessibilityLabel(L("Reset zoom"))
                     Button { page.zoomIn() } label: { Image(systemName: "plus").frame(width: 48, height: 40).contentShape(Rectangle()) }
                         .disabled(page.zoom >= SiteSettings.zoomSteps.last! - 0.001)
-                        .accessibilityLabel("Zoom in")
+                        .accessibilityLabel(L("Zoom in"))
                 }
                 .buttonStyle(.plain)
                 .background(.quaternary.opacity(0.8), in: .rect(cornerRadius: 10, style: .continuous))
@@ -125,7 +125,7 @@ struct PageOptionsSheet: View {
             .padding(.horizontal, 14).padding(.vertical, 8)
             .accessibilityElement(children: .contain)
             .accessibilityValue("\(Int((page.zoom * 100).rounded())) percent")
-            action(page.desktopSite ? "iphone" : "desktopcomputer", page.desktopSite ? "Request Mobile Site" : "Request Desktop Site") {
+            action(page.desktopSite ? "iphone" : "desktopcomputer", page.desktopSite ? L("Request Mobile Site") : L("Request Desktop Site")) {
                 page.setDesktopSite(!page.desktopSite)
                 dismiss()
             }
@@ -186,13 +186,13 @@ struct SiteSettingsView: View {
         let host = SiteSettings.key(page.url) ?? page.displayHost
         Form {
             Section {
-                LabeledContent("Page Zoom") {
+                LabeledContent(L("Page Zoom")) {
                     Stepper("\(Int((page.zoom * 100).rounded()))%", onIncrement: { page.zoomIn() }, onDecrement: { page.zoomOut() })
                         .fixedSize()
                 }
-                Toggle("Request Desktop Site", isOn: Binding(get: { page.desktopSite }, set: { page.setDesktopSite($0) }))
+                Toggle(L("Request Desktop Site"), isOn: Binding(get: { page.desktopSite }, set: { page.setDesktopSite($0) }))
             } footer: {
-                Text("Melon remembers these for every page of \(host).")
+                Text(L("Melon remembers these for every page of {host}.", ["host": host]))
             }
             Section {
                 ForEach(SitePermission.allCases, id: \.self) { p in
@@ -200,25 +200,25 @@ struct SiteSettingsView: View {
                         get: { SiteSettings.shared.permission(p, for: page.url).map { $0 ? 1 : 0 } ?? -1 },
                         set: { SiteSettings.shared.setPermission(p, $0 < 0 ? nil : $0 == 1, for: page.url) }
                     )) {
-                        Text("Ask").tag(-1); Text("Allow").tag(1); Text("Don't Allow").tag(0)
+                        Text(L("Ask")).tag(-1); Text(L("Allow")).tag(1); Text(L("Don't Allow")).tag(0)
                     } label: { Label(p.title, systemImage: p.symbol) }
                 }
             } header: {
-                Text("Permissions")
+                Text(L("Permissions"))
             } footer: {
-                Text("What \(host) may use: Melon asks once and remembers. Allowing location, notifications or the clipboard still goes through iOS's own switches and Paste prompt.")
+                Text(L("What {host} may use: Melon asks once and remembers. Allowing location, notifications or the clipboard still goes through iOS's own switches and Paste prompt.", ["host": host]))
             }
             Section {
-                Button("Reset to Default") {
+                Button(L("Reset to Default")) {
                     SiteSettings.shared.reset(page.url)
                     page.setZoom(1)
                     if page.desktopSite { page.setDesktopSite(false) }
                 }
                 .disabled(SiteSettings.shared.setting(for: page.url).isEmpty)
-                Button(cleared ? "Website Data Cleared" : "Clear Website Data", role: .destructive) { Task { await clearData(host) } }
+                Button(cleared ? L("Website Data Cleared") : L("Clear Website Data"), role: .destructive) { Task { await clearData(host) } }
                     .disabled(clearing || cleared)
             } footer: {
-                Text("Clearing signs you out of \(host) on this phone and removes what it stored (cookies, caches, local data).")
+                Text(L("Clearing signs you out of {host} on this phone and removes what it stored (cookies, caches, local data).", ["host": host]))
             }
         }
         .navigationTitle(host)

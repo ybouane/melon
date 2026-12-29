@@ -22,7 +22,7 @@ enum ServerList {
 
     /// An address of a server nobody has connected to yet: what kind it is and where it came from.
     static func sourceText(_ r: MelonKit.Route) -> String {
-        let kind = r.kind == .tunnel ? "Internet tunnel" : "Direct, \(RouteText.name(r).lowercased())"
+        let kind = r.kind == .tunnel ? L("Internet tunnel") : "Direct, \(RouteText.name(r).lowercased())"
         return "\(kind), \(RouteText.source(r))"
     }
 }

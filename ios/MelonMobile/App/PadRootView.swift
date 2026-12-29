@@ -48,7 +48,7 @@ struct PadRootView: View {
                     Color.black.opacity(0.28).ignoresSafeArea()
                         .onTapGesture { withAnimation { model.padDismissSidebarOverlay() } }
                         .transition(.opacity)
-                        .accessibilityLabel("Close sidebar")
+                        .accessibilityLabel(L("Close sidebar"))
                         .accessibilityAddTraits(.isButton)
                     PadSidebar(theme: theme, floating: true)
                         .frame(width: min(model.padSidebarWidth + 20, geo.size.width - 60))
@@ -102,7 +102,7 @@ struct PadRootView: View {
                     }
             )
             .onTapGesture(count: 2) { model.padSidebarWidth = AppModel.padSidebarDefaultWidth }
-            .accessibilityLabel("Resize sidebar")
+            .accessibilityLabel(L("Resize sidebar"))
             .accessibilityAdjustableAction { direction in
                 model.padSidebarWidth = min(AppModel.padSidebarMaxWidth, max(AppModel.padSidebarMinWidth, model.padSidebarWidth + (direction == .increment ? 30 : -30)))
             }
@@ -149,7 +149,7 @@ private struct PadSidebar: View {
             HStack {
                 Spacer()
                 Button { model.showDrawer() } label: {
-                    Image(systemName: "sidebar.left")
+                    Image(systemName: "sidebar.leading")
                         .font(.body.weight(.regular))
                         .foregroundStyle(.secondary)
                         .frame(width: 40, height: 36)
@@ -157,7 +157,7 @@ private struct PadSidebar: View {
                 }
                 .buttonStyle(.plain)
                 .hoverEffect(.highlight)
-                .accessibilityLabel(model.padPeek ? "Pin sidebar" : "Hide sidebar")
+                .accessibilityLabel(model.padPeek ? L("Pin sidebar") : L("Hide sidebar"))
                 .padding(.trailing, 6)
             }
             .padding(.top, 4)
@@ -182,7 +182,7 @@ private struct PadSidebar: View {
         .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in dismissKeyboard() })
         .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Sidebar")
+        .accessibilityLabel(L("Sidebar"))
     }
 }
 
@@ -253,7 +253,7 @@ private struct PadContent: View {
                     .onEnded { _ in fractionAtDragStart = nil }
             )
             .onTapGesture(count: 2) { withAnimation { fraction = 0.5 } }
-            .accessibilityLabel("Resize panes")
+            .accessibilityLabel(L("Resize panes"))
             .accessibilityAdjustableAction { d in fraction = min(0.75, max(0.25, fraction + (d == .increment ? 0.05 : -0.05))) }
     }
 
@@ -279,7 +279,7 @@ private struct PadContent: View {
                 if split, !focused {
                     // A tap (not a scroll or a link) makes this the focused pane.
                     Color.black.opacity(0.001).contentShape(.rect).onTapGesture { model.focusOtherPane() }
-                        .accessibilityLabel("Focus this pane").accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(L("Focus this pane")).accessibilityAddTraits(.isButton)
                 }
             }
         }
@@ -291,9 +291,9 @@ private struct PadContent: View {
 
     private var emptyPane: some View {
         ContentUnavailableView {
-            Label("Empty pane", systemImage: "rectangle.dashed")
+            Label(L("Empty pane"), systemImage: "rectangle.dashed")
         } description: {
-            Text("Tap this pane, then choose a tab in the sidebar or search.")
+            Text(L("Tap this pane, then choose a tab in the sidebar or search."))
         }
     }
 
@@ -308,7 +308,7 @@ private struct PadContent: View {
             }
             .buttonStyle(.plain)
             .hoverEffect(.highlight)
-            .accessibilityLabel("Close split view")
+            .accessibilityLabel(L("Close split view"))
         }
         .padding(.horizontal, 12)
         .frame(height: 28)
@@ -333,9 +333,9 @@ private struct PadContent: View {
     private func paneTitle(_ route: Route?) -> String {
         switch route {
         case .web(let ref)?: let t = model.title(for: ref); return t.isEmpty ? (model.page(for: ref).displayHost) : t
-        case .tool(let id)?: return model.directory.tab(id: id).map { model.shownTitle($0) } ?? "Tab"
-        case .notes?: return "Notes"
-        case nil: return "New Tab"
+        case .tool(let id)?: return model.directory.tab(id: id).map { model.shownTitle($0) } ?? L("Tab")
+        case .notes?: return L("Notes")
+        case nil: return L("New Tab")
         }
     }
 }
@@ -351,12 +351,12 @@ private struct PadToolbar: View {
     var body: some View {
         HStack(spacing: 2) {
             if !model.padSidebarVisible {
-                button("sidebar.left", "Show sidebar") { model.showDrawer() }
+                button("sidebar.leading", L("Show sidebar")) { model.showDrawer() }
             }
             if let page {
-                button("chevron.backward", "Back", enabled: page.canGoBack) { page.goBack() }
-                button("chevron.forward", "Forward", enabled: page.canGoForward) { page.goForward() }
-                button(page.isLoading ? "xmark" : "arrow.clockwise", page.isLoading ? "Stop" : "Reload") {
+                button("chevron.backward", L("Back"), enabled: page.canGoBack) { page.goBack() }
+                button("chevron.forward", L("Forward"), enabled: page.canGoForward) { page.goForward() }
+                button(page.isLoading ? "xmark" : "arrow.clockwise", page.isLoading ? L("Stop") : L("Reload")) {
                     page.isLoading ? page.stop() : page.reload()
                 }
             }
@@ -367,18 +367,18 @@ private struct PadToolbar: View {
             .padding(.horizontal, 8)
             if let page, let url = page.url {
                 ShareLink(item: url) { glyph("square.and.arrow.up") }
-                    .buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel("Share")
+                    .buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel(L("Share"))
                 // A popover under the button, as on the Mac (a sheet on a screen this size is far from the finger).
-                button("slider.horizontal.3", "Page options") { showOptions = true }
+                button("slider.horizontal.3", L("Page options")) { showOptions = true }
                     .popover(isPresented: $showOptions, arrowEdge: .top) {
                         PageOptionsSheet().environment(model)
                             .frame(minWidth: 380, idealWidth: 400, minHeight: 520, idealHeight: 620)
                     }
             }
-            button(model.padSplitOn ? "rectangle.split.2x1.fill" : "rectangle.split.2x1", model.padSplitOn ? "Close split view" : "Split view") {
+            button(model.padSplitOn ? "rectangle.split.2x1.fill" : "rectangle.split.2x1", model.padSplitOn ? L("Close split view") : L("Split view")) {
                 model.togglePadSplit()
             }
-            button("plus", "New tab") { model.newTabPanel() }
+            button("plus", L("New tab")) { model.newTabPanel() }
         }
         .padding(.horizontal, 8)
         .frame(height: 48)
@@ -387,8 +387,8 @@ private struct PadToolbar: View {
 
     private var toolName: String? {
         switch model.route {
-        case .tool(let id)?: return model.directory.tab(id: id).map { model.shownTitle($0) } ?? "Tool"
-        case .notes?: return "Notes"
+        case .tool(let id)?: return model.directory.tab(id: id).map { model.shownTitle($0) } ?? L("Tool")
+        case .notes?: return L("Notes")
         default: return nil
         }
     }
@@ -427,7 +427,7 @@ private struct PadToolbar: View {
                 } else if page?.url?.scheme == "https" {
                     Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary)
                 }
-                Text(host.isEmpty ? "Search or enter address" : host)
+                Text(host.isEmpty ? L("Search or enter address") : host)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
                     .truncationMode(.address(page?.url, whole: page?.blockedHostLocalURL != nil))
@@ -444,8 +444,8 @@ private struct PadToolbar: View {
                 }
         }
         .hoverEffect(.highlight)
-        .accessibilityLabel("Address, \(host.isEmpty ? "empty" : host)")
-        .accessibilityHint("Double-tap to search or enter an address")
+        .accessibilityLabel(L("Address, {value}", ["value": host.isEmpty ? "empty" : host]))
+        .accessibilityHint(L("Double-tap to search or enter an address"))
     }
 }
 

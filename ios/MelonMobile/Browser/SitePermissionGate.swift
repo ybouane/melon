@@ -1,4 +1,5 @@
 import Foundation
+import MelonKit
 
 // What Melon asks about a website, and how it decides, free of any UI. The iPhone and Android apps both run this.
 
@@ -28,33 +29,32 @@ struct SitePrompt: Equatable {
     /// "host would like to use your Camera and Microphone": the one prompt Melon shows (and remembers) per site.
     /// `inside` is the page's site when the request comes from another site's frame: that is allowed once or not at all.
     static func permission(_ what: [SitePermission], host: String, inside: String? = nil) -> SitePrompt {
-        SitePrompt(title: "\"\(host)\" Would Like to Use Your \(names(what))",
-                   message: inside.map { "\(host) is a part of the page you're on, \($0)." }
-                       ?? "Always Allow remembers this for the site. You can change it later in the page's Site Settings.",
-                   cancel: "Don't Allow", actions: inside == nil ? ["Allow Once", "Always Allow"] : ["Allow Once"],
-                   preferred: inside == nil ? "Always Allow" : nil)
+        SitePrompt(title: L("\"{host}\" Would Like to Use Your {value}", ["host": host, "value": names(what)]),
+                   message: inside.map { L("{host} is a part of the page you're on, {value}.", ["host": host, "value": $0]) }
+                       ?? L("Always Allow remembers this for the site. You can change it later in the page's Site Settings."),
+                   cancel: L("Don't Allow"), actions: inside == nil ? [L("Allow Once"), L("Always Allow")] : [L("Allow Once")],
+                   preferred: inside == nil ? L("Always Allow") : nil)
     }
 
     /// "Camera is blocked for host": the person said Don't Allow before (Always) and the site is asking again.
     static func blocked(_ what: [SitePermission], host: String) -> SitePrompt {
-        SitePrompt(title: "\(names(what)) Is Blocked for \"\(host)\"",
-                   message: "You chose Don't Allow for this site before. You can change it in the page's Site Settings.",
-                   cancel: "Keep Blocked", actions: ["Ask Again"], preferred: nil)
+        SitePrompt(title: L("{value} Is Blocked for \"{host}\"", ["value": names(what), "host": host]),
+                   message: L("You chose Don't Allow for this site before. You can change it in the page's Site Settings."),
+                   cancel: L("Keep Blocked"), actions: [L("Ask Again")], preferred: nil)
     }
 
     /// The system's own switch is off for Melon.
     static func turnedOff(_ titles: [String], host: String) -> SitePrompt {
         let what = titles.joined(separator: " and ")
-        let verb = titles.count > 1 ? "are" : "is"
-        return SitePrompt(title: "\(what) \(verb) off for Melon",
-                          message: "\(host) wants to use your \(what.lowercased()). Turn \(titles.count > 1 ? "them" : "it") on for Melon in Settings, then try again.",
-                          cancel: "Not Now", actions: ["Open Settings"], preferred: "Open Settings")
+                return SitePrompt(title: LN(titles.count, "{what} is off for Melon", "{what} are off for Melon", ["what": what]),
+                          message: LN(titles.count, "{host} wants to use your {what}. Turn it on for Melon in Settings, then try again.", "{host} wants to use your {what}. Turn them on for Melon in Settings, then try again.", ["host": host, "what": what.lowercased()]),
+                          cancel: L("Not Now"), actions: [L("Open Settings")], preferred: L("Open Settings"))
     }
 
     static func openInAnotherApp(scheme: String, host: String) -> SitePrompt {
-        SitePrompt(title: "Open in Another App?",
-                   message: "\(host.isEmpty ? "This page" : host) wants to open a \(scheme) link.",
-                   cancel: "Cancel", actions: ["Open"], preferred: nil)
+        SitePrompt(title: L("Open in Another App?"),
+                   message: L("{value} wants to open a {scheme} link.", ["value": host.isEmpty ? L("This page") : host, "scheme": scheme]),
+                   cancel: L("Cancel"), actions: [L("Open")], preferred: nil)
     }
 }
 
@@ -111,7 +111,7 @@ final class SitePermissionGate {
         if saved.contains(nil) {
             let pending = zip(needed, saved).filter { $0.1 == nil && !onceGrants.contains("\($0.0.rawValue)@\(host)") }.map(\.0)
             if !pending.isEmpty {
-                switch await asking.ask(pending, host: host, inside: embedded ? pageSite ?? "this page" : nil) {
+                switch await asking.ask(pending, host: host, inside: embedded ? pageSite ?? L("this page") : nil) {
                 case .deny:
                     // Not remembered (an accidental tap would silence the site for ever): the next request asks again.
                     // Blocking a site for good is the Site Settings picker's job.

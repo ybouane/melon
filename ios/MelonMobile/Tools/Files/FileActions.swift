@@ -44,7 +44,7 @@ final class FileActions {
                 case .saveToPhotos:
                     try await PhotoSaver.save(url, isVideo: FileTypes.kind(forPath: path) == .video)
                     Haptics.success()
-                    message = "Saved to your photo library."
+                    message = L("Saved to your photo library.")
                 }
             } catch is CancellationError {
             } catch {
@@ -63,7 +63,7 @@ final class FileActions {
         let key = FileCaches.key(ctx, f)
         if let cached = FileCaches.previews.lookup(key: key, name: f.name) { return cached }
         let dest = try FileCaches.previews.prepare(key: key, name: f.name)
-        transfer = Transfer(title: "Downloading \(f.name)", done: 0, total: f.size)
+        transfer = Transfer(title: L("Downloading {name}", ["name": f.name]), done: 0, total: f.size)
         let relay = ByteRelay()
         let watcher = Task { @MainActor [weak self] in
             while !Task.isCancelled {
@@ -103,7 +103,7 @@ final class FileActions {
                     defer { if open { src.stopAccessingSecurityScopedResource() } }
                     let target = FileUploader.freeName(src.lastPathComponent, in: dir, taken: names)
                     names.insert((target as NSString).lastPathComponent)
-                    transfer = Transfer(title: sources.count == 1 ? "Uploading \(src.lastPathComponent)" : "Uploading \(i + 1) of \(sources.count)",
+                    transfer = Transfer(title: sources.count == 1 ? L("Uploading {lastPathComponent}", ["lastPathComponent": src.lastPathComponent]) : L("Uploading {value} of {count}", ["value": i + 1, "count": sources.count]),
                                         done: before, total: total)
                     relay.set(0)
                     try await FileUploader(session: ctx.session).upload(src, spaceId: ctx.spaceId, to: target, overwrite: false) { relay.set($0) }
@@ -130,7 +130,7 @@ final class FileActions {
 
 enum FileActionError: LocalizedError {
     case folder
-    var errorDescription: String? { "This is a folder." }
+    var errorDescription: String? { L("This is a folder.") }
 }
 
 /// Bytes moved so far, written from the transfer's threads and read by the UI.

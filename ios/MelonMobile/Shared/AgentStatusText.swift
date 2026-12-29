@@ -4,9 +4,9 @@ import MelonKit
 enum AgentStatusText {
     static func label(_ s: AgentAmbient) -> String? {
         switch s {
-        case .running: "Working"
-        case .needsYou: "Needs you"
-        case .doneUnseen: "Has updates"
+        case .running: L("Working")
+        case .needsYou: L("Needs you")
+        case .doneUnseen: L("Has updates")
         case .idle: nil
         }
     }

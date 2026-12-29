@@ -11,8 +11,8 @@ struct ToolScreen: View {
             if let tab = model.directory.tab(id: tabId), let kind = tab.toolKind {
                 ToolShell(tab: tab, kind: kind)
             } else {
-                StateView(symbol: "xmark.square", title: "Tab Closed", message: "This tab was closed on your computer.",
-                          actionTitle: "Open Spaces") { model.showDrawer() }
+                StateView(symbol: "xmark.square", title: L("Tab Closed"), message: L("This tab was closed on your computer."),
+                          actionTitle: L("Open Spaces")) { model.showDrawer() }
                     .toolbar { SpacesToolbarButton() }
             }
         }
@@ -34,7 +34,7 @@ struct SpacesToolbarButton: ToolbarContent {
                 .onTapGesture { model.showDrawer() }
                 .accessibilityElement()
                 .accessibilityAddTraits(.isButton)
-                .accessibilityLabel("Spaces and tabs")
+                .accessibilityLabel(L("Spaces and tabs"))
                 .accessibilityAction { model.showDrawer() }
                 .accessibilityAction(named: "New Tab on \(ThisDevice.spaceName)") { model.quickPhoneTab() }
             }
@@ -65,8 +65,8 @@ struct ToolShell: View {
                 // Notes live on the phone and sync through Melon Cloud: no connection to the Space's computer.
                 NotesHomeView(spaceId: tab.spaceId, initialNote: tab.toolParam("note"))
             } else if !kind.hasMobileView {
-                StateView(symbol: kind.symbol, title: "Open on Your Computer",
-                          message: "\(kind.title) isn't available on the phone yet. It's running on \(computer).")
+                StateView(symbol: kind.symbol, title: L("Open on Your Computer"),
+                          message: L("{title} isn't available on the phone yet. It's running on {computer}.", ["title": kind.title, "computer": computer]))
             } else if let session {
                 ZStack(alignment: .top) {
                     content(session)
@@ -76,7 +76,7 @@ struct ToolShell: View {
                 connectionState(status)
             }
         }
-        .navigationTitle(kind == .notes ? "Notes" : model.shownTitle(tab))
+        .navigationTitle(kind == .notes ? L("Notes") : model.shownTitle(tab))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { if kind != .notes { SpacesToolbarButton() } }
         .task(id: attempt) { await connect() }
@@ -90,10 +90,10 @@ struct ToolShell: View {
     private var computerTitle: String { computer.prefix(1).uppercased() + computer.dropFirst() }
     /// The computer that owns the Space (it gives out access), wherever the Space runs.
     private var owner: String {
-        model.directory.space(id: tab.spaceId).flatMap { model.directory.ownerName(of: $0) } ?? "your computer"
+        model.directory.space(id: tab.spaceId).flatMap { model.directory.ownerName(of: $0) } ?? L("your computer")
     }
 
-    private var spaceName: String { model.directory.space(id: tab.spaceId)?.name ?? "this Space" }
+    private var spaceName: String { model.directory.space(id: tab.spaceId)?.name ?? L("this Space") }
     /// Opened straight on its server by any device of the account: no other device is involved (or named).
     private var availableToAll: Bool { model.directory.space(id: tab.spaceId)?.availableOnAllDevices ?? false }
 
@@ -125,42 +125,42 @@ struct ToolShell: View {
     @ViewBuilder private func connectionState(_ status: EnvironmentStatus) -> some View {
         switch status {
         case .requestingAccess:
-            StateView(symbol: "lock.open", title: "Waiting for \(owner)",
-                      message: "Melon on \(owner) is giving this phone access to \(spaceName). Keep Melon open there.", progress: true)
+            StateView(symbol: "lock.open", title: L("Waiting for {owner}", ["owner": owner]),
+                      message: L("Melon on {owner} is giving this phone access to {spaceName}. Keep Melon open there.", ["owner": owner, "spaceName": spaceName]), progress: true)
         case .waitingForServer:
-            StateView(symbol: "server.rack", title: "Waiting for This Space's Server",
-                      message: "\(spaceName)'s server hasn't published it to your account yet. Once it does, this phone connects to it directly.",
-                      actionTitle: "Try Again") { retry() }
+            StateView(symbol: "server.rack", title: L("Waiting for This Space's Server"),
+                      message: L("{spaceName}'s server hasn't published it to your account yet. Once it does, this phone connects to it directly.", ["spaceName": spaceName]),
+                      actionTitle: L("Try Again")) { retry() }
         case .connecting:
-            StateView(symbol: "antenna.radiowaves.left.and.right", title: "Connecting to \(computer)…", progress: true)
+            StateView(symbol: "antenna.radiowaves.left.and.right", title: L("Connecting to {computer}…", ["computer": computer]), progress: true)
         case .offline(let why):
-            StateView(symbol: "moon.zzz", title: "\(computerTitle) Is Offline", message: why.isEmpty ? "Wake it or check its network, then try again." : why,
-                      actionTitle: "Try Again") { retry() }
+            StateView(symbol: "moon.zzz", title: L("{computerTitle} Is Offline", ["computerTitle": computerTitle]), message: why.isEmpty ? L("Wake it or check its network, then try again.") : why,
+                      actionTitle: L("Try Again")) { retry() }
         case .revoked:
-            StateView(symbol: "hand.raised", title: "Access Removed",
+            StateView(symbol: "hand.raised", title: L("Access Removed"),
                       message: availableToAll
-                          ? "\(computerTitle) doesn't let this phone into \(spaceName). Check that “Available on all my devices” is on for it."
-                          : "This phone no longer has access to \(spaceName). Turn on sync for it again on \(owner).",
-                      actionTitle: "Try Again") { retry() }
+                          ? L("{computerTitle} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.", ["computerTitle": computerTitle, "spaceName": spaceName])
+                          : L("This phone no longer has access to {spaceName}. Turn on sync for it again on {owner}.", ["spaceName": spaceName, "owner": owner]),
+                      actionTitle: L("Try Again")) { retry() }
         case .keyChanged:
-            StateView(symbol: "exclamationmark.shield", title: "Server Identity Changed",
-                      message: "The server running \(spaceName) answered with a different identity key than the one this phone trusts, so Melon stopped connecting. Check the server, then pair again.",
-                      actionTitle: "Review") { model.sheet = .settings }
+            StateView(symbol: "exclamationmark.shield", title: L("Server Identity Changed"),
+                      message: L("The server running {spaceName} answered with a different identity key than the one this phone trusts, so Melon stopped connecting. Check the server, then pair again.", ["spaceName": spaceName]),
+                      actionTitle: L("Review")) { model.sheet = .settings }
         case .needsPairing:
-            StateView(symbol: "qrcode.viewfinder", title: "Pair Again",
-                      message: "This phone was paired with \(computer) by an older Melon. Create a new pairing code there and scan it.",
-                      actionTitle: "Pair") { model.sheet = .pair(nil) }
+            StateView(symbol: "qrcode.viewfinder", title: L("Pair Again"),
+                      message: L("This phone was paired with {computer} by an older Melon. Create a new pairing code there and scan it.", ["computer": computer]),
+                      actionTitle: L("Pair")) { model.sheet = .pair(nil) }
         case .notShared, .notConnected:
             if let error {
-                StateView(symbol: "icloud.slash", title: "Not Available", message: error, actionTitle: "Try Again") { retry() }
+                StateView(symbol: "icloud.slash", title: L("Not Available"), message: error, actionTitle: L("Try Again")) { retry() }
             } else {
-                StateView(symbol: "link", title: "Connecting to \(computer)…", progress: true)
+                StateView(symbol: "link", title: L("Connecting to {computer}…", ["computer": computer]), progress: true)
             }
         case .connected:
             if let error {
-                StateView(symbol: "exclamationmark.triangle", title: "Couldn't Connect", message: error, actionTitle: "Try Again") { retry() }
+                StateView(symbol: "exclamationmark.triangle", title: L("Couldn't Connect"), message: error, actionTitle: L("Try Again")) { retry() }
             } else {
-                StateView(symbol: "link", title: "Opening…", progress: true)
+                StateView(symbol: "link", title: L(L("Opening…")), progress: true)
             }
         }
     }
@@ -187,20 +187,20 @@ private struct ConnectionBanner: View {
             .glassEffect(.regular.interactive(), in: .capsule)
             .padding(.top, 6)
             .transition(.move(edge: .top).combined(with: .opacity))
-            .accessibilityHint("Tries to reconnect")
+            .accessibilityHint(L("Tries to reconnect"))
         }
     }
 
     private var text: String? {
         switch status {
         case .connected, .notShared, .notConnected: nil
-        case .connecting: "Reconnecting to \(computer)…"
-        case .requestingAccess: "Waiting for access…"
-        case .waitingForServer: "Waiting for this Space's server"
-        case .offline: "\(computer.prefix(1).uppercased() + computer.dropFirst()) is offline"
-        case .revoked: "Access removed"
-        case .keyChanged: "Server identity changed"
-        case .needsPairing: "Pair this phone again"
+        case .connecting: L("Reconnecting to {computer}…", ["computer": computer])
+        case .requestingAccess: L("Waiting for access…")
+        case .waitingForServer: L("Waiting for this Space's server")
+        case .offline: L("{value} is offline", ["value": computer.prefix(1).uppercased() + computer.dropFirst()])
+        case .revoked: L("Access removed")
+        case .keyChanged: L("Server identity changed")
+        case .needsPairing: L("Pair this phone again")
         }
     }
 }

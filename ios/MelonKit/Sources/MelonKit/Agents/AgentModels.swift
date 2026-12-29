@@ -22,7 +22,7 @@ public enum AgentModelName {
     /// left out, a context suffix (`[1m]`) kept as "(1M)".
     public static func pretty(_ raw: String) -> String {
         var id = raw.trimmingCharacters(in: .whitespaces)
-        guard !id.isEmpty else { return "Default" }
+        guard !id.isEmpty else { return L("Default") }
         var suffix = ""
         if let open = id.lastIndex(of: "["), id.hasSuffix("]") {
             let inner = id[id.index(after: open)..<id.index(before: id.endIndex)]
@@ -30,7 +30,7 @@ public enum AgentModelName {
             id = String(id[..<open])
         }
         let lower = id.lowercased()
-        if lower == "default" { return "Default" + suffix }
+        if lower == "default" { return L("Default") + suffix }
         if lower.hasPrefix("anthropic/") || lower.hasPrefix("openai/") { id = String(id[id.index(after: id.firstIndex(of: "/")!)...]) }
         // OpenAI: "gpt-5.2-codex" → "GPT-5.2 Codex", "o4-mini" → "o4-mini".
         if id.lowercased().hasPrefix("gpt-") {

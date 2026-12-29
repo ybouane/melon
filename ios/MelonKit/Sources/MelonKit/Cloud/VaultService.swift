@@ -231,7 +231,7 @@ final class VaultService: VaultImpl {
         } catch let e as CloudError where e.status == 404 || e.status == 405 {
             if heldVault {                       // never back to plain records once a key was held
                 mode = .locked
-                facade?.state = .failed("Melon Cloud isn't offering encrypted sync right now, so nothing is synced.")
+                facade?.state = .failed(L("Melon Cloud isn't offering encrypted sync right now, so nothing is synced."))
                 return
             }
             mode = .legacy                       // a Melon Cloud without encrypted sync
@@ -605,7 +605,7 @@ final class VaultService: VaultImpl {
     func approve(_ deviceId: String) async throws {
         guard let k = keyring, let t = await api.tokens else { throw MelonKitError.notSignedIn }
         guard let req = requests[deviceId], let enc = req.encPublicKey else {
-            throw MelonKitError.server(code: "not_found", message: "That request expired or was answered on another device.")
+            throw MelonKitError.server(code: "not_found", message: L("That request expired or was answered on another device."))
         }
         let env = try VaultSync.makeEnvelope(k, accountId: t.accountId, deviceId: deviceId, encPublicKey: enc, issuer: t.deviceId,
                                              signing: device.signing)

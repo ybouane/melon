@@ -155,22 +155,22 @@ struct TerminalAccessoryKey {
     /// The row, in groups (a wide screen spreads them across). A label with a dot is an SF Symbol name.
     static func groups(pad: Bool) -> [[TerminalAccessoryKey]] {
         typealias K = TerminalAccessoryKey
-        let modes = [K("command.square", .terminalKeyboard, "Terminal keyboard"),
-                     K("esc", .esc, "Escape"), K("tab", .tab, "Tab"), K("ctrl", .ctrl, "Control"), K("alt", .alt, "Alt")]
+        let modes = [K("command.square", .terminalKeyboard, L("Terminal keyboard")),
+                     K("esc", .esc, L("Escape")), K("tab", .tab, L("Tab")), K("ctrl", .ctrl, L("Control")), K("alt", .alt, L("Alt"))]
         if pad {
             // Full width: modes and modifiers left, the symbols a shell needs in the middle, arrows, paste and hide right.
             return [modes,
-                    [K("|", .text("|"), "Pipe"), K("~", .text("~"), "Tilde"), K("/", .text("/"), "Slash"), K("\\", .text("\\"), "Backslash"),
-                     K("-", .text("-"), "Dash"), K("_", .text("_"), "Underscore"), K("$", .text("$"), "Dollar"),
-                     K("[", .text("["), "Open bracket"), K("]", .text("]"), "Close bracket")],
-                    [K("arrow.left", .left, "Left arrow"), K("arrow.down", .down, "Down arrow"), K("arrow.up", .up, "Up arrow"),
-                     K("arrow.right", .right, "Right arrow")],
-                    [K("doc.on.clipboard", .paste, "Paste"), K("keyboard.chevron.compact.down", .hide, "Hide keyboard")]]
+                    [K("|", .text("|"), L("Pipe")), K("~", .text("~"), L("Tilde")), K("/", .text("/"), L("Slash")), K("\\", .text("\\"), L("Backslash")),
+                     K("-", .text("-"), L("Dash")), K("_", .text("_"), L("Underscore")), K("$", .text("$"), L("Dollar")),
+                     K("[", .text("["), L("Open bracket")), K("]", .text("]"), L("Close bracket"))],
+                    [K("arrow.left", .left, L("Left arrow")), K("arrow.down", .down, L("Down arrow")), K("arrow.up", .up, L("Up arrow")),
+                     K("arrow.right", .right, L("Right arrow"))],
+                    [K("doc.on.clipboard", .paste, L("Paste")), K("keyboard.chevron.compact.down", .hide, L("Hide keyboard"))]]
         }
-        return [modes + [K("arrow.up", .up, "Up arrow"), K("arrow.down", .down, "Down arrow"), K("arrow.left", .left, "Left arrow"),
-                         K("arrow.right", .right, "Right arrow"),
-                         K("|", .text("|"), "Pipe"), K("~", .text("~"), "Tilde"), K("/", .text("/"), "Slash"), K("-", .text("-"), "Dash"),
-                         K("doc.on.clipboard", .paste, "Paste"), K("keyboard.chevron.compact.down", .hide, "Hide keyboard")]]
+        return [modes + [K("arrow.up", .up, L("Up arrow")), K("arrow.down", .down, L("Down arrow")), K("arrow.left", .left, L("Left arrow")),
+                         K("arrow.right", .right, L("Right arrow")),
+                         K("|", .text("|"), L("Pipe")), K("~", .text("~"), L("Tilde")), K("/", .text("/"), L("Slash")), K("-", .text("-"), L("Dash")),
+                         K("doc.on.clipboard", .paste, L("Paste")), K("keyboard.chevron.compact.down", .hide, L("Hide keyboard"))]]
     }
 }
 

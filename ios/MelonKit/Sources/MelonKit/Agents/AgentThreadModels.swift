@@ -22,7 +22,7 @@ public struct AgentHolder: Hashable, Sendable {
 
     init?(json j: JSON?) {
         guard let j, case .object = j else { return nil }
-        self.init(pid: j["pid"]?.int, label: j["label"]?.string ?? "another app", cwd: j["cwd"]?.string, since: j["since"]?.number ?? 0,
+        self.init(pid: j["pid"]?.int, label: j["label"]?.string ?? L("another app"), cwd: j["cwd"]?.string, since: j["since"]?.number ?? 0,
                   busySince: j["busySince"]?.number, confidence: j["confidence"]?.string ?? "unknown")
     }
 }

@@ -168,7 +168,7 @@ final class NotesSync: NotesImpl {
             }
             if !incoming.isEmpty { store.apply(incoming, keys: keys) }
             store.save()
-            if refused { throw CloudError(status: 200, code: "refused", message: "Some notes aren't synced: check this iPhone's date and time, and your Melon Cloud storage.") }
+            if refused { throw CloudError(status: 200, code: "refused", message: L("Some notes aren't synced: check this iPhone's date and time, and your Melon Cloud storage.")) }
             if acknowledged == 0 { return }     // nothing acknowledged: don't spin
         }
     }

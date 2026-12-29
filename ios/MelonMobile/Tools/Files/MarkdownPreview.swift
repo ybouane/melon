@@ -18,7 +18,7 @@ struct MarkdownPreview: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if blocks.isEmpty {
-                    Text("This file is empty.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 40)
+                    Text(L("This file is empty.")).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 40)
                 }
                 ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in
                     block(b)
@@ -96,7 +96,7 @@ private struct MarkdownImageView: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(maxWidth: min(image.size.width, .infinity), alignment: .leading)
                     .clipShape(.rect(cornerRadius: 6))
-                    .accessibilityLabel(ref.alt.isEmpty ? "Picture" : ref.alt)
+                    .accessibilityLabel(ref.alt.isEmpty ? L("Picture") : ref.alt)
             } else if failed {
                 Label(ref.alt.isEmpty ? (ref.src as NSString).lastPathComponent : ref.alt, systemImage: "photo")
                     .font(.footnote)

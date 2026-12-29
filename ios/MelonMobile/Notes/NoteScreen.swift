@@ -32,13 +32,13 @@ struct NoteScreen: View {
                             // Under the keyboard too: the editor keeps its height, and the web view adds the room to
                             // scroll its end up above the keys.
                             .ignoresSafeArea(.all, edges: .bottom)
-                            .accessibilityLabel("Note text")
+                            .accessibilityLabel(L("Note text"))
                     } else {
                         Spacer()
                     }
                 }
             } else {
-                StateView(symbol: "note.text", title: "Note Deleted", message: "This note was deleted on another device.")
+                StateView(symbol: "note.text", title: L("Note Deleted"), message: L("This note was deleted on another device."))
             }
         }
         .background(Color(uiColor: .systemBackground))
@@ -53,14 +53,14 @@ struct NoteScreen: View {
         .sheet(isPresented: $moving) {
             if let node { NoteMoveSheet(node: node, spaceId: spaceId) { model.notes.move(id: node.id, parentId: $0) } }
         }
-        .confirmationDialog("Delete “\(node?.shownTitle ?? "")”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("Delete Note", role: .destructive) {
+        .confirmationDialog(L("Delete “{value}”?", ["value": node?.shownTitle ?? ""]), isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button(L("Delete Note"), role: .destructive) {
                 model.notes.delete(id: noteId)
                 dismiss()
             }
-            Button("Cancel", role: .cancel) {}
+            Button(L("Cancel"), role: .cancel) {}
         } message: {
-            Text("It's deleted on every device.")
+            Text(L("It's deleted on every device."))
         }
         .sheet(isPresented: $pickingIcon) {
             NoteIconPicker(current: node?.icon, isFolder: false) { model.notes.setIcon(id: noteId, icon: $0) }
@@ -87,22 +87,22 @@ struct NoteScreen: View {
     private func moreMenu(_ node: NoteNode) -> some View {
         Menu {
             Section {
-                Button("Change Icon", systemImage: "face.smiling") { pickingIcon = true }
-                Button("Move…", systemImage: "folder") { commitTitle(); moving = true }
+                Button(L("Change Icon"), systemImage: "face.smiling") { pickingIcon = true }
+                Button(L(L("Move…")), systemImage: "folder") { commitTitle(); moving = true }
             }
             Section {
-                Button("Copy as Markdown", systemImage: "doc.on.doc") { UIPasteboard.general.string = model.notes.markdownExport(node, title: title) }
+                Button(L("Copy as Markdown"), systemImage: "doc.on.doc") { UIPasteboard.general.string = model.notes.markdownExport(node, title: title) }
                 ShareLink(item: model.notes.markdownExport(node, title: title), subject: Text(node.shownTitle)) {
-                    Label("Share…", systemImage: "square.and.arrow.up")
+                    Label(L(L("Share…")), systemImage: "square.and.arrow.up")
                 }
             }
             Section {
-                Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                Button(L("Delete"), systemImage: "trash", role: .destructive) { confirmingDelete = true }
             }
         } label: {
             Image(systemName: "ellipsis")
         }
-        .accessibilityLabel("More")
+        .accessibilityLabel(L("More"))
     }
 
     private func header(_ node: NoteNode) -> some View {
@@ -124,10 +124,10 @@ struct NoteScreen: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(node.icon.map { "Icon \($0)" } ?? "Default icon")
-            .accessibilityHint("Changes the note's icon")
+            .accessibilityLabel(node.icon.map { L("Icon {value}", ["value": $0]) } ?? L("Default icon"))
+            .accessibilityHint(L("Changes the note's icon"))
 
-            TextField("Untitled", text: $title, axis: .vertical)
+            TextField(L("Untitled"), text: $title, axis: .vertical)
                 .font(compact ? .headline : .largeTitle.bold())
                 .focused($titleFocused)
                 .submitLabel(.done)
@@ -143,7 +143,7 @@ struct NoteScreen: View {
                     }
                 }
                 .onSubmit { commitTitle() }
-                .accessibilityLabel("Title")
+                .accessibilityLabel(L("Title"))
         }
         .padding(.horizontal, 20)
         .padding(.top, compact ? 0 : 8)

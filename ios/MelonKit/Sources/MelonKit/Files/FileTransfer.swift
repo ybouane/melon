@@ -27,9 +27,9 @@ public enum FileTransferError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .tooLargeForServer(let limit):
-            "Files over \(ByteCountFormatter.string(fromByteCount: limit, countStyle: .file)) need a newer Melon on the computer to download."
-        case .changed: "The file changed while it was downloading. Try again."
-        case .badData: "The file came back damaged. Try again."
+            L("Files over {size} need a newer Melon on the computer to download.", ["size": ByteCountFormatter.string(fromByteCount: limit, countStyle: .file)])
+        case .changed: L("The file changed while it was downloading. Try again.")
+        case .badData: L("The file came back damaged. Try again.")
         }
     }
 }

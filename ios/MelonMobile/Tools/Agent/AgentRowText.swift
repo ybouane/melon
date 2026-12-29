@@ -28,7 +28,7 @@ enum AgentStepFormat {
     /// What a step's line starts with.
     static func title(_ item: AgentThreadItem, _ d: AgentPresentation.ItemDescription) -> String {
         if item.isActive && item.type != "reasoning" { return d.present }
-        return item.type == "reasoning" ? (item.isActive ? "Thinking" : "Thought") : d.verb
+        return item.type == "reasoning" ? (item.isActive ? L("Thinking") : L("Thought")) : d.verb
     }
 
     static func symbol(_ item: AgentThreadItem, _ d: AgentPresentation.ItemDescription) -> String {
@@ -45,13 +45,13 @@ enum AgentStepFormat {
         let p = item.payload
         switch item.type {
         case "subagent", "background_task":
-            let parts = [p.summary ?? p.lastTool.map { "Last: \($0)" }, p.toolUses.map { "\($0) tool\($0 == 1 ? "" : "s")" },
+            let parts = [p.summary ?? p.lastTool.map { L("Last: {tool}", ["tool": $0]) }, p.toolUses.map { LN($0, "{count} tool", "{count} tools") },
                          p.tokens.map { "\(tokens($0)) tokens" }].compactMap { $0 }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         case "command_execution":
             if item.isActive { return nil }
             var parts: [String] = []
-            if let c = p.exitCode { parts.append(c == 0 ? "Exit 0" : "Exit \(c)") }
+            if let c = p.exitCode { parts.append(c == 0 ? L("Exit 0") : L("Exit {c}", ["c": c])) }
             if let ms = p.durationMs { parts.append(AgentPresentation.formatElapsed(ms)) }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         default:
@@ -98,19 +98,19 @@ enum AgentRowText {
     /// Where a prompt came from, when it wasn't typed in Melon.
     static func userBadge(_ turn: AgentTurn) -> (text: String, symbol: String)? {
         switch turn.origin {
-        case "external": ("From \(turn.externalLabel ?? "another app")", "rectangle.portrait.and.arrow.right")
-        case "mcp": ("From another agent", "point.3.connected.trianglepath.dotted")
-        case "continuation": ("Continued after a restart", "arrow.clockwise")
+        case "external": (L("From {externalLabel}", ["externalLabel": turn.externalLabel ?? L("another app")]), "rectangle.portrait.and.arrow.right")
+        case "mcp": (L("From another agent"), "point.3.connected.trianglepath.dotted")
+        case "continuation": (L("Continued after a restart"), "arrow.clockwise")
         default: nil
         }
     }
 
     static func steerLabel(_ status: String) -> String {
-        status == "sent" ? "Steering…" : status == "unread" ? "Sent as the next message" : "Steered"
+        status == "sent" ? L(L("Steering…")) : status == "unread" ? L("Sent as the next message") : L("Steered")
     }
 
     static func steerChipLabel(_ status: String) -> String {
-        status == "delivered" ? "Steered" : status == "unread" ? "Delivered as the next message" : "Sending…"
+        status == "delivered" ? L("Steered") : status == "unread" ? L("Delivered as the next message") : L(L("Sending…"))
     }
 
     static func dividerSymbol(_ kind: String?) -> String {
@@ -125,11 +125,11 @@ enum AgentRowText {
     }
 
     static func externalRow(label: String, count: Int) -> String {
-        count > 0 ? "\(count) message\(count == 1 ? "" : "s") added in \(label)" : "Continued in \(label)"
+        count > 0 ? LN(count, "{count} message added in {label}", "{count} messages added in {label}", ["label": label]) : L("Continued in {label}", ["label": label])
     }
 
     static func notice(_ item: AgentThreadItem) -> String {
-        item.payload.failureMessage ?? item.payload.text ?? "Something went wrong."
+        item.payload.failureMessage ?? item.payload.text ?? L("Something went wrong.")
     }
 
     static func plan(_ item: AgentThreadItem, _ request: AgentThreadRequest?) -> String {
@@ -138,7 +138,7 @@ enum AgentRowText {
 
     /// What an approval card shows.
     static func approval(_ item: AgentThreadItem, _ request: AgentThreadRequest?) -> (requestId: String, tool: String, summary: String, reason: String?) {
-        let tool = request?.tool ?? item.payload.tool ?? "A tool"
+        let tool = request?.tool ?? item.payload.tool ?? L("A tool")
         let args = request?.args ?? item.payload.input
         let d = AgentPresentation.describeTool(tool, args)
         return (request?.requestId ?? item.payload.requestId ?? item.itemId, tool,
@@ -151,7 +151,7 @@ enum AgentRowText {
         let rid = request?.requestId ?? item.payload.requestId ?? item.itemId
         let prompts = (request?.questions.isEmpty == false ? request!.questions : item.payload.questions)
         let questions: [AgentConversationModel.Question] = prompts.isEmpty
-            ? [.init(id: rid, header: nil, text: item.payload.text ?? "The agent has a question.", options: [], multiSelect: false, allowOther: true)]
+            ? [.init(id: rid, header: nil, text: item.payload.text ?? L("The agent has a question."), options: [], multiSelect: false, allowOther: true)]
             : prompts.map { q in .init(id: q.id, header: q.header, text: q.question, options: q.options.map { .init(label: $0.label, description: $0.description) },
                                        multiSelect: q.multiSelect, allowOther: q.allowOther || q.options.isEmpty) }
         return (rid, questions, AgentConversationModel.pending(request) && (request != nil || item.status == "pending"),

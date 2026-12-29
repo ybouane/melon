@@ -1,4 +1,5 @@
 import UIKit
+import MelonKit
 
 @MainActor
 enum Clipboard {
@@ -9,7 +10,7 @@ enum Clipboard {
 @MainActor
 enum ThisDevice {
     static let isPad = UIDevice.current.userInterfaceIdiom == .pad
-    static var spaceName: String { isPad ? "This iPad" : "This Phone" }
+    static var spaceName: String { isPad ? L("This iPad") : L("This Phone") }
     /// "phone" or "iPad", for sentences.
     static var noun: String { isPad ? "iPad" : "phone" }
     static var symbol: String { isPad ? "ipad" : "iphone" }

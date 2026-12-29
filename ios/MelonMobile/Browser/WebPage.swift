@@ -396,7 +396,7 @@ extension WebPage: WKNavigationDelegate {
         if recentCrashes.count >= 3 {
             recentCrashes = []
             isLoading = false
-            lastError = "This page keeps crashing."
+            lastError = L("This page keeps crashing.")
         } else {
             webView.reload()
         }
@@ -546,7 +546,7 @@ enum JSDialogs {
     static func confirm(message: String, dialog: PageDialogGate.Dialog) async -> (ok: Bool, stop: Bool) {
         await withCheckedContinuation { (c: CheckedContinuation<(ok: Bool, stop: Bool), Never>) in
             let a = UIAlertController(title: dialog.title, message: message, preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: (false, false)) })
+            a.addAction(UIAlertAction(title: L("Cancel"), style: .cancel) { _ in c.resume(returning: (false, false)) })
             let ok = UIAlertAction(title: "OK", style: .default) { _ in c.resume(returning: (true, false)) }
             a.addAction(ok)
             a.preferredAction = ok
@@ -559,7 +559,7 @@ enum JSDialogs {
         await withCheckedContinuation { (c: CheckedContinuation<(text: String?, stop: Bool), Never>) in
             let a = UIAlertController(title: dialog.title, message: message, preferredStyle: .alert)
             a.addTextField { $0.text = defaultText }
-            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: (nil, false)) })
+            a.addAction(UIAlertAction(title: L("Cancel"), style: .cancel) { _ in c.resume(returning: (nil, false)) })
             let ok = UIAlertAction(title: "OK", style: .default) { [weak a] _ in c.resume(returning: (a?.textFields?.first?.text ?? "", false)) }
             a.addAction(ok)
             a.preferredAction = ok

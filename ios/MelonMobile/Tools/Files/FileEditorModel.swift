@@ -109,7 +109,7 @@ final class FileEditorModel {
                 await suggest()
                 return
             }
-            if stat["kind"]?.string == "dir" { phase = .failed("This is a folder."); return }
+            if stat["kind"]?.string == "dir" { phase = .failed(L("This is a folder.")); return }
             let f = RemoteFile(spaceId: ctx.spaceId, path: path, size: Int64(stat["size"]?.number ?? 0), mtime: stat["mtime"]?.number)
             file = f
             if let named = FileTypes.kind(forPath: path) {

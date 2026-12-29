@@ -28,18 +28,18 @@ enum StartPage {
     /// "Claude Code · Needs you · Website".
     static func agentDetail(_ a: AgentThreadSummary, model: AppModel) -> String {
         let who = agentProviderName(a.provider)
-        let state = AgentStatusText.label(a.status) ?? (a.lastTurnStatus == "failed" ? "Failed" : "Idle")
+        let state = AgentStatusText.label(a.status) ?? (a.lastTurnStatus == "failed" ? L("Failed") : L("Idle"))
         return [who, state, model.name(for: a.spaceId)].joined(separator: " · ")
     }
 
     static func title(_ model: AppModel) -> String {
-        model.isPrivateSelected ? "Private" : (model.isPhoneSelected ? "Melon" : model.name(for: model.selectedSpaceId))
+        model.isPrivateSelected ? L("Private") : (model.isPhoneSelected ? "Melon" : model.name(for: model.selectedSpaceId))
     }
 
     static func placeholder(_ model: AppModel, agentMode: Bool) -> String {
-        if agentMode { return "Ask the agent…" }
-        if model.isPrivateSelected { return "Search privately" }
-        return model.selectedSpaceHasTools ? "Search, address, or > command" : "Search or enter address"
+        if agentMode { return L("Ask the agent…") }
+        if model.isPrivateSelected { return L("Search privately") }
+        return model.selectedSpaceHasTools ? L("Search, address, or > command") : L("Search or enter address")
     }
 
     /// The tools offered under the field in a Space. A Space without a computer to open still has its notes.
@@ -49,7 +49,7 @@ enum StartPage {
     }
 
     static func toolLabel(_ kind: ToolKind) -> String {
-        kind == .agents ? "Agent" : (kind == .terminal ? "Terminal" : kind.title)
+        kind == .agents ? L("Agent") : (kind == .terminal ? L("Terminal") : kind.title)
     }
 
     /// The Space's terminals already open on its computer, offered before starting a new one here, so this device picks up
@@ -61,7 +61,7 @@ enum StartPage {
     }
 
     static func terminalChoiceMessage() -> String {
-        "This Space already has a terminal open. Pick it up, or start a new one that only this \(ThisDevice.noun) lists."
+        (ThisDevice.isPad ? L("This Space already has a terminal open. Pick it up, or start a new one that only this iPad lists.") : L("This Space already has a terminal open. Pick it up, or start a new one that only this phone lists."))
     }
 
     /// Goes where a page suggestion points. False for the ones that start a tool or an agent, which the field handles.

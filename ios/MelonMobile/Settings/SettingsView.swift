@@ -23,7 +23,7 @@ struct SettingsView: View {
         }
         .swipeActions {
             if !model.isDemo {
-                Button("Forget", role: .destructive) {
+                Button(L("Forget"), role: .destructive) {
                     Task { await model.services?.environments.forget(environmentId: server.id) }
                 }
             }
@@ -34,25 +34,25 @@ struct SettingsView: View {
         @Bindable var phone = model.phone
         NavigationStack {
             Form {
-                Section("Melon Account") {
+                Section(L("Melon Account")) {
                     NavigationLink { AccountView() } label: {
                         LabeledContent {
                             Text(SettingsText.account(model)).foregroundStyle(.secondary)
                         } label: {
-                            Label("Account", systemImage: "person.crop.circle")
+                            Label(L("Account"), systemImage: "person.crop.circle")
                         }
                     }
                     LabeledContent {
                         Text(SettingsText.sync(model.directory.syncStatus)).foregroundStyle(.secondary)
                     } label: {
-                        Label("Synced Spaces", systemImage: "arrow.triangle.2.circlepath")
+                        Label(L("Synced Spaces"), systemImage: "arrow.triangle.2.circlepath")
                     }
                     if model.services?.vault.state == .ready {
                         NavigationLink { PasswordsView() } label: {
                             LabeledContent {
                                 Text("\(model.services?.vault.passwords.count ?? 0)").foregroundStyle(.secondary)
                             } label: {
-                                Label("Passwords", systemImage: "key")
+                                Label(L("Passwords"), systemImage: "key")
                             }
                         }
                     }
@@ -60,59 +60,64 @@ struct SettingsView: View {
                 Section {
                     ForEach(ServerList.servers(model).filter(\.pairedHere)) { server in serverLink(server) }
                     NavigationLink { PairView(initialLink: nil, embedded: true) } label: {
-                        Label("Pair a Server", systemImage: "qrcode.viewfinder")
+                        Label(L("Pair a Server"), systemImage: "qrcode.viewfinder")
                     }
                 } header: {
-                    Text("Servers")
+                    Text(L("Servers"))
                 } footer: {
-                    Text("Scan the pairing code Melon shows on your computer or server. The connection is end-to-end encrypted and checked against the server's identity on every route. Paired servers stay when you sign out.")
+                    Text(L("Scan the pairing code Melon shows on your computer or server. The connection is end-to-end encrypted and checked against the server's identity on every route. Paired servers stay when you sign out."))
                 }
                 let throughAccount = ServerList.servers(model).filter { !$0.pairedHere }
                 if !throughAccount.isEmpty {
                     Section {
                         ForEach(throughAccount) { server in serverLink(server) }
                     } header: {
-                        Text("Through Your Account")
+                        Text(L("Through Your Account"))
                     } footer: {
-                        Text("Servers of Spaces you reach through your Melon account. They're forgotten when you sign out.")
+                        Text(L("Servers of Spaces you reach through your Melon account. They're forgotten when you sign out."))
                     }
                 }
-                Section("Browsing") {
+                Section {
+                    LanguageRow()
+                } footer: {
+                    Text(L("Reopen Melon to apply a new language."))
+                }
+                Section(L("Browsing")) {
                     DefaultBrowserRow()
                     Picker(selection: $phone.settings.searchEngine) {
                         ForEach(SearchEngine.allCases) { Text($0.title).tag($0) }
                     } label: {
-                        Label("Search Engine", systemImage: "magnifyingglass")
+                        Label(L("Search Engine"), systemImage: "magnifyingglass")
                     }
                     // What's typed in the address field goes to the search engine for its suggestions (never in private).
                     Toggle(isOn: $searchSuggestions) {
-                        Label("Search Engine Suggestions", systemImage: "text.magnifyingglass")
+                        Label(L("Search Engine Suggestions"), systemImage: "text.magnifyingglass")
                     }
                     Toggle(isOn: $phone.settings.tintBrowserChrome) {
-                        Label("Tint Toolbar with Space Color", systemImage: "paintpalette")
+                        Label(L("Tint Toolbar with Space Color"), systemImage: "paintpalette")
                     }
                     Toggle(isOn: $phone.settings.autoArchive) {
-                        Label("Archive Tabs After 12 Hours", systemImage: "archivebox")
+                        Label(L("Archive Tabs After 12 Hours"), systemImage: "archivebox")
                     }
                 }
-                Section("Privacy") {
-                    Button("Clear History", role: .destructive) { model.phone.clearHistory() }
-                    Button("Clear Cookies and Website Data", role: .destructive) { confirmClearData = true }
+                Section(L("Privacy")) {
+                    Button(L("Clear History"), role: .destructive) { model.phone.clearHistory() }
+                    Button(L("Clear Cookies and Website Data"), role: .destructive) { confirmClearData = true }
                 }
                 Section {
-                    LabeledContent("Version", value: Self.versionText)
+                    LabeledContent(L("Version"), value: Self.versionText)
                 }
             }
-            .navigationTitle("Settings")
+            .navigationTitle(L("Settings"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .confirmationDialog("Clear cookies and website data for \(ThisDevice.spaceName)?", isPresented: $confirmClearData, titleVisibility: .visible) {
-                Button("Clear", role: .destructive) {
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } } }
+            .confirmationDialog((ThisDevice.isPad ? L("Clear cookies and website data for this iPad?") : L("Clear cookies and website data for this phone?")), isPresented: $confirmClearData, titleVisibility: .visible) {
+                Button(L("Clear"), role: .destructive) {
                     let store = WKWebsiteDataStore.default()
                     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
                 }
             } message: {
-                Text("You'll be signed out of websites on \(ThisDevice.spaceName). Synced Spaces keep their own website data.")
+                Text((ThisDevice.isPad ? L("You'll be signed out of websites on this iPad. Synced Spaces keep their own website data.") : L("You'll be signed out of websites on this phone. Synced Spaces keep their own website data.")))
             }
         }
     }
@@ -134,26 +139,26 @@ struct AccountView: View {
             switch model.services?.account.state {
             case .signedIn(let email, _):
                 Section {
-                    LabeledContent("Signed in as", value: email)
+                    LabeledContent(L("Signed in as"), value: email)
                 } footer: {
-                    Text("Spaces you choose to sync on your computer appear in the drawer. Private browsing is never synced.")
+                    Text(L("Spaces you choose to sync on your computer appear in the drawer. Private browsing is never synced."))
                 }
                 SyncSection()
                 Section {
-                    Button("Sign Out", role: .destructive) {
+                    Button(L("Sign Out"), role: .destructive) {
                         Task { await model.services?.account.signOut() }
                     }
                 }
                 Section {
                     NavigationLink { DeleteAccountView(email: email) } label: {
-                        Text("Delete Account…").foregroundStyle(.red)
+                        Text(L("Delete Account…")).foregroundStyle(.red)
                     }
                 } footer: {
-                    Text("Deletes your Melon account and everything synced with it, on every device.")
+                    Text(L("Deletes your Melon account and everything synced with it, on every device."))
                 }
             case .awaitingCode(let email):
                 Section {
-                    TextField("6-digit code", text: $code)
+                    TextField(L("6-digit code"), text: $code)
                         .keyboardType(.numberPad)
                         .textContentType(.oneTimeCode)
                         .font(.title2.monospacedDigit())
@@ -163,22 +168,22 @@ struct AccountView: View {
                             if code.count == 6 { verify() }
                         }
                 } header: {
-                    Text("Enter the code")
+                    Text(L("Enter the code"))
                 } footer: {
-                    Text("We sent a code to \(email).")
+                    Text(L("We sent a code to {email}.", ["email": email]))
                 }
                 Section {
-                    Button { verify() } label: { busyLabel("Verify") }.disabled(code.count != 6 || busy)
-                    Button("Use a Different Email") { model.services?.account.cancelSignIn(); code = "" }
+                    Button { verify() } label: { busyLabel(L("Verify")) }.disabled(code.count != 6 || busy)
+                    Button(L("Use a Different Email")) { model.services?.account.cancelSignIn(); code = "" }
                 }
             case .unavailable, nil:
                 Section {
-                    Text("Melon Cloud isn't configured in this build, so synced Spaces aren't available. You can still pair a computer on your network.")
+                    Text(L("Melon Cloud isn't configured in this build, so synced Spaces aren't available. You can still pair a computer on your network."))
                         .foregroundStyle(.secondary)
                 }
             case .signedOut:
                 Section {
-                    TextField("Email", text: $email)
+                    TextField(L("Email"), text: $email)
                         .keyboardType(.emailAddress)
                         .textContentType(.emailAddress)
                         .textInputAutocapitalization(.never)
@@ -187,12 +192,12 @@ struct AccountView: View {
                         .submitLabel(.continue)
                         .onSubmit(start)
                 } header: {
-                    Text("Sign in to Melon")
+                    Text(L("Sign in to Melon"))
                 } footer: {
-                    Text("We'll email you a sign-in code. Your synced Spaces, tabs and tools follow you to this phone.")
+                    Text(L("We'll email you a sign-in code. Your synced Spaces, tabs and tools follow you to this phone."))
                 }
                 Section {
-                    Button { start() } label: { busyLabel("Continue") }.disabled(!email.contains("@") || busy)
+                    Button { start() } label: { busyLabel(L("Continue")) }.disabled(!email.contains("@") || busy)
                 }
             }
             if let error {
@@ -201,7 +206,7 @@ struct AccountView: View {
                 Section { Text(last).foregroundStyle(.red) }
             }
         }
-        .navigationTitle("Account")
+        .navigationTitle(L("Account"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if case .awaitingCode = model.services?.account.state { focus = .code } else { focus = .email }
@@ -259,13 +264,13 @@ struct DeleteAccountView: View {
     var body: some View {
         Form {
             Section {
-                Label("Your account and its sign-ins on every device", systemImage: "person.crop.circle.badge.xmark")
-                Label("Synced Spaces, tabs, history, notes and passwords", systemImage: "arrow.triangle.2.circlepath")
-                Label("Your servers' addresses and device approvals", systemImage: "server.rack")
+                Label(L("Your account and its sign-ins on every device"), systemImage: "person.crop.circle.badge.xmark")
+                Label(L("Synced Spaces, tabs, history, notes and passwords"), systemImage: "arrow.triangle.2.circlepath")
+                Label(L("Your servers' addresses and device approvals"), systemImage: "server.rack")
             } header: {
-                Text("What is deleted")
+                Text(L("What is deleted"))
             } footer: {
-                Text("This can't be undone. Tabs on \(ThisDevice.spaceName), your servers themselves and files on your computers stay as they are.")
+                Text((ThisDevice.isPad ? L("This can't be undone. Tabs on this iPad, your servers themselves and files on your computers stay as they are.") : L("This can't be undone. Tabs on this phone, your servers themselves and files on your computers stay as they are.")))
             }
             Section {
                 TextField(email, text: $typed)
@@ -274,12 +279,12 @@ struct DeleteAccountView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } header: {
-                Text("Type your email to confirm")
+                Text(L("Type your email to confirm"))
             }
             Section {
                 Button(role: .destructive) { confirming = true } label: {
                     HStack {
-                        Text("Delete Account")
+                        Text(L("Delete Account"))
                         if busy { Spacer(); ProgressView() }
                     }
                 }
@@ -289,12 +294,12 @@ struct DeleteAccountView: View {
                 Section { Text(error).foregroundStyle(.red) }
             }
         }
-        .navigationTitle("Delete Account")
+        .navigationTitle(L("Delete Account"))
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Delete your Melon account?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Delete Account", role: .destructive) { delete() }
+        .confirmationDialog(L("Delete your Melon account?"), isPresented: $confirming, titleVisibility: .visible) {
+            Button(L("Delete Account"), role: .destructive) { delete() }
         } message: {
-            Text("Everything synced with \(email) is deleted on every device.")
+            Text(L("Everything synced with {email} is deleted on every device.", ["email": email]))
         }
     }
 
@@ -307,7 +312,7 @@ struct DeleteAccountView: View {
                 try await account.deleteAccount(confirmEmail: typed)
                 dismiss()
             } catch {
-                self.error = account.lastError ?? "Couldn't delete the account. Check your connection and try again."
+                self.error = account.lastError ?? L("Couldn't delete the account. Check your connection and try again.")
             }
             busy = false
         }
@@ -332,11 +337,11 @@ struct DefaultBrowserRow: View {
             LabeledContent {
                 switch isDefault {
                 case true?: Text("Melon").foregroundStyle(.secondary)
-                case false?: Text("Choose Melon").foregroundStyle(.tint)
+                case false?: Text(L("Choose Melon")).foregroundStyle(.tint)
                 case nil: Image(systemName: "arrow.up.forward.app").foregroundStyle(.tint)
                 }
             } label: {
-                Label("Default Browser", systemImage: "safari")
+                Label(L("Default Browser"), systemImage: "safari")
             }
         }
         .foregroundStyle(.primary)

@@ -70,7 +70,7 @@ enum Transport {
 
     /// Open one route's WebSocket within `timeout` (cancellable).
     static func open(_ route: Route, timeout: Duration) async throws -> Socket {
-        guard let url = connectURL(route.url) else { throw MelonKitError.protocolError("Not a server address: \(route.url)") }
+        guard let url = connectURL(route.url) else { throw MelonKitError.protocolError(L("Not a server address: {url}", ["url": route.url])) }
         if let opener = MelonPlatform.socketOpener {
             return Socket(task: try await opener(url, [MelonSecure.wsSubprotocol], timeout), session: nil, route: route)
         }
@@ -229,13 +229,13 @@ enum Transport {
     /// nothing about identity (the Noise handshake on the new route does); it only says the address answers now.
     static func probeHello(_ route: Route, serverId: String, timeout: Duration = .milliseconds(2500)) async throws -> Duration {
         guard var c = URLComponents(string: route.url), let scheme = c.scheme?.lowercased() else {
-            throw MelonKitError.protocolError("Not a server address: \(route.url)")
+            throw MelonKitError.protocolError(L("Not a server address: {url}", ["url": route.url]))
         }
         c.scheme = scheme == "wss" || scheme == "https" ? "https" : "http"
         c.path = "/v2/hello"
         c.query = nil
         c.fragment = nil
-        guard let url = c.url else { throw MelonKitError.protocolError("Not a server address: \(route.url)") }
+        guard let url = c.url else { throw MelonKitError.protocolError(L("Not a server address: {url}", ["url": route.url])) }
         let config = URLSessionConfiguration.ephemeral
         let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
         config.timeoutIntervalForRequest = seconds
@@ -260,9 +260,9 @@ enum Transport {
         let took = clock.now - t0
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 64 * 1024, let j = try? JSON.parse(data),
               j["melon"]?.bool == true else {
-            throw MelonKitError.offline("\(route.host) is not a Melon Server.")
+            throw MelonKitError.offline(L("{host} is not a Melon Server.", ["host": route.host]))
         }
-        guard j["serverId"]?.string == serverId else { throw MelonKitError.offline("\(route.host) is a different Melon Server.") }
+        guard j["serverId"]?.string == serverId else { throw MelonKitError.offline(L("{host} is a different Melon Server.", ["host": route.host])) }
         return took
     }
 }

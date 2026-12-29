@@ -190,8 +190,8 @@ final class AgentConversationModel {
 
     /// The placeholder says what Send will do.
     var placeholder: String {
-        if isBusy { return followUp == "steer" ? "Steer the running turn" : "Queue a follow-up" }
-        return "Reply to the agent"
+        if isBusy { return followUp == "steer" ? L("Steer the running turn") : L("Queue a follow-up") }
+        return L("Reply to the agent")
     }
 
     /// The line over the composer: needs you, working with its clock, held elsewhere, or cut short (with Continue).
@@ -211,7 +211,7 @@ final class AgentConversationModel {
         if let line = nowLine { return .now(external: line.tone == .external, line.text) }
         if let last = status.lastTurn, last.status == "interrupted" || last.status == "failed" {
             let failed = last.status == "failed"
-            return .ended(last.failure ?? (failed ? "Stopped with an error" : "Stopped"), failed: failed, canContinue: status.mode == .v2)
+            return .ended(last.failure ?? (failed ? L("Stopped with an error") : L("Stopped")), failed: failed, canContinue: status.mode == .v2)
         }
         return .none
     }
@@ -287,7 +287,7 @@ final class AgentConversationModel {
             note = nil
             return true
         } catch {
-            note = "Couldn't send: \(error.localizedDescription)"
+            note = L("Couldn't send: {localizedDescription}", ["localizedDescription": error.localizedDescription])
             return false
         }
     }
@@ -365,7 +365,7 @@ final class AgentConversationModel {
     func fork(atItemId: String? = nil) async {
         do {
             if let id = try await client.fork(atItemId: atItemId) { openThread(id) }
-        } catch { note = "Couldn't fork: \(error.localizedDescription)" }
+        } catch { note = L("Couldn't fork: {localizedDescription}", ["localizedDescription": error.localizedDescription]) }
     }
 
     func release() async { await run { try await self.client.release() } }
@@ -390,7 +390,7 @@ final class AgentConversationModel {
         if let provider { catalog?.phone.note(provider: provider, model: id) }
         do { try await client.configure(model: id) } catch {
             pickedModel = before
-            note = "Couldn't change the model: \(error.localizedDescription)"
+            note = L("Couldn't change the model: {localizedDescription}", ["localizedDescription": error.localizedDescription])
         }
     }
 
@@ -400,7 +400,7 @@ final class AgentConversationModel {
         if let provider { catalog?.phone.note(provider: provider, effort: e) }
         do { try await client.configure(effort: e) } catch {
             pickedEffort = before
-            note = "Couldn't change the effort: \(error.localizedDescription)"
+            note = L("Couldn't change the effort: {localizedDescription}", ["localizedDescription": error.localizedDescription])
         }
     }
 

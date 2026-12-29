@@ -33,12 +33,12 @@ enum GrantError: Error, Equatable, Sendable, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .cannotOpen: "This access grant wasn't sealed to this phone."
-        case .malformed: "The access grant is malformed."
-        case .wrongServer: "The access grant names an inconsistent server identity."
-        case .unknownIssuer: "The access grant wasn't issued by one of your devices."
-        case .badSignature: "The access grant's signature is invalid."
-        case .badLease(let r): "The access grant's server address is invalid (\(r.rawValue))."
+        case .cannotOpen: L("This access grant wasn't sealed to this phone.")
+        case .malformed: L("The access grant is malformed.")
+        case .wrongServer: L("The access grant names an inconsistent server identity.")
+        case .unknownIssuer: L("The access grant wasn't issued by one of your devices.")
+        case .badSignature: L("The access grant's signature is invalid.")
+        case .badLease(let r): L("The access grant's server address is invalid ({rawValue}).", ["rawValue": r.rawValue])
         }
     }
 }

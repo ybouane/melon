@@ -14,13 +14,13 @@ struct SpaceSettingsView: View {
                 if let space = model.directory.space(id: spaceId) {
                     form(space)
                 } else {
-                    ContentUnavailableView("Space Not Synced", systemImage: "rectangle.stack.badge.minus",
-                                           description: Text("This Space is no longer synced to this phone."))
+                    ContentUnavailableView(L("Space Not Synced"), systemImage: "rectangle.stack.badge.minus",
+                                           description: Text(L("This Space is no longer synced to this phone.")))
                 }
             }
-            .navigationTitle("Space Settings")
+            .navigationTitle(L("Space Settings"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } } }
         }
     }
 
@@ -37,7 +37,7 @@ struct SpaceSettingsView: View {
                 LabeledContent {
                     Text(SpaceSettingsText.kindTitle(space, place: place)).foregroundStyle(.secondary)
                 } label: {
-                    Label("Kind", systemImage: SpaceSettingsText.kindSymbol(space, place: place))
+                    Label(L("Kind"), systemImage: SpaceSettingsText.kindSymbol(space, place: place))
                 }
                 // No folder: it runs on no particular device (each computer opens its tools itself).
                 if !space.hasNoFolder {
@@ -49,41 +49,41 @@ struct SpaceSettingsView: View {
                         Text(place.subject).foregroundStyle(.secondary)
                     }
                 } label: {
-                    Label("Runs On", systemImage: place.isServer ? "server.rack" : "desktopcomputer")
+                    Label(L("Runs On"), systemImage: place.isServer ? "server.rack" : "desktopcomputer")
                 }
                 }
                 if let path = space.folderPath, hasServer {
                     LabeledContent {
                         Text(path).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     } label: {
-                        Label("Folder", systemImage: "folder")
+                        Label(L("Folder"), systemImage: "folder")
                     }
                 }
                 if space.onRemoteServer, let host = SpacePlace.displayName(space.hostLabel), host != place.subject {
                     LabeledContent {
                         Text(host).foregroundStyle(.secondary)
                     } label: {
-                        Label("SSH Host", systemImage: "terminal")
+                        Label(L("SSH Host"), systemImage: "terminal")
                     }
                 }
                 if space.onRemoteServer, let owner {
                     LabeledContent {
                         Text(owner).foregroundStyle(.secondary)
                     } label: {
-                        Label("Set Up From", systemImage: "laptopcomputer")
+                        Label(L("Set Up From"), systemImage: "laptopcomputer")
                     }
                 }
             } header: {
-                Text("Location")
+                Text(L("Location"))
             } footer: {
                 Text(SpaceSettingsText.locationFooter(space))
             }
 
             if hasServer {
                 Section {
-                    LabeledContent("Status") { ConnectionStatusLabel(status: status, link: link, font: .body) }
+                    LabeledContent(L("Status")) { ConnectionStatusLabel(status: status, link: link, font: .body) }
                     if status.isConnected, let summary = RouteText.summary(link) {
-                        LabeledContent("Route") {
+                        LabeledContent(L("Route")) {
                             Text(summary).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                         }
                     }
@@ -103,11 +103,11 @@ struct SpaceSettingsView: View {
                     }
                     if let server = SpaceSettingsText.pairedServer(space, model: model) {
                         NavigationLink { ServerDetailView(serverId: server.id) } label: {
-                            Label("Server Details", systemImage: "info.circle")
+                            Label(L("Server Details"), systemImage: "info.circle")
                         }
                     }
                 } header: {
-                    Text("Connection")
+                    Text(L("Connection"))
                 } footer: {
                     Text(SpaceSettingsText.connectionFooter(status, place: place, link: link))
                 }
@@ -117,12 +117,12 @@ struct SpaceSettingsView: View {
                 Section {
                     Toggle(isOn: Binding(get: { space.availableOnAllDevices },
                                          set: { model.directory.setAvailableOnAllDevices(spaceId: spaceId, $0) })) {
-                        Label("Available on All My Devices", systemImage: "laptopcomputer.and.iphone")
+                        Label(L("Available on All My Devices"), systemImage: "laptopcomputer.and.iphone")
                     }
                     // A computer's folder is shared only by that computer: from here it can be switched off, not on.
                     .disabled(space.environment == .local && !space.availableOnAllDevices)
                 } header: {
-                    Text("Access")
+                    Text(L("Access"))
                 } footer: {
                     Text(SpaceSettingsText.accessFooter(space))
                 }
@@ -130,16 +130,16 @@ struct SpaceSettingsView: View {
 
             Section {
                 if space.isDetached {
-                    Label("No longer synced — kept as a copy", systemImage: "link.badge.plus")
+                    Label(L("No longer synced — kept as a copy"), systemImage: "link.badge.plus")
                 } else {
                     LabeledContent {
                         Text(SettingsText.spaceSync(model.directory.syncStatus)).foregroundStyle(.secondary)
                     } label: {
-                        Label("Synced", systemImage: "arrow.triangle.2.circlepath")
+                        Label(L("Synced"), systemImage: "arrow.triangle.2.circlepath")
                     }
                 }
             } header: {
-                Text("Sync")
+                Text(L("Sync"))
             } footer: {
                 Text(SpaceSettingsText.syncFooter(space, owner: owner))
             }

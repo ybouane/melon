@@ -58,8 +58,8 @@ private struct SidebarReorderModifier: ViewModifier {
             .animation(.snappy(duration: 0.2), value: state.mark)
             .accessibilityActions {
                 if draggable && editable {
-                    Button("Move Up") { step(-1) }
-                    Button("Move Down") { step(1) }
+                    Button(L("Move Up")) { step(-1) }
+                    Button(L("Move Down")) { step(1) }
                 }
             }
     }

@@ -16,13 +16,13 @@ public enum MelonKitError: Error, LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .notImplemented(let what): "\(what) isn't available yet."
-        case .notSignedIn: "Sign in to Melon to see your synced Spaces."
-        case .cloudUnavailable: "Melon Cloud isn't configured in this build."
+        case .notImplemented(let what): L("{what} isn't available yet.", ["what": what])
+        case .notSignedIn: L("Sign in to Melon to see your synced Spaces.")
+        case .cloudUnavailable: L("Melon Cloud isn't configured in this build.")
         case .server(_, let message): message
         case .noAccess(let why): why
         case .offline(let why): why
-        case .identityMismatch: "This server's identity key changed. Melon stopped connecting to it: check the server, then pair again."
+        case .identityMismatch: L("This server's identity key changed. Melon stopped connecting to it: check the server, then pair again.")
         case .protocolError(let why): why
         }
     }

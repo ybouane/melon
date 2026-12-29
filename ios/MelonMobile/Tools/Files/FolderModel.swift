@@ -11,8 +11,8 @@ final class FolderModel {
         case newFolder
         case rename(FsEntry)
         var id: String { if case .rename(let e) = self { "rename-\(e.path)" } else { "new-folder" } }
-        var title: String { if case .rename(let e) = self { "Rename “\(e.name)”" } else { "New Folder" } }
-        var action: String { if case .rename = self { "Rename" } else { "Create" } }
+        var title: String { if case .rename(let e) = self { L("Rename “{name}”", ["name": e.name]) } else { L("New Folder") } }
+        var action: String { if case .rename = self { L("Rename") } else { L("Create") } }
     }
 
     /// Where a move leads: another folder (`up`: it slides in as the one above), and a file to open over it.
@@ -65,15 +65,15 @@ final class FolderModel {
     }
 
     func summary(_ f: FsSearchState) -> String {
-        let matches = f.total == 1 ? "1 match" : "\(f.total.formatted()) matches"
-        let shown = f.total > f.hits.count ? "Best \(f.hits.count) of \(matches)" : matches
-        if !f.done { return "\(shown) · still searching…" }
+        let matches = LN(f.total, "1 match", "{count} matches", ["count": f.total.formatted()])
+        let shown = f.total > f.hits.count ? L("Best {shown} of {matches}", ["shown": f.hits.count, "matches": matches]) : matches
+        if !f.done { return L("{shown} · still searching…", ["shown": shown]) }
         if let e = f.error { return "\(shown) · \(e)" }
-        return f.truncated ? "\(shown) · too many files to search them all" : shown
+        return f.truncated ? L("{shown} · too many files to search them all", ["shown": shown]) : shown
     }
 
     static func searchProgress(_ f: FsSearchState?) -> String {
-        f.map { "Searching… \($0.scanned.formatted()) items" } ?? "Searching…"
+        f.map { L("Searching… {value} items", ["value": $0.scanned.formatted()]) } ?? L(L("Searching…"))
     }
 
     /// Ask for results until the computer has looked everywhere; a new query or leaving the folder ends the asking.
@@ -121,7 +121,7 @@ final class FolderModel {
         guard let target = FsPaths.resolve(typed, from: dir) else { return nil }
         do {
             guard let to = try await ctx.session.fsResolve(spaceId: ctx.spaceId, path: target.isEmpty ? "." : target) else {
-                actions.message = "There's nothing at “\(typed)” on \(ctx.computer)."
+                actions.message = L("There's nothing at “{typed}” on {computer}.", ["typed": typed, "computer": ctx.computer])
                 return nil
             }
             query = ""
@@ -136,8 +136,8 @@ final class FolderModel {
     /// The computer's refusals, in words.
     private func explain(_ error: Error) -> String {
         let text = error.localizedDescription
-        if text.contains("escapes Space folder") { return "This phone can only see the Space's own folder on \(ctx.computer)." }
-        if text.contains("no handler for method") { return "Update Melon on \(ctx.computer) to do this." }
+        if text.contains("escapes Space folder") { return L("This phone can only see the Space's own folder on {computer}.", ["computer": ctx.computer]) }
+        if text.contains("no handler for method") { return L("Update Melon on {computer} to do this.", ["computer": ctx.computer]) }
         return text
     }
 
@@ -171,7 +171,7 @@ final class FolderModel {
     }
 
     static func deleteWarning(_ e: FsEntry, computer: String) -> String {
-        e.isDirectory ? "The folder and everything in it are deleted on \(computer)." : "The file is deleted on \(computer)."
+        e.isDirectory ? L("The folder and everything in it are deleted on {computer}.", ["computer": computer]) : L("The file is deleted on {computer}.", ["computer": computer])
     }
 
     func delete(_ e: FsEntry) async {
@@ -183,7 +183,7 @@ final class FolderModel {
             if searching { found?.hits.removeAll { $0.path == e.path }; searchAgain() }
             await load()
         } catch {
-            actions.message = "Couldn't delete \(e.name): \(error.localizedDescription)"
+            actions.message = L("Couldn't delete {name}: {localizedDescription}", ["name": e.name, "localizedDescription": error.localizedDescription])
             await load() // part of a folder may be gone
         }
     }

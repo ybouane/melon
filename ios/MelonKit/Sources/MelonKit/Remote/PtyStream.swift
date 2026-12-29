@@ -98,7 +98,7 @@ final class PtyStream: TerminalStream {
                 return r
             }
         }
-        if knownId != nil, sid == nil { throw MelonKitError.server(code: "not_found", message: "This terminal has ended.") }
+        if knownId != nil, sid == nil { throw MelonKitError.server(code: "not_found", message: L("This terminal has ended.")) }
         var p: [String: JSON] = ["spaceId": .string(spaceId), "cols": .number(Double(cols)), "rows": .number(Double(rows))]
         if let sid { p["sid"] = .string(sid) }
         return try await conn.callMarked("pty.create", .object(p))

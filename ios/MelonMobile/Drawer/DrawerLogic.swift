@@ -13,7 +13,7 @@ extension AppModel {
     /// The line under a Space's name: where it lives.
     func drawerSubtitle(for spaceId: String) -> String {
         guard let space = directory.space(id: spaceId) else {
-            return spaceId == Self.privateSpaceId ? "Not saved or synced" : "On this \(ThisDevice.noun) only"
+            return spaceId == Self.privateSpaceId ? L("Not saved or synced") : (ThisDevice.isPad ? L("On this iPad only") : L("On this phone only"))
         }
         return directory.place(of: space).title
     }
@@ -49,7 +49,7 @@ extension AppModel {
     func drawerSubtitle(of tab: SyncedTab) -> String? {
         if let url = tab.webURL, HostLocalURL.isHostLocal(url) { return URLInput.display(url) }
         // Phone-only tool tabs sit with the synced ones: say so, or a phone Terminal reads as a duplicate of the Mac's.
-        if tab.isPhoneOnly { return "Opened on this \(ThisDevice.noun)" }
+        if tab.isPhoneOnly { return (ThisDevice.isPad ? L("Opened on this iPad") : L("Opened on this phone")) }
         return nil
     }
 

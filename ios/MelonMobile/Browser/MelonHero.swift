@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import MelonKit
 
 /// What the home screen's watermelon and its backdrop share: where the logo is, how far it's being dragged, and the
 /// seeds and juice it throws. Read every frame by the backdrop's canvas, so it's a plain object, not observed state.
@@ -249,7 +250,7 @@ struct MelonHeroLogo: View {
         .accessibilityElement()
         .accessibilityLabel("Melon")
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Squishes the watermelon")
+        .accessibilityHint(L("Squishes the watermelon"))
         .accessibilityAction { tap() }
     }
 

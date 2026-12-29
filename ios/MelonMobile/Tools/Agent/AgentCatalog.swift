@@ -160,7 +160,7 @@ final class AgentCatalog {
 
     /// A readable name for a model id, even before the lists load.
     func label(for modelId: String?) -> String {
-        guard let modelId, !modelId.isEmpty else { return "Default" }
+        guard let modelId, !modelId.isEmpty else { return L("Default") }
         // Exactly listed: its label. A full id (a thread's) reads as itself ("Opus 5.5"), not as its alias.
         for p in providers { if let m = p.models.first(where: { $0.id == modelId }) { return m.label } }
         return AgentModelName.display(modelId)
@@ -188,7 +188,7 @@ final class AgentCatalog {
     static func effortTitle(_ e: String) -> String {
         switch e {
         case "xhigh": "XHigh"
-        case "max": "Max"
+        case "max": L("Max")
         default: e.prefix(1).uppercased() + e.dropFirst()
         }
     }

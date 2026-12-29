@@ -7,7 +7,8 @@ import Foundation
 public enum ToolKind: String, Codable, Sendable, CaseIterable {
     case terminal, agents, editor, files, git, notes, tasks, search, activity, preview, docs, logs
 
-    public var title: String {
+    /// The name saved in a tab's record, which every device shows in its own language: always English.
+    public var recordTitle: String {
         switch self {
         case .terminal: "Terminal"
         case .agents: "Agent"
@@ -21,6 +22,23 @@ public enum ToolKind: String, Codable, Sendable, CaseIterable {
         case .preview: "Preview"
         case .docs: "Docs"
         case .logs: "Logs"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .terminal: L("Terminal")
+        case .agents: L("Agent")
+        case .editor: L("Editor")
+        case .files: L("Files")
+        case .git: L("Git")
+        case .notes: L("Notes")
+        case .tasks: L("Tasks")
+        case .search: L("Search")
+        case .activity: L("Activity")
+        case .preview: L("Preview")
+        case .docs: L("Docs")
+        case .logs: L("Logs")
         }
     }
 
@@ -158,18 +176,18 @@ public enum SpacePlace: Equatable, Sendable {
     /// "On Yassine's MacBook", "On devbox", "On a remote server".
     public var title: String {
         switch self {
-        case .computer(let n): "On \(n ?? "your computer")"
-        case .server(let n): n.map { "On \($0)" } ?? "On a remote server"
-        case .noFolder: "No project folder"
+        case .computer(let n): L("On {n}", ["n": n ?? L("your computer")])
+        case .server(let n): n.map { L("On {value}", ["value": $0]) } ?? L("On a remote server")
+        case .noFolder: L("No project folder")
         }
     }
 
     /// The name used in sentences: "Connecting to devbox…", "Runs on the server".
     public var subject: String {
         switch self {
-        case .computer(let n): n ?? "your computer"
-        case .server(let n): n ?? "the server"
-        case .noFolder: "your computers"
+        case .computer(let n): n ?? L("your computer")
+        case .server(let n): n ?? L("the server")
+        case .noFolder: L("your computers")
         }
     }
 
@@ -258,7 +276,7 @@ public struct SyncedTab: Identifiable, Hashable, Codable, Sendable {
     public var shownTitle: String {
         if let c = customTitle, !c.isEmpty { return c }
         // A mini app that hadn't named itself yet was saved under its address: it goes by its own name, as on the Mac.
-        if !title.isEmpty, !(toolKind != nil && title.lowercased().hasPrefix("melon://")) { return title }
+        if !title.isEmpty, !(toolKind != nil && title.lowercased().hasPrefix("melon://")), title != toolKind?.recordTitle { return title }
         switch content {
         case .web(let url): return URL(string: url)?.host() ?? url
         case .tool(let kind, _, _, let path):

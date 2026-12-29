@@ -80,10 +80,10 @@ public enum AgentPresentation {
         let path = field(args, "file_path", "filePath", "path", "notebook_path", "file")
         switch lower {
         case "read", "read_file", "view", "cat", "notebookread":
-            return .init(icon: .file, ask: "read", verb: "Read", target: path.map(baseName) ?? "a file")
+            return .init(icon: .file, ask: "read", verb: L("Read"), target: path.map(baseName) ?? L("a file"))
         case "write", "write_file", "create_file", "create":
             let content = field(args, "content", "text") ?? ""
-            return .init(icon: .edit, ask: "create", verb: "Created", target: baseName(path ?? "a file"),
+            return .init(icon: .edit, ask: "create", verb: L("Created"), target: baseName(path ?? L("a file")),
                          add: path == nil ? nil : (content.isEmpty ? 0 : content.split(separator: "\n", omittingEmptySubsequences: false).count),
                          del: path == nil ? nil : 0)
         case "edit", "multiedit", "str_replace", "str_replace_editor", "apply_patch", "patch", "notebookedit":
@@ -93,26 +93,26 @@ public enum AgentPresentation {
                 let d = lineDelta(e["old_string"]?.string ?? e["oldText"]?.string ?? "", e["new_string"]?.string ?? e["newText"]?.string ?? "")
                 add += d.add; del += d.del
             }
-            return .init(icon: .edit, ask: "edit", verb: "Edited", target: baseName(path ?? "a file"),
+            return .init(icon: .edit, ask: "edit", verb: L("Edited"), target: baseName(path ?? L("a file")),
                          add: path == nil ? nil : add, del: path == nil ? nil : del)
         case "bash", "shell", "exec", "run", "terminal", "local_shell", "command":
             let cmd = field(args, "command", "cmd") ?? args?["command"]?.array.map { $0.compactMap(\.string).joined(separator: " ") }
-            let first = (cmd ?? "a command").split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
-            return .init(icon: .terminal, ask: "run", verb: "Ran", target: first)
+            let first = (cmd ?? L("a command")).split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
+            return .init(icon: .terminal, ask: "run", verb: L("Ran"), target: first)
         case "grep", "glob", "search", "find", "ls", "list", "codebase_search", "file_search":
             let q = field(args, "pattern", "query", "glob", "path")
             let listing = lower == "ls" || lower == "list"
-            return .init(icon: .search, ask: listing ? "list" : "search", verb: listing ? "Listed" : "Searched", target: q ?? "the project")
+            return .init(icon: .search, ask: listing ? "list" : "search", verb: listing ? L("Listed") : L("Searched"), target: q ?? L("the project"))
         case "webfetch", "websearch", "fetch", "web_search", "browse":
             let q = field(args, "url", "query")
             let search = lower.contains("search")
-            return .init(icon: .globe, ask: search ? "search the web for" : "fetch", verb: search ? "Searched the web" : "Fetched", target: q ?? "")
+            return .init(icon: .globe, ask: search ? L("search the web for") : "fetch", verb: search ? L("Searched the web") : L("Fetched"), target: q ?? "")
         case "task", "agent", "subagent", "dispatch_agent":
-            return .init(icon: .agent, ask: "start a subagent for", verb: "Delegated", target: field(args, "description", "prompt") ?? "a subtask")
+            return .init(icon: .agent, ask: L("start a subagent for"), verb: L("Delegated"), target: field(args, "description", "prompt") ?? L("a subtask"))
         case "todowrite", "todo", "update_plan", "plan":
-            return .init(icon: .list, ask: "update the plan", verb: "Updated the plan", target: "")
+            return .init(icon: .list, ask: L("update the plan"), verb: L("Updated the plan"), target: "")
         default:
-            return .init(icon: .tool, ask: "use \(name) on", verb: name, target: path.map(baseName) ?? previewArgs(args))
+            return .init(icon: .tool, ask: L("use {name} on", ["name": name]), verb: name, target: path.map(baseName) ?? previewArgs(args))
         }
     }
 
@@ -137,20 +137,20 @@ public enum AgentPresentation {
         }
     }
 
-    static func plural(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
+    // (each count has its own catalog entry: languages differ in their plural forms)
 
     static func clause(_ a: WorkAction, _ n: Int) -> String {
         switch a {
-        case .command: "Ran \(plural(n, "command", "commands"))"
-        case .edit: "Edited \(plural(n, "file", "files"))"
-        case .read: "Read \(plural(n, "file", "files"))"
-        case .codeSearch: n == 1 ? "Searched the code" : "Searched the code \(n) times"
-        case .search: n == 1 ? "Searched the web" : "Searched the web \(n) times"
-        case .fetch: "Fetched \(plural(n, "page", "pages"))"
-        case .delegate: "Delegated to \(plural(n, "subagent", "subagents"))"
-        case .mcp, .other: "Used \(plural(n, "tool", "tools"))"
-        case .hook: "Ran \(plural(n, "hook", "hooks"))"
-        case .notice: plural(n, "update", "updates")
+        case .command: LN(n, "Ran {count} command", "Ran {count} commands")
+        case .edit: LN(n, "Edited {count} file", "Edited {count} files")
+        case .read: LN(n, "Read {count} file", "Read {count} files")
+        case .codeSearch: LN(n, "Searched the code", "Searched the code {count} times")
+        case .search: LN(n, "Searched the web", "Searched the web {count} times")
+        case .fetch: LN(n, "Fetched {count} page", "Fetched {count} pages")
+        case .delegate: LN(n, "Delegated to {count} subagent", "Delegated to {count} subagents")
+        case .mcp, .other: LN(n, "Used {count} tool", "Used {count} tools")
+        case .hook: LN(n, "Ran {count} hook", "Ran {count} hooks")
+        case .notice: LN(n, "{count} update", "{count} updates")
         }
     }
 
@@ -169,7 +169,7 @@ public enum AgentPresentation {
     public static func summarizeWork(_ items: [AgentThreadItem]) -> String {
         if let own = items.compactMap(\.payload.groupLabel).first(where: { !$0.isEmpty }) { return own }
         let tools = items.filter { $0.type != "reasoning" }
-        if tools.isEmpty { return items.count > 1 ? "Thought \(items.count) times" : "Thought" }
+        if tools.isEmpty { return items.count > 1 ? "Thought \(items.count) times" : L("Thought") }
         var groups: [WorkAction: (first: Int, ids: Set<String>)] = [:]
         for (i, it) in tools.enumerated() {
             let a = workAction(it)
@@ -187,7 +187,7 @@ public enum AgentPresentation {
         let shown = ranked.prefix(3).sorted { $0.first < $1.first }
         let rest = ranked.dropFirst(3).reduce(0) { $0 + $1.count }
         var clauses = shown.map { clause($0.action, $0.count) }
-        if rest > 0 { clauses.append(plural(rest, "other step", "other steps")) }
+        if rest > 0 { clauses.append(LN(rest, "{count} other step", "{count} other steps")) }
         return clauses.enumerated().map { i, c in i == 0 ? c : c.prefix(1).lowercased() + c.dropFirst() }.joined(separator: ", ")
     }
 
@@ -231,9 +231,9 @@ public enum AgentPresentation {
     }
 
     static let present: [String: String] = [
-        "Read": "Reading", "Created": "Writing", "Edited": "Editing", "Ran": "Running", "Listed": "Listing",
-        "Searched": "Searching for", "Searched the web": "Searching the web for", "Fetched": "Fetching",
-        "Delegated": "Delegating", "Updated the plan": "Updating the plan",
+        L("Read"): L("Reading"), L("Created"): L("Writing"), L("Edited"): L("Editing"), L("Ran"): L("Running"), L("Listed"): L("Listing"),
+        L("Searched"): L("Searching for"), L("Searched the web"): L("Searching the web for"), L("Fetched"): L("Fetching"),
+        L("Delegated"): L("Delegating"), L("Updated the plan"): L("Updating the plan"),
     ]
 
     public static func describeItem(_ it: AgentThreadItem, cwd: String? = nil) -> ItemDescription {
@@ -250,10 +250,10 @@ public enum AgentPresentation {
         }
         if it.type == "hook" {
             let n = p.hookName ?? ""
-            return .init(verb: "Hook \(n)".trimmingCharacters(in: .whitespaces), present: "Running hook \(n)".trimmingCharacters(in: .whitespaces),
+            return .init(verb: L("Hook {n}", ["n": n]).trimmingCharacters(in: .whitespaces), present: L("Running hook {n}", ["n": n]).trimmingCharacters(in: .whitespaces),
                          target: [p.hookEvent, p.hookOutcome].compactMap { $0 }.joined(separator: " · "), icon: .tool, mono: false)
         }
-        if it.type == "system_notice" { return .init(verb: "Note", present: "Note", target: oneLine(p.text ?? ""), icon: .list, mono: false) }
+        if it.type == "system_notice" { return .init(verb: L("Note"), present: L("Note"), target: oneLine(p.text ?? ""), icon: .list, mono: false) }
         if it.type == "mcp_tool" || it.type == "dynamic_tool" {
             var name = p.title ?? tool
             if name.hasPrefix("mcp__"), let r = name.dropFirst(5).range(of: "__") {
@@ -261,7 +261,7 @@ public enum AgentPresentation {
             }
             // What it was asked, when the input says it plainly; else a short preview of the input.
             let plain = field(args, "query", "q", "description", "prompt", "url", "path", "file_path", "command", "name")
-            return .init(verb: name, present: "Using \(name)", target: plain ?? (d.target == name ? "" : target), icon: .tool, mono: false)
+            return .init(verb: name, present: L("Using {name}", ["name": name]), target: plain ?? (d.target == name ? "" : target), icon: .tool, mono: false)
         }
         let counted = p.changes.contains { $0.add != nil || $0.del != nil }
         let add = counted ? p.changes.reduce(0) { $0 + ($1.add ?? 0) } : d.add
@@ -311,8 +311,8 @@ public enum AgentPresentation {
     }
 
     static let phaseHints: [String: String] = [
-        "starting": "Starting", "requesting": "Waiting for the model", "thinking": "Thinking", "compacting": "Compacting context",
-        "waiting_on_you": "Waiting for you", "settling": "Finishing",
+        "starting": L("Starting"), "requesting": L("Waiting for the model"), "thinking": L("Thinking"), "compacting": L("Compacting context"),
+        "waiting_on_you": L("Waiting for you"), "settling": L("Finishing"),
     ]
 
     /// The phase hint after "Working for …": "Retrying 2/10 in 8s", "Thinking · ~1.2k tokens", "Compacting context".
@@ -321,12 +321,12 @@ public enum AgentPresentation {
         if let h = live.hint, !h.isEmpty { return h }
         if live.phase == "retrying", let r = live.retry {
             let of = r.max.map { "\(r.attempt)/\($0)" } ?? "\(r.attempt)"
-            let wait = r.delayMs.map { " in \(max(1, Int(($0 / 1000).rounded())))s" } ?? ""
-            return "\(r.why.map { "\($0) · " } ?? "")Retrying \(of)\(wait)"
+            let wait = r.delayMs.map { L(" in {value}s", ["value": max(1, Int(($0 / 1000).rounded()))]) } ?? ""
+            return (r.why.map { "\($0) · " } ?? "") + L("Retrying {attempt}", ["attempt": of]) + wait
         }
         if live.phase == "thinking", let t = live.thinkingTokens, t > 0 {
             let k = t >= 1000 ? (t >= 10_000 ? "\(Int((Double(t) / 1000).rounded()))k" : String(format: "%.1fk", Double(t) / 1000)) : "\(t)"
-            return "Thinking · ~\(k) tokens"
+            return L("Thinking · ~{k} tokens", ["k": k])
         }
         return phaseHints[live.phase]
     }
@@ -397,32 +397,32 @@ public enum AgentPresentation {
     public static func dividerText(_ it: AgentThreadItem) -> String {
         if let t = it.payload.text, !t.isEmpty { return t }
         switch it.payload.divider {
-        case "external": return "Messages added in another app"
-        case "restart": return "The agent restarted"
-        case "release": return "Handed off to the terminal"
-        case "import": return "Imported history"
+        case "external": return L("Messages added in another app")
+        case "restart": return L("The agent restarted")
+        case "release": return L("Handed off to the terminal")
+        case "import": return L("Imported history")
         default: return ""
         }
     }
 
     /// "Importing history… 42%", or why it stopped.
     public static func importLabel(_ p: AgentImportProgress) -> String {
-        if let e = p.error, !e.isEmpty { return "Couldn't import all of the history: \(e)" }
+        if let e = p.error, !e.isEmpty { return L("Couldn't import all of the history: {e}", ["e": e]) }
         let what = switch p.phase {
-        case "recent": "Importing the latest messages"
-        case "subagents": "Importing subagents"
-        case "reparse": "Re-reading the session"
-        default: "Importing history"
+        case "recent": L("Importing the latest messages")
+        case "subagents": L("Importing subagents")
+        case "reparse": L("Re-reading the session")
+        default: L("Importing history")
         }
         return p.fraction.map { "\(what)… \(Int(($0 * 100).rounded()))%" } ?? "\(what)…"
     }
 
     public static func compactionLabel(_ it: AgentThreadItem) -> String {
-        if it.status == "running" { return "Compacting context" }
-        if it.status == "failed" { return "Context compaction failed" }
+        if it.status == "running" { return L("Compacting context") }
+        if it.status == "failed" { return L("Context compaction failed") }
         func k(_ n: Int) -> String { n >= 1000 ? "\(Int((Double(n) / 1000).rounded()))k" : "\(n)" }
-        if let pre = it.payload.preTokens, let post = it.payload.postTokens, pre > 0, post > 0 { return "Compacted · \(k(pre)) → \(k(post)) tokens" }
-        return "Compacted the conversation"
+        if let pre = it.payload.preTokens, let post = it.payload.postTokens, pre > 0, post > 0 { return L("Compacted · {value} → {value2} tokens", ["value": k(pre), "value2": k(post)]) }
+        return L("Compacted the conversation")
     }
 }
 
@@ -514,7 +514,7 @@ extension AgentPresentation {
             let inline = Set(steerItems.compactMap { $0.payload.steer?.uuid })
             // The Core's own divider ("3 messages added in Claude Code") says it already.
             if let run = extRuns[turn.turnId], !run.divided {
-                rows.append(.init(id: "\(turn.turnId):ext", kind: .external(turn: turn, label: turn.externalLabel ?? "another app", count: run.count)))
+                rows.append(.init(id: "\(turn.turnId):ext", kind: .external(turn: turn, label: turn.externalLabel ?? L("another app"), count: run.count)))
             }
             if !prompt.isEmpty {
                 // Steers with a row of their own leave the prompt's chips (the rest are still on their way).
@@ -647,7 +647,7 @@ extension AgentPresentation {
     }
 
     /// "Waiting on 2 background tasks".
-    public static func waitingTitle(_ count: Int) -> String { "Waiting on \(plural(count, "background task", "background tasks"))" }
+    public static func waitingTitle(_ count: Int) -> String { LN(count, "Waiting on {count} background task", "Waiting on {count} background tasks") }
 
     /// A background task by name: its label, else "command bg9" / "subagent a1".
     public static func backgroundTaskLabel(_ t: AgentBackground.Task) -> String {
@@ -662,7 +662,7 @@ extension AgentPresentation {
             let l = backgroundTaskLabel(t).replacingOccurrences(of: "\n", with: " ")
             return l.count > length ? String(l.prefix(length - 1)).trimmingCharacters(in: .whitespaces) + "…" : l
         }
-        return tasks.count > max ? names + ["+\(tasks.count - max) more"] : names
+        return tasks.count > max ? names + [L("+{value} more", ["value": tasks.count - max])] : names
     }
 
     /// Live subagents and background tasks, for the bar above the composer.
@@ -694,14 +694,14 @@ extension AgentPresentation {
             let tool = need?.tool ?? pendingItem?.payload.tool
             let input = need?.args ?? pendingItem?.payload.input
             let kind = need?.kind ?? (pendingItem?.type == "user_input_request" ? "question" : "approval")
-            if kind == "question" || kind == "elicitation" { return (.needs, "Needs you: answer a question") }
-            if kind == "plan_review" || tool == "ExitPlanMode" { return (.needs, "Needs you: review the plan") }
+            if kind == "question" || kind == "elicitation" { return (.needs, L("Needs you: answer a question")) }
+            if kind == "plan_review" || tool == "ExitPlanMode" { return (.needs, L("Needs you: review the plan")) }
             let d = describeTool(tool ?? "tool", input)
             let target = d.icon == .edit || d.icon == .file ? baseName(d.target) : d.target
-            return (.needs, "Needs you: \(d.ask)\(target.isEmpty ? "" : " \(target)")")
+            return (.needs, L("Needs you: {ask}", ["ask": target.isEmpty ? d.ask : "\(d.ask) \(target)"]))
         }
         let bg = liveSubagents(state).filter { $0.type == "background_task" || $0.payload.background }
-        if !bg.isEmpty { return (.busy, "\(plural(bg.count, "background task", "background tasks")) running") }
+        if !bg.isEmpty { return (.busy, LN(bg.count, "{count} background task running", "{count} background tasks running")) }
         return nil
     }
 }
@@ -736,13 +736,13 @@ extension AgentPresentation {
         switch av.availability {
         case "released":
             var buttons: [AgentBanner.Button] = []
-            if let c = resumeCommand?.command { buttons.append(.init(label: "Copy Command", action: .copyCommand(c), primary: true)) }
-            if handoff { buttons.append(.init(label: "Take Back", action: .takeBack, primary: resumeCommand == nil)) }
-            return .init(id: "ownership", tone: .info, title: "Handed off to the terminal",
-                         detail: resumeCommand?.command ?? "Melon closed its session so another app can carry it on.", busy: false, buttons: buttons)
+            if let c = resumeCommand?.command { buttons.append(.init(label: L("Copy Command"), action: .copyCommand(c), primary: true)) }
+            if handoff { buttons.append(.init(label: L("Take Back"), action: .takeBack, primary: resumeCommand == nil)) }
+            return .init(id: "ownership", tone: .info, title: L("Handed off to the terminal"),
+                         detail: resumeCommand?.command ?? L("Melon closed its session so another app can carry it on."), busy: false, buttons: buttons)
         case "unavailable":
-            return .init(id: "ownership", tone: .warn, title: "This session can't be carried on here", detail: av.reasonText ?? av.reason,
-                         busy: false, buttons: handoff ? [.init(label: "Fork into This Space", action: .forkNow, primary: true)] : [])
+            return .init(id: "ownership", tone: .warn, title: L("This session can't be carried on here"), detail: av.reasonText ?? av.reason,
+                         busy: false, buttons: handoff ? [.init(label: L("Fork into This Space"), action: .forkNow, primary: true)] : [])
         default:
             return nil
         }
@@ -751,29 +751,29 @@ extension AgentPresentation {
     public static func retryBanner(_ live: AgentLive?) -> AgentBanner? {
         guard let live, live.phase == "retrying", let r = live.retry else { return nil }
         let of = r.max.map { "\(r.attempt)/\($0)" } ?? "\(r.attempt)"
-        let wait = r.delayMs.map { " in \(max(1, Int(($0 / 1000).rounded())))s" } ?? ""
-        return .init(id: "retry", tone: .warn, title: "\(r.why ?? "The provider is busy") · retrying \(of)\(wait)", detail: nil, busy: true, buttons: [])
+        let wait = r.delayMs.map { L(" in {value}s", ["value": max(1, Int(($0 / 1000).rounded()))]) } ?? ""
+        return .init(id: "retry", tone: .warn, title: (r.why ?? L("The provider is busy")) + " · " + L("Retrying {attempt}", ["attempt": of]) + wait, detail: nil, busy: true, buttons: [])
     }
 
     /// A held queue (after a restart, a Stop, a usage limit): what holds it and how to let it go.
     public static func pausedBanner(_ thread: AgentThreadInfo?, queued: Int) -> AgentBanner? {
         guard let p = thread?.queuePaused, queued > 0 else { return nil }
         let why = switch p.reason {
-        case "core_restart": "Melon restarted, so the queue is on hold."
-        case "stopped": "You stopped the agent, so the queue is on hold."
-        case "usage_limit": p.resumesAt.map { "Usage limit reached. The queue resumes at \(Date(timeIntervalSince1970: $0 / 1000).formatted(date: .omitted, time: .shortened))." } ?? "Usage limit reached. The queue waits until it resets."
-        default: "The agent stopped, so the queue is on hold."
+        case "core_restart": L("Melon restarted, so the queue is on hold.")
+        case "stopped": L("You stopped the agent, so the queue is on hold.")
+        case "usage_limit": p.resumesAt.map { L("Usage limit reached. The queue resumes at {value}.", ["value": Date(timeIntervalSince1970: $0 / 1000).formatted(date: .omitted, time: .shortened)]) } ?? L("Usage limit reached. The queue waits until it resets.")
+        default: L("The agent stopped, so the queue is on hold.")
         }
-        return .init(id: "paused", tone: .info, title: "\(plural(queued, "message", "messages")) waiting", detail: why, busy: false,
-                     buttons: [.init(label: "Resume Queue", action: .resumeQueue, primary: true)])
+        return .init(id: "paused", tone: .info, title: LN(queued, "{count} message waiting", "{count} messages waiting"), detail: why, busy: false,
+                     buttons: [.init(label: L("Resume Queue"), action: .resumeQueue, primary: true)])
     }
 
     /// "Next", "When Claude Code closes", "Parked".
     public static func gateLabel(_ t: AgentTurn, holder: String?) -> String {
         switch t.gate {
-        case "external_free": "When \(holder ?? "the other app") closes"
-        case "manual": "Parked"
-        default: "Next"
+        case "external_free": L("When {holder} closes", ["holder": holder ?? L("the other app")])
+        case "manual": L("Parked")
+        default: L("Next")
         }
     }
 }

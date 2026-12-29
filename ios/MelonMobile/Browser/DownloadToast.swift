@@ -1,5 +1,6 @@
 import SwiftUI
 import QuickLook
+import MelonKit
 
 /// The download under way over the page, as Safari shows it: the file, its progress and a stop button; once done,
 /// "Downloaded" with Open (Quick Look) for a few seconds. Tapping it opens Downloads; swiping it down lets it go.
@@ -53,14 +54,14 @@ struct DownloadToast: View {
                     Image(systemName: "xmark").font(.subheadline.weight(.semibold)).frame(width: 36, height: 36)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Stop Download")
+                .accessibilityLabel(L("Stop Download"))
             case .finished:
                 Button {
                     preview = item.fileURL
                     model.downloads.markSeen()
                     model.downloads.dismissToast(item.id)
                 } label: {
-                    Text("Open").font(.subheadline.weight(.semibold)).padding(.horizontal, 14).frame(minHeight: 36)
+                    Text(L("Open")).font(.subheadline.weight(.semibold)).padding(.horizontal, 14).frame(minHeight: 36)
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .capsule)
@@ -127,7 +128,7 @@ struct IndeterminateBar: View {
         .frame(height: 4)
         .background(.quaternary, in: .capsule)
         .accessibilityElement()
-        .accessibilityLabel("Downloading, size unknown")
+        .accessibilityLabel(L("Downloading, size unknown"))
     }
 }
 
@@ -156,8 +157,8 @@ extension View {
             isPresented: Binding(get: { downloads.request != nil }, set: { _ in }),
             presenting: request
         ) { r in
-            Button("Cancel", role: .cancel) { downloads.answer(r, download: false) }
-            Button("Download") { downloads.answer(r, download: true) }
+            Button(L("Cancel"), role: .cancel) { downloads.answer(r, download: false) }
+            Button(L("Download")) { downloads.answer(r, download: true) }
         } message: { r in
             Text(r.message)
         }

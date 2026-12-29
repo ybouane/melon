@@ -142,20 +142,20 @@ enum LinkFailure: Error, Equatable, Sendable {
     var kitError: MelonKitError {
         switch self {
         case .keyChanged: .identityMismatch
-        case .needsPairing: .noAccess("Pair this phone with the server again.")
+        case .needsPairing: .noAccess(L("Pair this phone with the server again."))
         case .denied(let r): .noAccess(Self.denialText(r))
-        case .version(let why): .protocolError("This server runs an incompatible Melon (\(why)). Update Melon.")
+        case .version(let why): .protocolError(L("This server runs an incompatible Melon ({why}). Update Melon.", ["why": why]))
         }
     }
 
     static func denialText(_ reason: String) -> String {
         switch reason {
-        case "revoked": "This phone's access was removed on the server."
-        case "unknown-device": "This phone isn't authorized on that server."
-        case "invite-invalid": "This pairing code was already used or is invalid. Create a new one."
-        case "expired": "The pairing request expired before anyone approved it."
-        case "declined": "The pairing request was declined."
-        default: "Access denied (\(reason))."
+        case "revoked": L("This phone's access was removed on the server.")
+        case "unknown-device": L("This phone isn't authorized on that server.")
+        case "invite-invalid": L("This pairing code was already used or is invalid. Create a new one.")
+        case "expired": L("The pairing request expired before anyone approved it.")
+        case "declined": L("The pairing request was declined.")
+        default: L("Access denied ({reason}).", ["reason": reason])
         }
     }
 }
@@ -208,7 +208,7 @@ actor ConnectionCore {
     private var unsafePending = Set<Int>()
     private var timers: [Int: Task<Void, Never>] = [:]
     private var nextId = 1
-    private(set) var state: LinkState = .offline("Not connected")
+    private(set) var state: LinkState = .offline(L("Not connected"))
     /// The last refusal's reason (`unknown-device`, `revoked`, …), for the grant flow.
     private(set) var lastDenial: String?
 
@@ -306,7 +306,7 @@ actor ConnectionCore {
     // MARK: Connect
 
     func ensureConnected() async throws {
-        if closed { throw MelonKitError.offline("Disconnected.") }
+        if closed { throw MelonKitError.offline(L("Disconnected.")) }
         if let stopped { throw stopped.kitError }
         if link != nil { return }
         if let c = connecting { try await c.value; return }
@@ -324,7 +324,7 @@ actor ConnectionCore {
             connecting = nil
         } catch {
             connecting = nil
-            if closed { throw MelonKitError.offline("Disconnected.") }
+            if closed { throw MelonKitError.offline(L("Disconnected.")) }
             switch error {
             case let f as LinkFailure:
                 switch f {
@@ -342,11 +342,11 @@ actor ConnectionCore {
                     invite = nil
                     setState(.revoked)
                 case .version(let why):
-                    setState(.offline("This server runs an incompatible Melon (\(why))."))
+                    setState(.offline(L("This server runs an incompatible Melon ({why}).", ["why": why])))
                 }
                 throw f.kitError
             default:
-                let why = (error as? LocalizedError)?.errorDescription ?? "Can't reach \(record.name ?? "this server")."
+                let why = (error as? LocalizedError)?.errorDescription ?? L("Can't reach {name}.", ["name": record.name ?? L("this server")])
                 setState(.offline(why))
                 scheduleRetry()
                 throw MelonKitError.offline(why)
@@ -364,7 +364,7 @@ actor ConnectionCore {
         if record.routes.isEmpty, let t = leaseTask { _ = await t.value; leaseTask = nil }
         var tried = Set<String>()
         var cloudTried = leaseTask != nil
-        var lastError: Error = MelonKitError.offline("No address for \(record.name ?? "this server") yet.")
+        var lastError: Error = MelonKitError.offline(L("No address for {name} yet.", ["name": record.name ?? L("this server")]))
         while true {
             try Task.checkCancellation()
             let candidates = allRoutes.filter { !tried.contains($0.url) }
@@ -407,9 +407,9 @@ actor ConnectionCore {
     }
 
     private static func describe(_ f: Transport.RaceFailure, name: String?) -> String {
-        let who = name ?? "this server"
-        if f.errors.contains(where: { Transport.isDNSFailure($0.error) }) { return "Can't find \(who) on the network yet." }
-        return "Can't reach \(who). Check that it's on and online."
+        let who = name ?? L("this server")
+        if f.errors.contains(where: { Transport.isDNSFailure($0.error) }) { return L("Can't find {who} on the network yet.", ["who": who]) }
+        return L("Can't reach {who}. Check that it's on and online.", ["who": who])
     }
 
     /// The secure session over one opened socket, then the app hello/welcome.
@@ -486,7 +486,7 @@ actor ConnectionCore {
             let welcome = try await hello(on: s.channel, gen, timeout: .seconds(direct ? 8 : 15))
             linkHandshakeMs = Self.ms(ContinuousClock.now - helloAt)
             guard welcome["serverId"]?.string.map({ $0 == record.serverId }) ?? true else {
-                throw MelonKitError.protocolError("Welcome from a different server.")
+                throw MelonKitError.protocolError(L("Welcome from a different server."))
             }
             adopt(welcome: welcome, hello: s.serverHello, route: socket.route)
             if used != nil, record.accountAdmitted != true {
@@ -525,16 +525,16 @@ actor ConnectionCore {
         switch e {
         case .keyChanged: return LinkFailure.keyChanged
         case .denied(let reason) where reason == "rate-limited":
-            return MelonKitError.offline("The server is limiting connection attempts. Try again in a minute.")
+            return MelonKitError.offline(L("The server is limiting connection attempts. Try again in a minute."))
         case .denied(let reason) where reason == "version":
-            return LinkFailure.version("it refused this phone's protocol version")
+            return LinkFailure.version(L("it refused this phone's protocol version"))
         case .denied(let reason): return LinkFailure.denied(reason)
         case .version(let why): return LinkFailure.version(why)
         case .wrongServer, .badCertificate:
             // Some other machine answers at this address (a reused LAN address, a stale tunnel): try the next route.
-            return MelonKitError.offline("\(route.url) reaches a different Melon Server.")
-        case .timeout: return MelonKitError.offline("The server didn't answer in time.")
-        case .closed, .protocolError: return MelonKitError.offline("The connection closed during the handshake.")
+            return MelonKitError.offline(L("{url} reaches a different Melon Server.", ["url": route.url]))
+        case .timeout: return MelonKitError.offline(L("The server didn't answer in time."))
+        case .closed, .protocolError: return MelonKitError.offline(L("The connection closed during the handshake."))
         }
     }
 
@@ -548,7 +548,7 @@ actor ConnectionCore {
             appWelcome = (gen, cont)
             Task { [weak self] in
                 try? await Task.sleep(for: timeout)
-                await self?.failWelcome(gen, MelonKitError.offline("The server didn't answer."))
+                await self?.failWelcome(gen, MelonKitError.offline(L("The server didn't answer.")))
             }
         }
     }
@@ -635,7 +635,7 @@ actor ConnectionCore {
             revoked = true
             lastDenial = "revoked"
         }
-        failWelcome(gen, MelonKitError.offline("The connection closed."))
+        failWelcome(gen, MelonKitError.offline(L("The connection closed.")))
         guard let l = link, l.generation == gen else { return }
         link = nil
         for t in l.tasks { t.cancel() }
@@ -937,15 +937,15 @@ actor ConnectionCore {
     static func probeText(_ e: Error) -> String {
         if let u = e as? URLError {
             switch u.code {
-            case .timedOut: return "No answer"
-            case .cannotFindHost, .dnsLookupFailed: return "Name not found"
-            case .cannotConnectToHost: return "Refused"
-            case .notConnectedToInternet, .networkConnectionLost: return "No network"
-            default: return "Unreachable"
+            case .timedOut: return L("No answer")
+            case .cannotFindHost, .dnsLookupFailed: return L("Name not found")
+            case .cannotConnectToHost: return L("Refused")
+            case .notConnectedToInternet, .networkConnectionLost: return L("No network")
+            default: return L("Unreachable")
             }
         }
         if let k = e as? MelonKitError, case .offline(let why) = k { return why }
-        return "Unreachable"
+        return L("Unreachable")
     }
 
     /// Tests: how many links this connection opened.
@@ -968,8 +968,8 @@ actor ConnectionCore {
         }
         link = nil
         opening = nil
-        failWelcome(generation, MelonKitError.offline("Disconnected."))
-        failPending(MelonKitError.offline("Disconnected."))
+        failWelcome(generation, MelonKitError.offline(L("Disconnected.")))
+        failPending(MelonKitError.offline(L("Disconnected.")))
         save()
         hub.finishAll()
     }
@@ -978,7 +978,7 @@ actor ConnectionCore {
 
     /// A call was on a link that went away before its answer came: whether the server acted on it is unknown.
     struct LinkLost: Error {}
-    static let lostText = "The connection to the server was lost."
+    static let lostText = L("The connection to the server was lost.")
 
     /// Calls that may simply be sent again on the next link when the one they were on drops: reads and subscriptions,
     /// and commands carrying a `commandId` (the Core's receipt answers a repeat with the first result).
@@ -1017,7 +1017,7 @@ actor ConnectionCore {
 
     private func callOnce(_ method: String, _ params: JSON, deadline: TimeInterval) async throws -> (JSON, Int) {
         try await ensureConnected()
-        guard let l = link else { throw MelonKitError.offline("Not connected.") }
+        guard let l = link else { throw MelonKitError.offline(L("Not connected.")) }
         let id = nextId
         nextId += 1
         let frame: JSON = ["t": "req", "id": .number(Double(id)), "method": .string(method), "params": params,
@@ -1053,7 +1053,7 @@ actor ConnectionCore {
         guard let c = pending.removeValue(forKey: id) else { return }
         unsafePending.remove(id)
         timers[id] = nil
-        c.resume(throwing: MelonKitError.server(code: "deadline_exceeded", message: "\(method) took too long."))
+        c.resume(throwing: MelonKitError.server(code: "deadline_exceeded", message: L("{method} took too long.", ["method": method])))
         await link?.channel.send(type: .rpc, json: ["t": "cancel", "id": .number(Double(id))])
     }
 

@@ -24,31 +24,31 @@ struct PairView: View {
                 scanner
             case .confirm(let link, let addresses):
                 VStack(spacing: 12) {
-                    StateView(symbol: "questionmark.circle", title: "Pair with \(serverName ?? "this server")?",
-                              message: "Something asked Melon to open this pairing link. Pair only with your own computer, and only if you just asked for the link."
+                    StateView(symbol: "questionmark.circle", title: L("Pair with {serverName}?", ["serverName": serverName ?? L("this server")]),
+                              message: L("Something asked Melon to open this pairing link. Pair only with your own computer, and only if you just asked for the link.")
                                   + (addresses.isEmpty ? "" : "\n\n" + addresses.joined(separator: "\n")),
-                              actionTitle: "Pair") { pair(link) }
-                    Button("Don’t Pair", role: .cancel) { close() }
+                              actionTitle: L("Pair")) { pair(link) }
+                    Button(L("Don’t Pair"), role: .cancel) { close() }
                         .buttonStyle(.glass)
                         .controlSize(.large)
                         .accessibilityIdentifier("pair-decline")
                 }
                 .padding(.bottom, 24)
             case .connecting:
-                StateView(symbol: "lock.shield", title: "Connecting…", message: "Checking \(serverName ?? "the server")'s identity.", progress: true)
+                StateView(symbol: "lock.shield", title: L(L("Connecting…")), message: L("Checking {serverName}'s identity.", ["serverName": serverName ?? L("the server")]), progress: true)
             case .waiting(let words, let fingerprint, let expiresAt):
                 PairingWaitView(serverName: serverName, words: words, fingerprint: fingerprint, expiresAt: expiresAt) { pairing.cancel() }
             case .paired(let name):
-                StateView(symbol: "checkmark.circle.fill", title: "Paired", message: "This phone can now open \(name)'s Spaces.",
-                          actionTitle: "Done") { close() }
+                StateView(symbol: "checkmark.circle.fill", title: L("Paired"), message: L("This phone can now open {name}'s Spaces.", ["name": name]),
+                          actionTitle: L("Done")) { close() }
             case .failed(let why):
-                StateView(symbol: "exclamationmark.triangle", title: "Couldn't Pair", message: why, actionTitle: "Try Again") {
+                StateView(symbol: "exclamationmark.triangle", title: L("Couldn't Pair"), message: why, actionTitle: L("Try Again")) {
                     pairing.phase = .scanning
                 }
             }
         }
         .animation(.smooth, value: phase)
-        .navigationTitle("Pair a Server")
+        .navigationTitle(L("Pair a Server"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if let initialLink, !initialLink.isEmpty, phase == .scanning { pairing.offer(initialLink, model: model) }
@@ -59,7 +59,7 @@ struct PairView: View {
             content
         } else {
             NavigationStack {
-                content.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { pairing.stop(); dismiss() } } }
+                content.toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Cancel")) { pairing.stop(); dismiss() } } }
             }
         }
     }
@@ -68,8 +68,8 @@ struct PairView: View {
         VStack(spacing: 16) {
             ZStack {
                 if cameraDenied {
-                    ContentUnavailableView("Camera Access Needed", systemImage: "camera",
-                                           description: Text("Allow camera access in Settings to scan, or paste the link below."))
+                    ContentUnavailableView(L("Camera Access Needed"), systemImage: "camera",
+                                           description: Text(L("Allow camera access in Settings to scan, or paste the link below.")))
                 } else {
                     QRScannerView { code in
                         if PairLink.looksLikeLink(code) || code.lowercased().hasPrefix("melon-pair://") { pair(code) }
@@ -85,16 +85,16 @@ struct PairView: View {
             .aspectRatio(1, contentMode: .fit)
             .clipShape(.rect(cornerRadius: 28, style: .continuous))
             .padding(.horizontal, 20)
-            .accessibilityLabel("Camera viewfinder for the pairing code")
+            .accessibilityLabel(L("Camera viewfinder for the pairing code"))
 
-            Text("In Melon on your computer, open Settings › Devices › Pair a Device and point the camera at the code.")
+            Text(L("In Melon on your computer, open Settings › Devices › Pair a Device and point the camera at the code."))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
 
             HStack(spacing: 10) {
-                TextField("Or paste a melon://pair link", text: $link)
+                TextField(L("Or paste a melon://pair link"), text: $link)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
@@ -103,7 +103,7 @@ struct PairView: View {
                     .glassEffect(.regular.interactive(), in: .capsule)
                     .onSubmit { pair(link) }
                     .accessibilityIdentifier("pair-link-field")
-                Button("Pair") { pair(link) }
+                Button(L("Pair")) { pair(link) }
                     .buttonStyle(.glassProminent)
                     .disabled(!PairLink.looksLikeLink(link))
             }
@@ -140,15 +140,15 @@ struct PairingWaitView: View {
                 .glassEffect(.regular, in: .circle)
                 .accessibilityHidden(true)
             VStack(spacing: 8) {
-                Text("Waiting for Approval")
+                Text(L("Waiting for Approval"))
                     .font(.title2.weight(.semibold))
-                Text("Approve this phone in Melon on another device that already has access\(serverName.map { " to \($0)" } ?? "").")
+                Text(L("Approve this phone in Melon on another device that already has access{value}.", ["value": serverName.map { " to \($0)" } ?? ""]))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
             VStack(spacing: 10) {
-                Text("Check that it shows")
+                Text(L("Check that it shows"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 14) {
@@ -158,7 +158,7 @@ struct PairingWaitView: View {
                     }
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Fingerprint words: \(words.map { String($0) }.joined(separator: " "))")
+                .accessibilityLabel(L("Fingerprint words: {value}", ["value": words.map { String($0) }.joined(separator: " ")]))
                 .accessibilityIdentifier("pair-fingerprint-words")
                 Text(fingerprint)
                     .font(.caption2.monospaced())
@@ -171,12 +171,12 @@ struct PairingWaitView: View {
             .frame(maxWidth: .infinity)
             .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
             if let expiresAt {
-                Text("The code expires in \(expiresAt, style: .timer)")
+                Text("\(L("The code expires in")) \(Text(expiresAt, style: .timer))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            Button("Cancel", role: .cancel, action: cancel)
+            Button(L("Cancel"), role: .cancel, action: cancel)
                 .buttonStyle(.glass)
                 .controlSize(.large)
         }

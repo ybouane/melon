@@ -35,10 +35,10 @@ final class PairingModel {
         }
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.lowercased().hasPrefix("melon-pair://") {
-            phase = .failed("This code is from an older Melon. Update Melon on the computer, then create a new pairing code.")
+            phase = .failed(L("This code is from an older Melon. Update Melon on the computer, then create a new pairing code."))
             return
         }
-        guard PairLink.looksLikeLink(trimmed) else { phase = .failed("That isn't a Melon pairing link."); return }
+        guard PairLink.looksLikeLink(trimmed) else { phase = .failed(L("That isn't a Melon pairing link.")); return }
         if model.isDemo { return demoPair() }
         let parsed: PairLink
         do { parsed = try PairLink(trimmed) } catch { phase = .failed(error.localizedDescription); return }

@@ -299,7 +299,7 @@ public final class AgentThreadClient {
         if let firstSnapshot { p["snapshot"] = firstSnapshot }
         do {
             let r = try await session.call(method, .object(p))
-            guard let result = AgentSubscribeResult(json: r) else { throw MelonKitError.protocolError("The agent stream answered in a shape this app doesn't know.") }
+            guard let result = AgentSubscribeResult(json: r) else { throw MelonKitError.protocolError(L("The agent stream answered in a shape this app doesn't know.")) }
             mode = .v2
             state.apply(result)
             ready = true
@@ -517,7 +517,7 @@ public final class AgentThreadClient {
         if mode == .legacy {
             // The legacy queue lives on the run: remove, or send into the running turn.
             guard let turnId, action == "cancel" || action == "promote_to_steer" else {
-                throw MelonKitError.notImplemented("Changing the queue on this computer's Melon")
+                throw MelonKitError.notImplemented(L("Changing the queue on this computer's Melon"))
             }
             let id = turnId.hasPrefix("Q") ? String(turnId.dropFirst()) : turnId
             _ = try await session.call("agents.queued", ["runId": .string(threadId), "id": .string(id), "action": action == "cancel" ? "remove" : "steer"])

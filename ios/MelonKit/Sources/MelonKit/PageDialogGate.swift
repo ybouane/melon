@@ -11,7 +11,7 @@ public struct PageDialogGate: Sendable {
     }
 
     /// The button that stops them.
-    public static let stopTitle = "Block More Dialogs"
+    public static let stopTitle = L("Block More Dialogs")
 
     private var site: String?
     private var shown = 0
@@ -33,8 +33,8 @@ public struct PageDialogGate: Sendable {
 
     static func title(frame: URL?, page: URL?) -> String {
         let host = frame?.host() ?? ""
-        if origin(frame) == origin(page) { return host.isEmpty ? "This page says" : "\(host) says" }
-        return host.isEmpty ? "An embedded page says" : "An embedded page at \(host) says"
+        if origin(frame) == origin(page) { return host.isEmpty ? L("This page says") : "\(host) says" }
+        return host.isEmpty ? L("An embedded page says") : L("An embedded page at {host} says", ["host": host])
     }
 
     private static func origin(_ url: URL?) -> String {

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import MelonKit
 
 /// One download under way, as whatever is fetching it reports it (`WKDownload` on the iPhone, OkHttp on Android).
 @MainActor
@@ -42,10 +43,10 @@ final class DownloadManager: NSObject {
         var toastText: String {
             let got = DownloadManager.size(received)
             switch state {
-            case .running: return expected > 0 ? "\(got) of \(DownloadManager.size(expected))" : "Downloading… \(got)"
-            case .finished: return "Downloaded · \(got)"
-            case .failed: return error ?? "Download failed"
-            case .cancelled: return "Stopped"
+            case .running: return expected > 0 ? "\(got) of \(DownloadManager.size(expected))" : L("Downloading… {got}", ["got": got])
+            case .finished: return L("Downloaded · {got}", ["got": got])
+            case .failed: return error ?? L("Download failed")
+            case .cancelled: return L("Stopped")
             }
         }
     }
@@ -57,7 +58,7 @@ final class DownloadManager: NSObject {
         var size: Int64
         var host: String?
 
-        var title: String { "Do you want to download “\(filename)”?" }
+        var title: String { L("Do you want to download “{filename}”?", ["filename": filename]) }
         var message: String {
             [size > 0 ? DownloadManager.size(size) : nil, host.map { "from \($0)" }].compactMap { $0 }.joined(separator: " ")
         }
@@ -244,7 +245,7 @@ final class DownloadManager: NSObject {
         }
         guard let staged = e.staged, state == .finished else { return done(state, error, nil, nil) }
         keep(staged) { path, name in
-            guard let path else { return done(.failed, "Couldn’t save the file.", nil, nil) }
+            guard let path else { return done(.failed, L("Couldn’t save the file."), nil, nil) }
             done(.finished, error, path, name)
         }
     }

@@ -115,7 +115,7 @@ final class EnvironmentService: EnvironmentImpl {
 
     private func publishServers() {
         hub?.servers = records.values.map { r in
-            PairedServer(id: r.serverId, name: r.name ?? "Melon Server", fingerprint: r.isPinned ? r.edPub.flatMap(MelonSecure.displayFingerprint) : nil,
+            PairedServer(id: r.serverId, name: r.name ?? L("Melon Server"), fingerprint: r.isPinned ? r.edPub.flatMap(MelonSecure.displayFingerprint) : nil,
                          needsPairing: r.needsPairing, keyChanged: r.keyChanged == true, addresses: r.routes, spaceIds: r.spaceIds,
                          pairedHere: r.knownThrough == .paired)
         }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
@@ -322,7 +322,7 @@ final class EnvironmentService: EnvironmentImpl {
             // Refused by the server and nobody to ask: say what the server said.
             if let accountRefusal { setStatus(spaceId, .revoked); throw accountRefusal }
             setStatus(spaceId, .notShared)
-            throw MelonKitError.noAccess("This Space isn't shared from its computer.")
+            throw MelonKitError.noAccess(L("This Space isn't shared from its computer."))
         }
 
         var grant = sync.grant(for: spaceId)
@@ -339,17 +339,17 @@ final class EnvironmentService: EnvironmentImpl {
             if sync.grant(for: spaceId)?.state != .active || sync.grant(for: spaceId)?.sealed == nil { try? await sync.refreshShares() }
             grant = sync.grant(for: spaceId) ?? g
             if grant?.state == .pending, clock.now > deadline {
-                setStatus(spaceId, .offline("The computer didn't answer. Open Melon on it and try again."))
-                throw MelonKitError.offline("The computer that owns this Space didn't answer. Open Melon on it and try again.")
+                setStatus(spaceId, .offline(L("The computer didn't answer. Open Melon on it and try again.")))
+                throw MelonKitError.offline(L("The computer that owns this Space didn't answer. Open Melon on it and try again."))
             }
         }
         guard let grant, grant.state == .active else {
             setStatus(spaceId, .revoked)
-            throw MelonKitError.noAccess("Access to this Space was revoked on its computer.")
+            throw MelonKitError.noAccess(L("Access to this Space was revoked on its computer."))
         }
         guard let sealed = grant.sealed else {
-            setStatus(spaceId, .offline("Update Melon on the computer that owns this Space."))
-            throw MelonKitError.noAccess("The computer that owns this Space needs a newer Melon to share it with this phone.")
+            setStatus(spaceId, .offline(L("Update Melon on the computer that owns this Space.")))
+            throw MelonKitError.noAccess(L("The computer that owns this Space needs a newer Melon to share it with this phone."))
         }
         let opened: OpenedGrant
         do {
@@ -429,7 +429,7 @@ final class EnvironmentService: EnvironmentImpl {
 
     func session(environmentId: String) async throws -> RemoteSession {
         guard let r = records[environmentId] ?? records.values.first(where: { $0.environmentId == environmentId }) else {
-            throw MelonKitError.noAccess("This phone isn't paired with that server.")
+            throw MelonKitError.noAccess(L("This phone isn't paired with that server."))
         }
         let c = connection(for: r)
         try await c.core.ensureConnected()
@@ -459,13 +459,13 @@ final class EnvironmentService: EnvironmentImpl {
     /// is the server's answer, not a reason to ask another device.
     private func openByAccount(spaceId: String) async throws -> RemoteSession {
         guard vault?.keyring != nil else {
-            setStatus(spaceId, .offline("Approve this phone for your Melon account first (Settings › Sync)."))
-            throw MelonKitError.noAccess("This phone needs your account's key to open this Space: approve it from another device, or use your recovery words.")
+            setStatus(spaceId, .offline(L("Approve this phone for your Melon account first (Settings › Sync).")))
+            throw MelonKitError.noAccess(L("This phone needs your account's key to open this Space: approve it from another device, or use your recovery words."))
         }
         // The Space's record names its server; until a device that knows it writes it there, there's nothing to reach.
         guard let serverId = serverId(forSpace: spaceId) else {
             setStatus(spaceId, .waitingForServer)
-            throw MelonKitError.offline("This Space doesn't name its server yet. It will once a device that reaches the server syncs it.")
+            throw MelonKitError.offline(L("This Space doesn't name its server yet. It will once a device that reaches the server syncs it."))
         }
         if let r = record(forSpace: spaceId, serverId: serverId), r.isPinned, r.serverId == serverId {
             if r.keyChanged == true { setStatus(spaceId, .keyChanged); throw MelonKitError.identityMismatch }
@@ -518,18 +518,18 @@ final class EnvironmentService: EnvironmentImpl {
         guard await cloud.tokens != nil else { throw MelonKitError.notSignedIn }
         let found: JSON
         do { found = try await cloud.request("GET", "/v1/servers/\(serverId)/endpoint") } catch let e as CloudError {
-            if e.status == 404 { throw MelonKitError.offline("This Space's server isn't published to your account yet.") }
+            if e.status == 404 { throw MelonKitError.offline(L("This Space's server isn't published to your account yet.")) }
             throw e.kitError
         }
         guard let edPub = found["edPub"]?.string, MelonSecure.serverId(of: edPub) == serverId else {
-            throw MelonKitError.protocolError("Melon Cloud named another server for this Space.")
+            throw MelonKitError.protocolError(L("Melon Cloud named another server for this Space."))
         }
         guard let lease = found["lease"], lease != .null else {
-            throw MelonKitError.offline("This Space's server hasn't said where it can be reached yet. Check that it's on and online.")
+            throw MelonKitError.offline(L("This Space's server hasn't said where it can be reached yet. Check that it's on and online."))
         }
         let key = vault?.keyring.flatMap { Vault.leaseKey($0, serverId: serverId) }
         guard case .success = EndpointLease.check(lease, edPub: edPub, newest: nil, leaseKey: key) else {
-            throw MelonKitError.offline("This Space's server address couldn't be verified.")
+            throw MelonKitError.offline(L("This Space's server address couldn't be verified."))
         }
         // A connection made for an unpinned (older) record is stopped as "needs pairing": start a fresh one.
         if connections[serverId] != nil { await dropConnection(serverId) }
@@ -682,7 +682,7 @@ final class EnvironmentService: EnvironmentImpl {
         guard let invite = link.invite else {
             // No invitation: an address update for a server already paired.
             guard records[link.serverId]?.isPinned == true else {
-                throw MelonKitError.protocolError("This link has no pairing code. Create a new one on the server.")
+                throw MelonKitError.protocolError(L("This link has no pairing code. Create a new one on the server."))
             }
             try await updateAddress(serverId: link.serverId, input: url)
             return summary(link.serverId)!
@@ -692,7 +692,7 @@ final class EnvironmentService: EnvironmentImpl {
         record.keyChanged = nil
         if let n = link.name { record.name = n }
         record.merge(link.routes)
-        guard !record.routes.isEmpty else { throw MelonKitError.offline("The link has no address to reach the server.") }
+        guard !record.routes.isEmpty else { throw MelonKitError.offline(L("The link has no address to reach the server.")) }
         await dropConnection(link.serverId)
         progress(.connecting)
         let words = device.fingerprintWords
@@ -722,14 +722,14 @@ final class EnvironmentService: EnvironmentImpl {
         saveRecords()
         linkChanged(paired.serverId, await core.state)
         routesChanged(paired.serverId, await core.routes)
-        progress(.paired(serverName: paired.name ?? "the server"))
+        progress(.paired(serverName: paired.name ?? L("the server")))
         return summary(paired.serverId)!
     }
 
     private func summary(_ id: String) -> PairedServer? { hub?.servers.first { $0.id == id } }
 
     func updateAddress(serverId: String, input: String) async throws {
-        guard var r = records[serverId], r.isPinned else { throw MelonKitError.noAccess("Pair this phone with the server first.") }
+        guard var r = records[serverId], r.isPinned else { throw MelonKitError.noAccess(L("Pair this phone with the server first.")) }
         let routes = try AddressInput.routes(from: input, serverId: serverId)
         if let c = connections[serverId] {
             await c.core.addRoutes(routes)

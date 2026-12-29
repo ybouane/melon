@@ -1,5 +1,6 @@
 import SwiftUI
 import QuickLook
+import MelonKit
 
 // MARK: - History
 
@@ -23,7 +24,7 @@ struct HistoryView: View {
                             .contextMenu {
                                 if let u = URL(string: e.url) {
                                     ShareLink(item: u)
-                                    Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = u }
+                                    Button(L("Copy Link"), systemImage: "doc.on.doc") { UIPasteboard.general.url = u }
                                 }
                             }
                         }
@@ -33,20 +34,20 @@ struct HistoryView: View {
             }
             .overlay {
                 if groups.isEmpty {
-                    ContentUnavailableView(query.isEmpty ? "No History" : "No Results", systemImage: "clock",
-                                           description: Text(query.isEmpty ? "Pages you visit appear here. Private tabs are never kept." : "Nothing matches “\(query)”."))
+                    ContentUnavailableView(query.isEmpty ? L("No History") : L("No Results"), systemImage: "clock",
+                                           description: Text(query.isEmpty ? L("Pages you visit appear here. Private tabs are never kept.") : L("Nothing matches “{query}”.", ["query": query])))
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
-            .navigationTitle("History")
+            .navigationTitle(L("History"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } }
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Clear…", role: .destructive) { confirmClear = true }.disabled(model.phone.history(in: model.historyProfile).isEmpty)
+                    Button(L(L("Clear…")), role: .destructive) { confirmClear = true }.disabled(model.phone.history(in: model.historyProfile).isEmpty)
                 }
             }
-            .confirmationDialog("Clear this Space's history", isPresented: $confirmClear, titleVisibility: .visible) {
+            .confirmationDialog(L("Clear this Space's history"), isPresented: $confirmClear, titleVisibility: .visible) {
                 ForEach(HistoryList.ClearRange.allCases, id: \.self) { range in
                     Button(range.title, role: .destructive) { model.phone.clearHistory(since: range.since, profile: model.historyProfile) }
                 }
@@ -77,7 +78,7 @@ struct FavoritesView: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
-                                Button("Rename", systemImage: "pencil") { newName = f.title; renaming = f }
+                                Button(L("Rename"), systemImage: "pencil") { newName = f.title; renaming = f }
                                 if let u = URL(string: f.url) { ShareLink(item: u) }
                             }
                         }
@@ -89,20 +90,20 @@ struct FavoritesView: View {
             }
             .overlay {
                 if model.phone.favorites.isEmpty {
-                    ContentUnavailableView("No Favorites", systemImage: "star", description: Text("Add a page from its ••• menu, or import a bookmarks file."))
+                    ContentUnavailableView(L("No Favorites"), systemImage: "star", description: Text(L("Add a page from its ••• menu, or import a bookmarks file.")))
                 }
             }
-            .navigationTitle("Favorites")
+            .navigationTitle(L("Favorites"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Import", systemImage: "square.and.arrow.down") { importing = true } }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L("Import"), systemImage: "square.and.arrow.down") { importing = true } }
+                ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } }
             }
             .bookmarksImporter(isPresented: $importing)
-            .alert("Rename Favorite", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-                TextField("Name", text: $newName)
-                Button("Save") { if let r = renaming { model.phone.renameFavorite(id: r.id, title: newName) } }
-                Button("Cancel", role: .cancel) {}
+            .alert(L("Rename Favorite"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField(L("Name"), text: $newName)
+                Button(L("Save")) { if let r = renaming { model.phone.renameFavorite(id: r.id, title: newName) } }
+                Button(L("Cancel"), role: .cancel) {}
             }
         }
     }
@@ -122,32 +123,32 @@ struct ArchiveView: View {
                         Button {
                             model.restoreAndOpen(a)
                         } label: {
-                            LibraryRow(title: a.title.isEmpty ? a.url : a.title, subtitle: "Archived \(RelativeTime.string(a.archivedAt))", url: URL(string: a.url))
+                            LibraryRow(title: a.title.isEmpty ? a.url : a.title, subtitle: L("Archived {value}", ["value": RelativeTime.string(a.archivedAt)]), url: URL(string: a.url))
                         }
                         .buttonStyle(.plain)
                         .swipeActions(edge: .leading) {
-                            Button("Restore", systemImage: "arrow.uturn.backward") { _ = model.phone.restore(a) }.tint(.accentColor)
+                            Button(L("Restore"), systemImage: "arrow.uturn.backward") { _ = model.phone.restore(a) }.tint(.accentColor)
                         }
                     }
                     .onDelete { idx in model.phone.removeArchived(Set(idx.map { model.phone.archive[$0].id })) }
                 } footer: {
                     if !model.phone.archive.isEmpty {
-                        Text("\(ThisDevice.spaceName) tabs you haven't opened for 7 days move here. Tap one to restore it.")
+                        Text((ThisDevice.isPad ? L("Tabs on this iPad you haven't opened for 7 days move here. Tap one to restore it.") : L("Tabs on this phone you haven't opened for 7 days move here. Tap one to restore it.")))
                     }
                 }
             }
             .overlay {
                 if model.phone.archive.isEmpty {
-                    ContentUnavailableView("Archive Is Empty", systemImage: "archivebox",
-                                           description: Text("\(ThisDevice.spaceName) tabs you haven't opened for 7 days are archived here, so the tab list stays short."))
+                    ContentUnavailableView(L("Archive Is Empty"), systemImage: "archivebox",
+                                           description: Text((ThisDevice.isPad ? L("Tabs on this iPad you haven't opened for 7 days are archived here, so the tab list stays short.") : L("Tabs on this phone you haven't opened for 7 days are archived here, so the tab list stays short."))))
                 }
             }
-            .navigationTitle("Archive")
+            .navigationTitle(L("Archive"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } }
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Clear Archive", role: .destructive) { model.phone.clearArchive() }.disabled(model.phone.archive.isEmpty)
+                    Button(L("Clear Archive"), role: .destructive) { model.phone.clearArchive() }.disabled(model.phone.archive.isEmpty)
                 }
             }
         }
@@ -183,40 +184,40 @@ struct DownloadsView: View {
                                 case .finished:
                                     Text(DownloadManager.size(item.received)).font(.caption).foregroundStyle(.secondary)
                                 case .failed:
-                                    Text(item.error ?? "Failed").font(.caption).foregroundStyle(.red)
+                                    Text(item.error ?? L("Failed")).font(.caption).foregroundStyle(.red)
                                 case .cancelled:
-                                    Text("Cancelled").font(.caption).foregroundStyle(.secondary)
+                                    Text(L("Cancelled")).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                             Spacer(minLength: 0)
                             if item.state == .running {
                                 Button { model.downloads.cancel(item) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                                    .buttonStyle(.plain).accessibilityLabel("Cancel download")
+                                    .buttonStyle(.plain).accessibilityLabel(L("Cancel download"))
                             }
                         }
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     .swipeActions {
-                        Button("Delete", systemImage: "trash", role: .destructive) { model.downloads.remove(item) }
+                        Button(L("Delete"), systemImage: "trash", role: .destructive) { model.downloads.remove(item) }
                         if let u = item.fileURL, item.state == .finished {
-                            Button("Share", systemImage: "square.and.arrow.up") { sharing = u }.tint(.blue)
+                            Button(L("Share"), systemImage: "square.and.arrow.up") { sharing = u }.tint(.blue)
                         }
                     }
                 }
             }
             .overlay {
                 if model.downloads.items.isEmpty {
-                    ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
-                                           description: Text("Files you download are saved to Melon › Downloads in the Files app."))
+                    ContentUnavailableView(L("No Downloads"), systemImage: "arrow.down.circle",
+                                           description: Text(L("Files you download are saved to Melon › Downloads in the Files app.")))
                 }
             }
-            .navigationTitle("Downloads")
+            .navigationTitle(L("Downloads"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } }
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Clear") { model.downloads.clearFinished() }.disabled(model.downloads.items.allSatisfy { $0.state == .running })
+                    Button(L("Clear")) { model.downloads.clearFinished() }.disabled(model.downloads.items.allSatisfy { $0.state == .running })
                 }
             }
             .quickLookPreview($preview)

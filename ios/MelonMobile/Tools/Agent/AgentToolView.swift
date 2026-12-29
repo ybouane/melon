@@ -91,36 +91,36 @@ private struct NewAgentSessionView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("New Agent", systemImage: "sparkles").font(.title2.weight(.semibold))
-                    Text("Runs on \(ctx.computer), in \(folder.isEmpty ? "this Space's folder" : folder).").font(.subheadline).foregroundStyle(.secondary)
+                    Label(L("New Agent"), systemImage: "sparkles").font(.title2.weight(.semibold))
+                    Text(L("Runs on {computer}, in {value}.", ["computer": ctx.computer, "value": folder.isEmpty ? L("this Space's folder") : folder])).font(.subheadline).foregroundStyle(.secondary)
                 }
                 VStack(spacing: 0) {
-                    row("Model") {
+                    row(L("Model")) {
                         Menu {
                             AgentModelMenuItems(catalog: catalog, selected: modelId) { pickedModel = $0.id }
                         } label: {
                             HStack(spacing: 4) {
                                 if catalog.loading && catalog.providers.isEmpty { ProgressView().controlSize(.small) }
-                                Text(catalog.loading && catalog.providers.isEmpty ? "Finding models…" : catalog.label(for: modelId))
+                                Text(catalog.loading && catalog.providers.isEmpty ? L("Finding models…") : catalog.label(for: modelId))
                                 Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
                             }
                         }
-                        .accessibilityLabel("Model, \(catalog.label(for: modelId))")
+                        .accessibilityLabel(L("Model, {value}", ["value": catalog.label(for: modelId)]))
                     }
                     Divider().padding(.leading, 14)
-                    row("Folder") {
+                    row(L("Folder")) {
                         Button { choosingFolder = true } label: {
                             HStack(spacing: 4) {
-                                Text(folder.isEmpty ? "Space's folder" : (folder as NSString).lastPathComponent)
+                                Text(folder.isEmpty ? L("Space's folder") : (folder as NSString).lastPathComponent)
                                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
                             }
                         }
-                        .accessibilityLabel("Folder, \(folder.isEmpty ? "the Space's folder" : folder)")
+                        .accessibilityLabel(L("Folder, {value}", ["value": folder.isEmpty ? L("the Space's folder") : folder]))
                     }
                     Divider().padding(.leading, 14)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Reasoning Effort").font(.subheadline)
-                        Picker("Reasoning Effort", selection: Binding(get: { effort }, set: { pickedEffort = $0 })) {
+                        Text(L("Reasoning Effort")).font(.subheadline)
+                        Picker(L("Reasoning Effort"), selection: Binding(get: { effort }, set: { pickedEffort = $0 })) {
                             ForEach(caps.efforts, id: \.self) { Text(AgentCatalog.effortTitle($0)).tag($0) }
                         }
                         .pickerStyle(.segmented)
@@ -128,12 +128,12 @@ private struct NewAgentSessionView: View {
                     .padding(14)
                     if caps.thinking {
                         Divider().padding(.leading, 14)
-                        Toggle("Extended Thinking", isOn: $thinking).padding(14)
+                        Toggle(L("Extended Thinking"), isOn: $thinking).padding(14)
                     }
                 }
                 .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
                 if let p = catalog.provider(of: modelId), !p.available {
-                    Label("\(p.label) isn't installed on \(ctx.computer). Install it there to use it.", systemImage: "exclamationmark.triangle")
+                    Label(L("{label} isn't installed on {computer}. Install it there to use it.", ["label": p.label, "computer": ctx.computer]), systemImage: "exclamationmark.triangle")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if let e = error ?? catalog.error {
@@ -151,7 +151,7 @@ private struct NewAgentSessionView: View {
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $choosingFolder) { AgentFolderPicker(ctx: ctx, folder: $folder) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            AgentComposerBar(text: $prompt, attachments: $attachments, error: $error, placeholder: "Ask the agent to…",
+            AgentComposerBar(text: $prompt, attachments: $attachments, error: $error, placeholder: L("Ask the agent to…"),
                              busy: false, sending: starting, focused: $focused, send: start, stop: nil)
         }
         .onChange(of: prompt) { _, t in
@@ -186,7 +186,7 @@ private struct NewAgentSessionView: View {
                 storedEffort = run.effort
                 started(run.id)
             } catch {
-                self.error = "Couldn't start the session: \(error.localizedDescription)"
+                self.error = L("Couldn't start the session: {localizedDescription}", ["localizedDescription": error.localizedDescription])
             }
         }
     }
@@ -248,7 +248,7 @@ private struct AgentComposerBar: View {
                     .background(Color.red.opacity(0.85), in: .circle)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Stop the agent")
+            .accessibilityLabel(L("Stop the agent"))
             .keyboardShortcut(".", modifiers: .command)
         } else if let alternate, canSend {
             // A plain button (tap sends the follow-up setting) with the other choices on a press and hold. A Menu with a
@@ -259,16 +259,16 @@ private struct AgentComposerBar: View {
             .contextMenu {
                 Button(alternate.0, systemImage: alternate.0.hasPrefix("Steer") ? "arrow.up.forward.circle" : "text.append", action: alternate.1)
                 if let followUp {
-                    Picker("Send While the Agent Works", selection: followUp) {
-                        Label("Queues It", systemImage: "text.append").tag("queue")
-                        Label("Steers the Turn", systemImage: "arrow.up.forward.circle").tag("steer")
+                    Picker(L("Send While the Agent Works"), selection: followUp) {
+                        Label(L("Queues It"), systemImage: "text.append").tag("queue")
+                        Label(L("Steers the Turn"), systemImage: "arrow.up.forward.circle").tag("steer")
                     }
                     .pickerStyle(.inline)
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(followUp?.wrappedValue == "steer" ? "Steer" : "Queue")
-            .accessibilityHint("Hold for \(alternate.0)")
+            .accessibilityLabel(followUp?.wrappedValue == "steer" ? L("Steer") : L("Queue"))
+            .accessibilityHint(L("Hold for {0}", ["0": alternate.0]))
         } else {
             Button(action: send) {
                 if sending {
@@ -279,7 +279,7 @@ private struct AgentComposerBar: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
-            .accessibilityLabel("Send")
+            .accessibilityLabel(L("Send"))
         }
     }
 
@@ -342,7 +342,7 @@ private struct AgentConversationView: View {
             .sheet(item: $fileLink) { f in
                 NavigationStack {
                     FileEditorView(ctx: model.ctx, path: f.path, fallbacks: f.fallbacks)
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { fileLink = nil } } }
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { fileLink = nil } } }
                 }
             }
             .toolbar {
@@ -358,17 +358,17 @@ private struct AgentConversationView: View {
                     }
                 }
                 ToolbarItem(placement: .secondaryAction) {
-                    Button("New Session", systemImage: "square.and.pencil", action: newSession)
+                    Button(L("New Session"), systemImage: "square.and.pencil", action: newSession)
                 }
                 if model.canContinueInTerminal {
                     ToolbarItem(placement: .secondaryAction) {
-                        Button("Continue in Terminal", systemImage: "terminal") { Task { await model.release() } }
+                        Button(L("Continue in Terminal"), systemImage: "terminal") { Task { await model.release() } }
                             .disabled(model.isBusy)
                     }
                 }
                 if model.canFork {
                     ToolbarItem(placement: .secondaryAction) {
-                        Button("Fork Session", systemImage: "arrow.triangle.branch") { Task { await model.perform(.forkNow) } }
+                        Button(L("Fork Session"), systemImage: "arrow.triangle.branch") { Task { await model.perform(.forkNow) } }
                     }
                 }
             }
@@ -448,13 +448,13 @@ private struct AgentTimelineList: View {
                         // Older turns come in on their own as the top nears (no button).
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text("Loading earlier messages…").font(.footnote).foregroundStyle(.secondary)
+                            Text(L("Loading earlier messages…")).font(.footnote).foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                         .opacity(model.loadingEarlier || prepending ? 1 : 0.6)
                         .id("earlier")
-                        .accessibilityLabel("Loading earlier messages")
+                        .accessibilityLabel(L("Loading earlier messages"))
                     }
                     ForEach(rows) { row in
                         AgentRowView(row: row, cwd: cwd, model: model, openOutput: openOutput)
@@ -536,7 +536,7 @@ private struct AgentTimelineList: View {
                         .glassEffect(.regular.interactive(), in: .circle)
                         .padding(.bottom, 8)
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
-                        .accessibilityLabel("Scroll to the latest message")
+                        .accessibilityLabel(L("Scroll to the latest message"))
                     }
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: following)
@@ -545,13 +545,13 @@ private struct AgentTimelineList: View {
                 if model.status.refreshing {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
-                        Text("Updating").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        Text(L("Updating")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .glassEffect(.regular, in: .capsule)
                     .padding(.top, 8)
                     .transition(.opacity)
-                    .accessibilityLabel("Updating the conversation")
+                    .accessibilityLabel(L("Updating the conversation"))
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.status.refreshing)
@@ -559,12 +559,12 @@ private struct AgentTimelineList: View {
                 if !model.loaded {
                     VStack(spacing: 10) {
                         ProgressView()
-                        Text("Loading conversation…").font(.footnote).foregroundStyle(.secondary)
+                        Text(L("Loading conversation…")).font(.footnote).foregroundStyle(.secondary)
                     }
                     .accessibilityElement(children: .combine)
                 }
                 else if rows.isEmpty, let e = model.error {
-                    StateView(symbol: "sparkles", title: "Can't Load the Conversation", message: e, actionTitle: "Try Again") { Task { await model.start() } }
+                    StateView(symbol: "sparkles", title: L("Can't Load the Conversation"), message: e, actionTitle: L("Try Again")) { Task { await model.start() } }
                 }
             }
             .task { await demoScrollIfAsked(proxy) }
@@ -686,7 +686,7 @@ private struct AgentComposerSection: View {
                              busy: model.isBusy, sending: model.sending, focused: $focused, send: { send(alternate: false) },
                              stop: { Haptics.tap(); Task { await model.interrupt() } },
                              alternate: model.isBusy
-                                 ? (model.followUp == "queue" ? "Steer Now" : "Queue After This Turn", { send(alternate: true) }) : nil,
+                                 ? (model.followUp == "queue" ? L("Steer Now") : L("Queue After This Turn"), { send(alternate: true) }) : nil,
                              followUp: model.isBusy ? Binding(get: { model.followUp }, set: { model.followUp = $0 }) : nil,
                              chip: AnyView(modelChip))
         }
@@ -700,8 +700,8 @@ private struct AgentComposerSection: View {
         let level = model.effort
         return Menu {
             AgentModelMenuItems(catalog: catalog, selected: model.modelId, onlyProvider: model.provider) { m in Task { await model.setModel(m.id) } }
-            Section("Reasoning Effort") {
-                Picker("Reasoning Effort", selection: Binding(get: { level ?? "" }, set: { e in Task { await model.setEffort(e) } })) {
+            Section(L("Reasoning Effort")) {
+                Picker(L("Reasoning Effort"), selection: Binding(get: { level ?? "" }, set: { e in Task { await model.setEffort(e) } })) {
                     ForEach(caps.efforts, id: \.self) { Text(AgentCatalog.effortTitle($0)).tag($0) }
                 }
                 .pickerStyle(.inline)
@@ -709,7 +709,7 @@ private struct AgentComposerSection: View {
         } label: {
             HStack(spacing: 6) {
                 Text(catalog.label(for: model.modelId)).foregroundStyle(.primary)
-                Text(level.map(AgentCatalog.effortTitle) ?? "Default").foregroundStyle(.secondary)
+                Text(level.map(AgentCatalog.effortTitle) ?? L("Default")).foregroundStyle(.secondary)
             }
             .font(.subheadline.weight(.medium))
             .lineLimit(1)
@@ -719,8 +719,8 @@ private struct AgentComposerSection: View {
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Model, \(catalog.label(for: model.modelId))")
-        .accessibilityHint("Changes the model from the next turn")
+        .accessibilityLabel(L("Model, {value}", ["value": catalog.label(for: model.modelId)]))
+        .accessibilityHint(L("Changes the model from the next turn"))
     }
 
     private func send(alternate: Bool) {
@@ -754,7 +754,7 @@ struct ApprovalCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("\(tool) needs your permission", systemImage: "hand.raised.fill")
+            Label(L("{tool} needs your permission", ["tool": tool]), systemImage: "hand.raised.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.orange)
             if !summary.isEmpty {
@@ -763,14 +763,14 @@ struct ApprovalCard: View {
             if let reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
             if pending {
                 AdaptiveStack(spacing: 10) {
-                    Button(role: .destructive) { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
+                    Button(role: .destructive) { decide(false) } label: { Text(L("Deny")).frame(maxWidth: .infinity) }
                         .buttonStyle(.glass)
-                    Button { decide(true) } label: { Text("Allow").frame(maxWidth: .infinity) }
+                    Button { decide(true) } label: { Text(L("Allow")).frame(maxWidth: .infinity) }
                         .buttonStyle(.glassProminent)
                 }
                 .controlSize(.large)
             } else {
-                Text("Answered").font(.caption).foregroundStyle(.secondary)
+                Text(L("Answered")).font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(14)
@@ -798,7 +798,7 @@ struct QuestionCard: View {
                     // Once answered: what was answered, in place of the choices.
                     if !pending {
                         let got = answers?[q.id] ?? answers?[q.text] ?? []
-                        Text(got.isEmpty ? (skipped ? "Skipped" : "No answer yet") : got.joined(separator: ", "))
+                        Text(got.isEmpty ? (skipped ? L("Skipped") : L("No answer yet")) : got.joined(separator: ", "))
                             .font(.callout)
                             .foregroundStyle(got.isEmpty ? .secondary : .primary)
                             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -826,13 +826,13 @@ struct QuestionCard: View {
                         .disabled(!pending)
                     }
                     if q.allowOther, pending {
-                        TextField("Other…", text: Binding(get: { other[q.id] ?? "" }, set: { other[q.id] = $0 }))
+                        TextField(L(L("Other…")), text: Binding(get: { other[q.id] ?? "" }, set: { other[q.id] = $0 }))
                             .textFieldStyle(.roundedBorder)
                     }
                 }
             }
             if pending, questions.count > 1 || questions.contains(where: \.multiSelect) || !other.values.allSatisfy(\.isEmpty) {
-                Button("Send Answers", action: send).buttonStyle(.glassProminent).frame(maxWidth: .infinity)
+                Button(L("Send Answers"), action: send).buttonStyle(.glassProminent).frame(maxWidth: .infinity)
             }
         }
         .padding(14)
@@ -864,7 +864,7 @@ struct TypingDots: View {
                     }
                 }
             }
-            .accessibilityLabel("Writing")
+            .accessibilityLabel(L("Writing"))
         }
     }
 }
@@ -915,7 +915,7 @@ struct AgentPlanMeter: View {
             .padding(.horizontal, 2)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel(headline.map { "\(AgentPlanFormat.names[$0.window] ?? "Usage"): \(AgentPlanFormat.pct($0.used)) percent used" } ?? "Context: \(AgentPlanFormat.pct(shown)) percent used")
+        .accessibilityLabel(headline.map { L("{value}: {value2} percent used", ["value": AgentPlanFormat.names[$0.window] ?? L("Usage"), "value2": AgentPlanFormat.pct($0.used)]) } ?? L("Context: {value} percent used", ["value": AgentPlanFormat.pct(shown)]))
         .popover(isPresented: $open) {
             ScrollView {
                 panel.padding(16)
@@ -929,9 +929,9 @@ struct AgentPlanMeter: View {
     /// when they were reported, and Compact.
     @ViewBuilder private var panel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            section("Context window")
+            section(L("Context window"))
             if let used = contextUsed, let t = contextTokens {
-                row(title: "\(AgentPlanFormat.k(t)) / \(AgentPlanFormat.k(contextWindow ?? 200_000))", detail: "\(AgentPlanFormat.pct(used))% used", used: used, foot: nil)
+                row(title: "\(AgentPlanFormat.k(t)) / \(AgentPlanFormat.k(contextWindow ?? 200_000))", detail: L("{value}% used", ["value": AgentPlanFormat.pct(used)]), used: used, foot: nil)
                 if !categories.isEmpty {
                     VStack(spacing: 4) {
                         ForEach(categories) { c in
@@ -941,28 +941,28 @@ struct AgentPlanMeter: View {
                     }
                 }
             } else {
-                Text("Shows after the first reply.").font(.caption).foregroundStyle(.secondary)
+                Text(L("Shows after the first reply.")).font(.caption).foregroundStyle(.secondary)
             }
             if let u = usage {
                 Divider()
-                section("This session")
+                section(L("This session"))
                 VStack(spacing: 4) {
-                    pair("Input", AgentPlanFormat.k(u.input))
-                    if let c = u.cached, c > 0 { pair("from cache", AgentPlanFormat.k(c), dim: true) }
-                    pair("Output", AgentPlanFormat.k(u.output))
+                    pair(L("Input"), AgentPlanFormat.k(u.input))
+                    if let c = u.cached, c > 0 { pair(L("from cache"), AgentPlanFormat.k(c), dim: true) }
+                    pair(L("Output"), AgentPlanFormat.k(u.output))
                     if let r = u.reasoning, r > 0 { pair("reasoning", AgentPlanFormat.k(r), dim: true) }
-                    if let cost = u.costUsd, cost > 0 { pair("Cost", String(format: "$%.2f", cost)) }
+                    if let cost = u.costUsd, cost > 0 { pair(L("Cost"), String(format: "$%.2f", cost)) }
                 }
             }
             if !limits.isEmpty {
                 Divider()
                 HStack {
-                    section(provider == "codex" ? "ChatGPT plan" : "Claude plan")
+                    section(provider == "codex" ? L("ChatGPT plan") : L("Claude plan"))
                     Spacer()
                     if refreshing { ProgressView().controlSize(.mini) }
                 }
                 ForEach(AgentPlanFormat.sorted(limits), id: \.window) { l in
-                    row(title: AgentPlanFormat.names[l.window] ?? l.window, detail: "\(AgentPlanFormat.pct(l.used))% used", used: l.used, foot: l.resetsAt.map(AgentPlanFormat.resets))
+                    row(title: AgentPlanFormat.names[l.window] ?? l.window, detail: L("{value}% used", ["value": AgentPlanFormat.pct(l.used)]), used: l.used, foot: l.resetsAt.map(AgentPlanFormat.resets))
                 }
                 if let at = limits.compactMap(\.at).max() {
                     Text(AgentPlanFormat.updated(at)).font(.caption).foregroundStyle(.secondary)
@@ -975,8 +975,8 @@ struct AgentPlanMeter: View {
                     compact()
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Compact the conversation")
-                        Text("Summarise it to free up context").font(.caption).foregroundStyle(.secondary)
+                        Text(L("Compact the conversation"))
+                        Text(L("Summarise it to free up context")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

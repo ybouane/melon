@@ -36,6 +36,7 @@ struct TerminalToolView: View {
                                                   set: { keyboardMode = $0.rawValue })) { size in
                 storedFontSize = Double(size)
             }
+            .environment(\.layoutDirection, .leftToRight)
             .ignoresSafeArea(.container, edges: .bottom)
             // With a hardware keyboard the key row floats above the bottom edge without a keyboard frame to lift for, so
             // the last lines would sit under it.
@@ -47,26 +48,26 @@ struct TerminalToolView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Picker("Keyboard", selection: $keyboardMode) {
-                        Label("Letters Keyboard", systemImage: "keyboard").tag(TerminalSurfaceView.KeyboardMode.system.rawValue)
-                        Label("Terminal Keyboard", systemImage: "command.square").tag(TerminalSurfaceView.KeyboardMode.terminal.rawValue)
+                    Picker(L("Keyboard"), selection: $keyboardMode) {
+                        Label(L("Letters Keyboard"), systemImage: "keyboard").tag(TerminalSurfaceView.KeyboardMode.system.rawValue)
+                        Label(L("Terminal Keyboard"), systemImage: "command.square").tag(TerminalSurfaceView.KeyboardMode.terminal.rawValue)
                     }
                     .pickerStyle(.inline)
-                    Picker("Caps Lock Key", selection: $capsAction) {
-                        Text("Caps Lock").tag("caps")
-                        Text("Control").tag("ctrl")
-                        Text("Escape").tag("esc")
+                    Picker(L("Caps Lock Key"), selection: $capsAction) {
+                        Text(L("Caps Lock")).tag("caps")
+                        Text(L("Control")).tag("ctrl")
+                        Text(L("Escape")).tag("esc")
                     }
                     if keyboardShown {
-                        Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") { keyboardShown = false }
+                        Button(L("Hide Keyboard"), systemImage: "keyboard.chevron.compact.down") { keyboardShown = false }
                     }
                 } label: {
                     Image(systemName: keyboardShown ? "keyboard.chevron.compact.down" : "keyboard")
                 } primaryAction: {
                     keyboardShown.toggle()
                 }
-                .accessibilityLabel(keyboardShown ? "Hide keyboard" : "Show keyboard")
-                .accessibilityHint("Touch and hold to choose the letters or the terminal keyboard")
+                .accessibilityLabel(keyboardShown ? L("Hide keyboard") : L("Show keyboard"))
+                .accessibilityHint(L("Touch and hold to choose the letters or the terminal keyboard"))
             }
         }
         .onChange(of: keyboardShown) { _, shown in if shown { controller.userActive() } }
@@ -81,10 +82,10 @@ struct TerminalToolView: View {
     @ViewBuilder private var overlay: some View {
         switch controller.phase {
         case .attaching:
-            ProgressView("Attaching…")
+            ProgressView(L(L("Attaching…")))
         case .reconnecting:
             VStack {
-                Label("Reconnecting…", systemImage: "arrow.triangle.2.circlepath")
+                Label(L(L("Reconnecting…")), systemImage: "arrow.triangle.2.circlepath")
                     .font(.footnote.weight(.medium))
                     .padding(.horizontal, 14).frame(height: 34)
                     .glassEffect(.regular, in: .capsule)
@@ -95,22 +96,22 @@ struct TerminalToolView: View {
             VStack {
                 Spacer()
                 HStack(spacing: 12) {
-                    Text(code.map { "Process exited (\($0))" } ?? "Process exited").font(.footnote.weight(.medium))
-                    Button("Reattach") { controller.reattach(); runToken += 1 }.buttonStyle(.glass)
+                    Text(code.map { L("Process exited ({value})", ["value": $0]) } ?? L("Process exited")).font(.footnote.weight(.medium))
+                    Button(L("Reattach")) { controller.reattach(); runToken += 1 }.buttonStyle(.glass)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .glassEffect(.regular, in: .capsule)
                 .padding(.bottom, 24)
             }
         case .failed(let why):
-            StateView(symbol: "apple.terminal", title: "Can't Attach", message: why, actionTitle: "Try Again") { controller.reattach(); runToken += 1 }
+            StateView(symbol: "apple.terminal", title: L("Can't Attach"), message: why, actionTitle: L("Try Again")) { controller.reattach(); runToken += 1 }
                 .background(Color(uiColor: .systemBackground))
         case .live:
             if controller.foreignSized {
                 // The desktop is using it at its own width: a tap gives it back the phone's.
                 VStack {
                     Button { controller.userActive() } label: {
-                        Label("Sized for \(ctx.computer) · Fit to Phone", systemImage: "arrow.down.right.and.arrow.up.left")
+                        Label(L("Sized for {computer} · Fit to Phone", ["computer": ctx.computer]), systemImage: "arrow.down.right.and.arrow.up.left")
                             .font(.footnote.weight(.medium))
                             .padding(.horizontal, 14).frame(height: 34)
                     }

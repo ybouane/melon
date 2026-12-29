@@ -13,7 +13,7 @@ struct SyncKeySheet: View {
     var body: some View {
         NavigationStack {
             SyncKeyFlow()
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Later")) { dismiss() } } }
         }
         .interactiveDismissDisabled(isFirstDevice)
         .onChange(of: model.services?.vault.state) { _, s in if s == .ready { dismiss() } }
@@ -33,30 +33,30 @@ struct SyncKeyFlow: View {
             if let vault = model.services?.vault {
                 switch vault.state {
                 case .newRecoveryKey(let words):
-                    RecoveryKeyView(words: words, intro: "Your synced data is encrypted on your devices. If you ever lose them all, these 24 words are the only way back in.",
-                                    action: "Turn On Sync") {
+                    RecoveryKeyView(words: words, intro: L("Your synced data is encrypted on your devices. If you ever lose them all, these 24 words are the only way back in."),
+                                    action: L("Turn On Sync")) {
                         try await vault.finishSetup()
                     }
                 case .waitingForApproval(let words, let expiresAt, let declined):
                     ApprovePhoneView(words: words, expiresAt: expiresAt, declined: declined)
                 case .changed:
-                    StateView(symbol: "exclamationmark.arrow.triangle.2.circlepath", title: "Sync Was Reset",
-                              message: "Sync was set up again on another device. If that was you, continue with the new key. If it wasn't, change your email password and keep this off.",
-                              actionTitle: "Use the New Key") {
+                    StateView(symbol: "exclamationmark.arrow.triangle.2.circlepath", title: L("Sync Was Reset"),
+                              message: L("Sync was set up again on another device. If that was you, continue with the new key. If it wasn't, change your email password and keep this off."),
+                              actionTitle: L("Use the New Key")) {
                         Task { await vault.acceptNewKey() }
                     }
                 case .checking, .off:
-                    StateView(symbol: "lock", title: "Checking Sync…", progress: true)
+                    StateView(symbol: "lock", title: L("Checking Sync…"), progress: true)
                 case .ready:
-                    StateView(symbol: "checkmark.lock", title: "Sync Is On", message: "Your Spaces and passwords sync end-to-end encrypted.")
+                    StateView(symbol: "checkmark.lock", title: L("Sync Is On"), message: L("Your Spaces and passwords sync end-to-end encrypted."))
                 case .failed(let why):
-                    StateView(symbol: "exclamationmark.triangle", title: "Couldn't Check Sync", message: why, actionTitle: "Try Again") {
+                    StateView(symbol: "exclamationmark.triangle", title: L("Couldn't Check Sync"), message: why, actionTitle: L("Try Again")) {
                         Task { await vault.refresh() }
                     }
                 }
             }
         }
-        .navigationTitle("Sync")
+        .navigationTitle(L("Sync"))
         .navigationBarTitleDisplayMode(.inline)
         .animation(.smooth, value: model.services?.vault.state)
     }
@@ -107,13 +107,13 @@ struct RecoveryKeyView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("Your Recovery Key").font(.title2.weight(.semibold))
+                Text(L("Your Recovery Key")).font(.title2.weight(.semibold))
                 Text(intro).foregroundStyle(.secondary)
                 RecoveryWordsGrid(words: words)
-                Text("Write them down or save them in a password manager. Melon can't show them again or recover them for you.")
+                Text(L("Write them down or save them in a password manager. Melon can't show them again or recover them for you."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Toggle("I saved these words", isOn: $saved)
+                Toggle(L("I saved these words"), isOn: $saved)
                     .accessibilityIdentifier("recovery-saved-toggle")
                 if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                 Button {
@@ -154,41 +154,41 @@ struct ApprovePhoneView: View {
                     .glassEffect(.regular, in: .circle)
                     .accessibilityHidden(true)
                 VStack(spacing: 8) {
-                    Text(declined ? "Request Declined" : "Approve This iPhone").font(.title2.weight(.semibold))
-                    Text(declined ? "Another device declined this iPhone. Ask again, or use your recovery key."
-                                  : "Open Melon on one of your other devices and approve this iPhone there. Your synced data stays encrypted until you do.")
+                    Text(declined ? L("Request Declined") : L("Approve This iPhone")).font(.title2.weight(.semibold))
+                    Text(declined ? L("Another device declined this iPhone. Ask again, or use your recovery key.")
+                                  : L("Open Melon on one of your other devices and approve this iPhone there. Your synced data stays encrypted until you do."))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
                 VStack(spacing: 10) {
-                    Text("Check that it shows").font(.footnote).foregroundStyle(.secondary)
+                    Text(L("Check that it shows")).font(.footnote).foregroundStyle(.secondary)
                     HStack(spacing: 14) {
                         ForEach(Array(words.split(separator: " ").enumerated()), id: \.offset) { _, w in
                             Text(w).font(.system(.title2, design: .monospaced).weight(.semibold))
                         }
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Codes: \(words)")
+                    .accessibilityLabel(L("Codes: {words}", ["words": words]))
                     .accessibilityIdentifier("vault-words")
                 }
                 .padding(.vertical, 20)
                 .frame(maxWidth: .infinity)
                 .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
                 if let expiresAt, !declined {
-                    Text("Asks again in \(expiresAt, style: .timer)").font(.footnote).foregroundStyle(.secondary)
+                    Text("\(L("Asks again in")) \(Text(expiresAt, style: .timer))").font(.footnote).foregroundStyle(.secondary)
                 }
                 if let err = model.services?.vault.lastError {
                     Text(err).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
                 }
                 VStack(spacing: 12) {
                     if declined {
-                        Button { Task { await model.services?.vault.askAgain() } } label: { Text("Ask Again").frame(maxWidth: .infinity) }
+                        Button { Task { await model.services?.vault.askAgain() } } label: { Text(L("Ask Again")).frame(maxWidth: .infinity) }
                             .buttonStyle(.glassProminent)
                     }
-                    NavigationLink { RecoveryEntryView() } label: { Text("Use Recovery Key Instead").frame(maxWidth: .infinity) }
+                    NavigationLink { RecoveryEntryView() } label: { Text(L("Use Recovery Key Instead")).frame(maxWidth: .infinity) }
                         .buttonStyle(.glass)
-                    NavigationLink { ResetSyncView() } label: { Text("Lost Everything? Reset Sync").frame(maxWidth: .infinity) }
+                    NavigationLink { ResetSyncView() } label: { Text(L("Lost Everything? Reset Sync")).frame(maxWidth: .infinity) }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.red)
                         .padding(.top, 4)
@@ -220,9 +220,9 @@ struct RecoveryEntryView: View {
                     .focused($focused)
                     .accessibilityIdentifier("recovery-entry")
             } header: {
-                Text("Recovery Key")
+                Text(L("Recovery Key"))
             } footer: {
-                Text("Enter the 24 words in order. The first four letters of each word are enough.")
+                Text(L("Enter the 24 words in order. The first four letters of each word are enough."))
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
             Section {
@@ -234,12 +234,12 @@ struct RecoveryEntryView: View {
                         busy = false
                     }
                 } label: {
-                    HStack { Text("Unlock Sync"); if busy { Spacer(); ProgressView() } }
+                    HStack { Text(L("Unlock Sync")); if busy { Spacer(); ProgressView() } }
                 }
                 .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .navigationTitle("Recovery Key")
+        .navigationTitle(L("Recovery Key"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { focused = true }
     }
@@ -260,17 +260,17 @@ struct ResetSyncView: View {
     var body: some View {
         Form {
             Section {
-                Text("Only do this if you no longer have any device with Melon signed in and you lost your recovery key.")
-                Text("Everything synced to your account is deleted: Spaces, tabs, history, extensions and passwords. Your devices keep their own copies and sync them again once they have the new key.")
+                Text(L("Only do this if you no longer have any device with Melon signed in and you lost your recovery key."))
+                Text(L("Everything synced to your account is deleted: Spaces, tabs, history, extensions and passwords. Your devices keep their own copies and sync them again once they have the new key."))
                     .foregroundStyle(.secondary)
             }
             Section {
-                TextField("Your email", text: $email)
+                TextField(L("Your email"), text: $email)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } footer: {
-                Text("Type \(accountEmail ?? "your account's email") to confirm.")
+                Text(L("Type {accountEmail} to confirm.", ["accountEmail": accountEmail ?? L("your account's email")]))
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
             Section {
@@ -281,12 +281,12 @@ struct ResetSyncView: View {
                         busy = false
                     }
                 } label: {
-                    HStack { Text("Reset Sync"); if busy { Spacer(); ProgressView() } }
+                    HStack { Text(L("Reset Sync")); if busy { Spacer(); ProgressView() } }
                 }
                 .disabled(busy || email.trimmingCharacters(in: .whitespaces).lowercased() != accountEmail?.lowercased())
             }
         }
-        .navigationTitle("Reset Sync")
+        .navigationTitle(L("Reset Sync"))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -304,12 +304,12 @@ struct DeviceApprovalSheet: View {
                 if let r = model.services?.vault.approvals.first {
                     DeviceApprovalView(request: r)
                 } else {
-                    StateView(symbol: "checkmark.circle", title: "No Requests")
+                    StateView(symbol: "checkmark.circle", title: L("No Requests"))
                 }
             }
-            .navigationTitle("New Device")
+            .navigationTitle(L("New Device"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Later")) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
         .onChange(of: model.services?.vault.approvals.isEmpty) { _, empty in if empty == true { dismiss() } }
@@ -324,34 +324,34 @@ struct DeviceApprovalView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Text("\(request.name) (\(request.platformName)) wants to sync with your account.")
+            Text(L("{name} ({platformName}) wants to sync with your account.", ["name": request.name, "platformName": request.platformName]))
                 .font(.headline)
                 .multilineTextAlignment(.center)
             VStack(spacing: 8) {
-                Text("Approve only if it shows").font(.footnote).foregroundStyle(.secondary)
+                Text(L("Approve only if it shows")).font(.footnote).foregroundStyle(.secondary)
                 HStack(spacing: 14) {
                     ForEach(Array(request.words.split(separator: " ").enumerated()), id: \.offset) { _, w in
                         Text(w).font(.system(.title2, design: .monospaced).weight(.semibold))
                     }
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Codes: \(request.words)")
+                .accessibilityLabel(L("Codes: {words}", ["words": request.words]))
             }
             .padding(.vertical, 18)
             .frame(maxWidth: .infinity)
             .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
             if request.unsigned {
-                Label("This device runs an older Melon. Approve it only if you're sure it's yours, then update it.",
+                Label(L("This device runs an older Melon. Approve it only if you're sure it's yours, then update it."),
                       systemImage: "exclamationmark.triangle")
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
-            Text("Expires in \(request.expiresAt, style: .timer)").font(.footnote).foregroundStyle(.secondary)
+            Text("\(L("Expires in")) \(Text(request.expiresAt, style: .timer))").font(.footnote).foregroundStyle(.secondary)
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             HStack(spacing: 12) {
                 Button(role: .destructive) {
                     Task { busy = true; await model.services?.vault.decline(request); busy = false }
-                } label: { Text("Decline").frame(maxWidth: .infinity) }
+                } label: { Text(L("Decline")).frame(maxWidth: .infinity) }
                     .buttonStyle(.glass)
                 Button {
                     busy = true; error = nil
@@ -359,7 +359,7 @@ struct DeviceApprovalView: View {
                         do { try await model.services?.vault.approve(request); Haptics.success() } catch { self.error = error.localizedDescription }
                         busy = false
                     }
-                } label: { Text("Approve").frame(maxWidth: .infinity) }
+                } label: { Text(L("Approve")).frame(maxWidth: .infinity) }
                     .buttonStyle(.glassProminent)
             }
             .controlSize(.large)
@@ -380,32 +380,32 @@ struct SyncSection: View {
             Section {
                 switch vault.state {
                 case .ready:
-                    Label("End-to-end encrypted", systemImage: "lock.fill")
-                    NavigationLink { NewRecoveryKeyView() } label: { Text("Create New Recovery Key") }
+                    Label(L("End-to-end encrypted"), systemImage: "lock.fill")
+                    NavigationLink { NewRecoveryKeyView() } label: { Text(L("Create New Recovery Key")) }
                 default:
                     NavigationLink { SyncKeyFlow() } label: {
-                        LabeledContent("Encrypted Sync", value: SettingsText.vault(vault.state))
+                        LabeledContent(L("Encrypted Sync"), value: SettingsText.vault(vault.state))
                     }
                 }
             } header: {
-                Text("Sync")
+                Text(L("Sync"))
             } footer: {
                 if vault.state == .ready {
-                    Text("Melon Cloud stores your synced data but can't read it. A new recovery key replaces the old one on all your devices.")
+                    Text(L("Melon Cloud stores your synced data but can't read it. A new recovery key replaces the old one on all your devices."))
                 }
             }
             if vault.heldDeletes > 0 {
                 Section {
-                    Button("Delete Them Here Too", role: .destructive) { vault.answerHeldDeletes(apply: true) }
-                    Button("Keep Them") { vault.answerHeldDeletes(apply: false) }
+                    Button(L("Delete Them Here Too"), role: .destructive) { vault.answerHeldDeletes(apply: true) }
+                    Button(L("Keep Them")) { vault.answerHeldDeletes(apply: false) }
                 } header: {
-                    Text("\(vault.heldDeletes) Items Deleted Elsewhere")
+                    Text(LN(vault.heldDeletes, "{count} Item Deleted Elsewhere", "{count} Items Deleted Elsewhere"))
                 } footer: {
-                    Text("Many synced items were deleted at once. Keeping them puts them back on your other devices.")
+                    Text(L("Many synced items were deleted at once. Keeping them puts them back on your other devices."))
                 }
             }
             if !vault.approvals.isEmpty {
-                Section("Devices Waiting for Approval") {
+                Section(L("Devices Waiting for Approval")) {
                     ForEach(vault.approvals) { r in
                         NavigationLink { DeviceApprovalView(request: r).navigationTitle(r.name) } label: {
                             LabeledContent(r.name, value: r.platformName)
@@ -425,8 +425,8 @@ struct NewRecoveryKeyView: View {
     var body: some View {
         Group {
             if let vault = model.services?.vault, let words = vault.pendingRecoveryWords {
-                RecoveryKeyView(words: words, intro: "This replaces your current recovery key. The old words stop working.",
-                                action: "Use New Recovery Key") {
+                RecoveryKeyView(words: words, intro: L("This replaces your current recovery key. The old words stop working."),
+                                action: L("Use New Recovery Key")) {
                     try await vault.commitNewRecoveryKey()
                     dismiss()
                 }
@@ -434,7 +434,7 @@ struct NewRecoveryKeyView: View {
                 ProgressView()
             }
         }
-        .navigationTitle("New Recovery Key")
+        .navigationTitle(L("New Recovery Key"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { model.services?.vault.prepareNewRecoveryKey() }
         .onDisappear { if model.services?.vault.pendingRecoveryWords != nil { model.services?.vault.cancelNewRecoveryKey() } }
@@ -454,8 +454,8 @@ struct PasswordsView: View {
         let shown = q.isEmpty ? all : all.filter { $0.site.lowercased().contains(q) || $0.username.lowercased().contains(q) }
         List {
             if all.isEmpty {
-                ContentUnavailableView("No Passwords", systemImage: "key",
-                                       description: Text("Passwords you save in Melon on your computer appear here."))
+                ContentUnavailableView(L("No Passwords"), systemImage: "key",
+                                       description: Text(L("Passwords you save in Melon on your computer appear here.")))
             } else if shown.isEmpty {
                 ContentUnavailableView.search(text: query)
             }
@@ -463,13 +463,13 @@ struct PasswordsView: View {
                 NavigationLink { PasswordDetailView(entry: p) } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.site)
-                        Text(p.username.isEmpty ? "No username" : p.username).font(.subheadline).foregroundStyle(.secondary)
+                        Text(p.username.isEmpty ? L("No username") : p.username).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
             }
         }
-        .searchable(text: $query, prompt: "Search Passwords")
-        .navigationTitle("Passwords")
+        .searchable(text: $query, prompt: L("Search Passwords"))
+        .navigationTitle(L("Passwords"))
     }
 }
 
@@ -483,26 +483,26 @@ struct PasswordDetailView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Website", value: entry.site)
-                LabeledContent("Username") {
+                LabeledContent(L("Website"), value: entry.site)
+                LabeledContent(L("Username")) {
                     Text(entry.username.isEmpty ? "—" : entry.username).textSelection(.enabled)
                 }
-                LabeledContent("Password") {
+                LabeledContent(L("Password")) {
                     Text(revealed ?? "••••••••").font(revealed == nil ? .body : .body.monospaced()).textSelection(.enabled)
                 }
             }
             Section {
-                Button(revealed == nil ? "Show Password" : "Hide Password") {
+                Button(revealed == nil ? L("Show Password") : L("Hide Password")) {
                     if revealed != nil { revealed = nil } else { Task { if await authenticate() { revealed = model.services?.vault.password(for: entry.id) } } }
                 }
                 if !entry.username.isEmpty {
-                    Button("Copy Username") { copy(entry.username, what: "Username") }
+                    Button(L("Copy Username")) { copy(entry.username, what: L("Username")) }
                 }
-                Button("Copy Password") {
-                    Task { if await authenticate(), let p = model.services?.vault.password(for: entry.id) { copy(p, what: "Password") } }
+                Button(L("Copy Password")) {
+                    Task { if await authenticate(), let p = model.services?.vault.password(for: entry.id) { copy(p, what: L("Password")) } }
                 }
             } footer: {
-                if let copied { Text("\(copied) copied.") }
+                if let copied { Text(L("{copied} copied.", ["copied": copied])) }
                 if let error { Text(error).foregroundStyle(.red) }
             }
         }
@@ -523,12 +523,12 @@ struct PasswordDetailView: View {
         let ctx = LAContext()
         var why: NSError?
         guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &why) else {
-            error = "Set a passcode on this iPhone to see saved passwords."
+            error = L("Set a passcode on this iPhone to see saved passwords.")
             return false
         }
         do {
             error = nil
-            return try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "See the password for \(entry.site)")
+            return try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: L("See the password for {site}", ["site": entry.site]))
         } catch {
             return false
         }

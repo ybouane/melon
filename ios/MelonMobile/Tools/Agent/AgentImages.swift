@@ -57,8 +57,8 @@ struct AgentImageStrip: View {
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Image \(r.label)")
-            .accessibilityHint("Opens it full screen")
+            .accessibilityLabel(L("Image {label}", ["label": r.label]))
+            .accessibilityHint(L("Opens it full screen"))
         } else if missing.contains(r) {
             Label(r.label, systemImage: "photo")
                 .font(.caption).foregroundStyle(.secondary)
@@ -103,7 +103,7 @@ struct AgentImageViewer: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) { Button(L("Done")) { dismiss() } }
                 if items.indices.contains(page) {
                     ToolbarItem(placement: .topBarTrailing) {
                         ShareLink(item: Image(uiImage: items[page].1), preview: SharePreview(items[page].0.label, image: Image(uiImage: items[page].1)))
@@ -143,6 +143,6 @@ private struct ZoomableImage: View {
                     if scale > 1 { scale = 1; base = 1; offset = .zero; dragBase = .zero } else { scale = 2.5; base = 2.5 }
                 }
             }
-            .accessibilityLabel("Image")
+            .accessibilityLabel(L("Image"))
     }
 }

@@ -78,12 +78,12 @@ private struct VaultPrompts: ViewModifier {
         content
             .onChange(of: needsKey, initial: true) { _, needs in if needs { present(.syncKey) } }
             .onChange(of: model.services?.vault.approvals.first?.id) { _, id in if id != nil { present(.approveDevice) } }
-            .alert("\(model.services?.vault.heldDeletes ?? 0) Items Deleted Elsewhere", isPresented: $askingAboutDeletes) {
-                Button("Delete Them Here Too", role: .destructive) { model.services?.vault.answerHeldDeletes(apply: true) }
-                Button("Keep Them") { model.services?.vault.answerHeldDeletes(apply: false) }
-                Button("Later", role: .cancel) {}
+            .alert(LN(model.services?.vault.heldDeletes ?? 0, "{count} Item Deleted Elsewhere", "{count} Items Deleted Elsewhere"), isPresented: $askingAboutDeletes) {
+                Button(L("Delete Them Here Too"), role: .destructive) { model.services?.vault.answerHeldDeletes(apply: true) }
+                Button(L("Keep Them")) { model.services?.vault.answerHeldDeletes(apply: false) }
+                Button(L("Later"), role: .cancel) {}
             } message: {
-                Text("Many synced items were deleted at once. Keeping them puts them back on your other devices.")
+                Text(L("Many synced items were deleted at once. Keeping them puts them back on your other devices."))
             }
             .onChange(of: model.services?.vault.heldDeletes ?? 0, initial: true) { old, n in
                 if n > 0, old == 0 || old == n { askingAboutDeletes = !model.isDemo }
@@ -112,33 +112,33 @@ private struct KeyboardShortcuts: View {
 
     var body: some View {
         Group {
-            Button("New Tab") { model.perform(.newTab) }
+            Button(L("New Tab")) { model.perform(.newTab) }
                 .keyboardShortcut("t", modifiers: .command)
-            Button("Close Tab") { model.perform(.closeTab) }
+            Button(L("Close Tab")) { model.perform(.closeTab) }
                 .keyboardShortcut("w", modifiers: .command)
-            Button("Reload") { model.perform(.reload) }
+            Button(L("Reload")) { model.perform(.reload) }
                 .keyboardShortcut("r", modifiers: .command)
-            Button("Back") { model.perform(.back) }
+            Button(L("Back")) { model.perform(.back) }
                 .keyboardShortcut("[", modifiers: .command)
-            Button("Forward") { model.perform(.forward) }
+            Button(L("Forward")) { model.perform(.forward) }
                 .keyboardShortcut("]", modifiers: .command)
-            Button("Next Tab") { model.perform(.nextTab) }
+            Button(L("Next Tab")) { model.perform(.nextTab) }
                 .keyboardShortcut("]", modifiers: [.command, .shift])
-            Button("Previous Tab") { model.perform(.previousTab) }
+            Button(L("Previous Tab")) { model.perform(.previousTab) }
                 .keyboardShortcut("[", modifiers: [.command, .shift])
-            Button("Spaces") { model.perform(.spaces) }
+            Button(L("Spaces")) { model.perform(.spaces) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-            Button("Split View") { model.perform(.splitView) }
+            Button(L("Split View")) { model.perform(.splitView) }
                 .keyboardShortcut("\\", modifiers: .command)
-            Button("Sidebar") { model.perform(.sidebar) }
+            Button(L("Sidebar")) { model.perform(.sidebar) }
                 .keyboardShortcut("s", modifiers: [.command, .control])
-            Button("Sidebar") { model.perform(.sidebar) }   // the same key as on Mac, Windows and Linux
+            Button(L("Sidebar")) { model.perform(.sidebar) }   // the same key as on Mac, Windows and Linux
                 .keyboardShortcut("/", modifiers: .command)
             ForEach(1...9, id: \.self) { n in
-                Button("Tab \(n)") { model.perform(.tab(n)) }
+                Button(L("Tab {n}", ["n": n])) { model.perform(.tab(n)) }
                     .keyboardShortcut(KeyEquivalent(Character("\(n)")), modifiers: .command)
             }
-            Button("Open Location") { model.perform(.openLocation) }
+            Button(L("Open Location")) { model.perform(.openLocation) }
                 .keyboardShortcut("l", modifiers: .command)
         }
         .opacity(0)

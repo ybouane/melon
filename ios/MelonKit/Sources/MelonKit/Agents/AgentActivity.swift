@@ -100,12 +100,12 @@ public struct AgentBadge: Equatable, Sendable {
     public var label: String? {
         var parts: [String] = []
         switch attention {
-        case .needsYou: parts.append("Needs you")
-        case .failed: parts.append("Stopped with an error")
-        case .done: parts.append("Finished")
+        case .needsYou: parts.append(L("Needs you"))
+        case .failed: parts.append(L("Stopped with an error"))
+        case .done: parts.append(L("Finished"))
         case .none: break
         }
-        if running && attention != .needsYou { parts.insert("Working", at: 0) }
+        if running && attention != .needsYou { parts.insert(L("Working"), at: 0) }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 }

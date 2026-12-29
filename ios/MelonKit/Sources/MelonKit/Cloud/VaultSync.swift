@@ -128,7 +128,7 @@ struct VaultEnvelope: Equatable, Sendable {
 /// `KeyRequest = { deviceId, profile, publicKey, encPublicKey, requestedAt }` (+ `name`/`platform` from older builds).
 struct VaultKeyRequest: Equatable, Sendable {
     static let ttl: TimeInterval = 15 * 60
-    static let unnamed = "A new device"
+    static let unnamed = L("A new device")
 
     var deviceId: String
     /// From the sealed `profile` once opened (§3a), else a plaintext name an older build sent, else `unnamed`.
@@ -381,14 +381,14 @@ enum VaultSyncError: Error, Equatable, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .changed: "Sync was reset on another device."
-        case .badDeviceKey: "That device's keys aren't registered."
-        case .unknownIssuer: "The key came from a device that isn't on your account."
-        case .badSignature: "The key's signature doesn't check out, so Melon didn't use it."
-        case .badEnvelope: "The key couldn't be opened on this \(MelonPlatform.name == "ios" ? "iPhone" : "device")."
-        case .refused: "The key doesn't open your synced data, so Melon didn't use it."
-        case .badRecovery: "These words don't open this account's sync. Check that they're the latest recovery key."
-        case .noRecovery: "This account has no recovery key."
+        case .changed: L("Sync was reset on another device.")
+        case .badDeviceKey: L("That device's keys aren't registered.")
+        case .unknownIssuer: L("The key came from a device that isn't on your account.")
+        case .badSignature: L("The key's signature doesn't check out, so Melon didn't use it.")
+        case .badEnvelope: L("The key couldn't be opened on this {value}.", ["value": MelonPlatform.name == "ios" ? "iPhone" : "device"])
+        case .refused: L("The key doesn't open your synced data, so Melon didn't use it.")
+        case .badRecovery: L("These words don't open this account's sync. Check that they're the latest recovery key.")
+        case .noRecovery: L("This account has no recovery key.")
         }
     }
 }

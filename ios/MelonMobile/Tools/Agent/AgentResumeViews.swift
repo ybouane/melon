@@ -30,7 +30,7 @@ struct AgentResumeSections: View {
 
     private var recent: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Recent").font(.headline)
+            Text(L("Recent")).font(.headline)
             VStack(spacing: 0) {
                 ForEach(Array(model.runs.prefix(6).enumerated()), id: \.element.id) { i, r in
                     if i > 0 { Divider().padding(.leading, 44) }
@@ -38,7 +38,7 @@ struct AgentResumeSections: View {
                         HStack(spacing: 10) {
                             ProviderGlyph(provider: r.adapter)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(r.title?.isEmpty == false ? r.title! : "Untitled session").lineLimit(1).foregroundStyle(.primary)
+                                Text(r.title?.isEmpty == false ? r.title! : L("Untitled session")).lineLimit(1).foregroundStyle(.primary)
                                 Text(AgentResumeModel.runDetail(r)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 8)
@@ -63,20 +63,20 @@ struct AgentResumeSections: View {
         @Bindable var model = model
         return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Earlier Sessions").font(.headline)
-                Text("Claude Code and Codex sessions from this folder on \(ctx.computer). Pick one to carry it on here.")
+                Text(L("Earlier Sessions")).font(.headline)
+                Text(L("Claude Code and Codex sessions from this folder on {computer}. Pick one to carry it on here.", ["computer": ctx.computer]))
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search sessions", text: $model.query)
+                TextField(L("Search sessions"), text: $model.query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
                 if !model.query.isEmpty {
                     Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Clear search")
+                        .accessibilityLabel(L("Clear search"))
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
@@ -88,16 +88,16 @@ struct AgentResumeSections: View {
                     earlierRow(s)
                 }
                 if model.loading && model.earlier.isEmpty {
-                    HStack { ProgressView(); Text("Looking for sessions…").foregroundStyle(.secondary) }
+                    HStack { ProgressView(); Text(L("Looking for sessions…")).foregroundStyle(.secondary) }
                         .font(.subheadline).padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 } else if model.earlier.isEmpty, model.error == nil {
-                    Text(model.query.isEmpty ? "No earlier sessions in this folder." : "No session matches \u{201C}\(model.query)\u{201D}.")
+                    Text(model.query.isEmpty ? L("No earlier sessions in this folder.") : L("No session matches \u{201C}{query}\u{201D}.", ["query": model.query]))
                         .font(.subheadline).foregroundStyle(.secondary).padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if model.hasMore {
                     Divider()
                     Button { Task { await model.loadEarlier(reset: false) } } label: {
-                        HStack { if model.loading { ProgressView().controlSize(.small) }; Text("Show More") }
+                        HStack { if model.loading { ProgressView().controlSize(.small) }; Text(L("Show More")) }
                             .frame(maxWidth: .infinity).padding(12)
                     }
                     .disabled(model.loading)
@@ -133,15 +133,15 @@ struct AgentResumeSections: View {
             }
             .buttonStyle(.plain)
             .disabled(model.picking != nil)
-            .accessibilityHint(AgentResumeModel.blocked(action) ? "" : "Carries this session on here")
+            .accessibilityHint(AgentResumeModel.blocked(action) ? "" : L("Carries this session on here"))
 
             if model.confirmMove == s.id, case .moveToSpace(let folder) = action {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("\(folder) no longer exists. Codex can carry this session on in this Space's folder instead.")
+                    Text(L("{folder} no longer exists. Codex can carry this session on in this Space's folder instead.", ["folder": folder]))
                         .font(.footnote).foregroundStyle(.secondary)
                     HStack {
-                        Button("Carry On Here") { model.pick(s, inSpaceFolder: true) }.buttonStyle(.borderedProminent)
-                        Button("Cancel") { model.confirmMove = nil }.buttonStyle(.bordered)
+                        Button(L("Carry On Here")) { model.pick(s, inSpaceFolder: true) }.buttonStyle(.borderedProminent)
+                        Button(L("Cancel")) { model.confirmMove = nil }.buttonStyle(.bordered)
                     }
                 }
                 .padding(.horizontal, 14).padding(.bottom, 11)

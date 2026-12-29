@@ -63,7 +63,7 @@ struct BrowserScreen: View {
 
     private var computerName: String {
         guard case .synced(let id) = ref, let tab = model.directory.tab(id: id), let space = model.directory.space(id: tab.spaceId) else {
-            return "your computer"
+            return L("your computer")
         }
         return model.directory.place(of: space).subject
     }
@@ -77,10 +77,10 @@ struct HostLocalView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("Running on \(computer)", systemImage: "desktopcomputer")
+            Label(L("Running on {computer}", ["computer": computer]), systemImage: "desktopcomputer")
         } description: {
             VStack(spacing: 12) {
-                Text("This page is served by \(computer) itself. Open it there.")
+                Text(L("This page is served by {computer} itself. Open it there.", ["computer": computer]))
                 Text(url.absoluteString)
                     .font(.callout.monospaced())
                     .textSelection(.enabled)
@@ -89,7 +89,7 @@ struct HostLocalView: View {
                     .glassEffect(.regular, in: .rect(cornerRadius: 12, style: .continuous))
             }
         } actions: {
-            Button(copied ? "Copied" : "Copy Address", systemImage: copied ? "checkmark" : "doc.on.doc") {
+            Button(copied ? L("Copied") : L("Copy Address"), systemImage: copied ? "checkmark" : "doc.on.doc") {
                 UIPasteboard.general.url = url
                 Haptics.success()
                 copied = true
@@ -107,14 +107,14 @@ private struct LoadErrorView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("Can't open this page", systemImage: "wifi.exclamationmark")
+            Label(L("Can't open this page"), systemImage: "wifi.exclamationmark")
         } description: {
             VStack(spacing: 6) {
                 Text(message)
                 if let url { Text(URLInput.display(url)).font(.footnote.monospaced()).foregroundStyle(.secondary) }
             }
         } actions: {
-            Button("Try Again", systemImage: "arrow.clockwise", action: retry).buttonStyle(.glass)
+            Button(L("Try Again"), systemImage: "arrow.clockwise", action: retry).buttonStyle(.glass)
         }
         .safeAreaPadding(.bottom, 80)
     }

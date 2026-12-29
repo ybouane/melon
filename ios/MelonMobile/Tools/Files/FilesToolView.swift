@@ -83,7 +83,7 @@ private struct FolderView: View {
             if !model.searching, model.keepsListing, let error = model.error {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-                    Button("Try Again", systemImage: "arrow.clockwise") { Task { await model.load() } }
+                    Button(L("Try Again"), systemImage: "arrow.clockwise") { Task { await model.load() } }
                 }
             }
             if inFiles { ContentSearchSections(model: contents) }
@@ -107,7 +107,7 @@ private struct FolderView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(e.name).lineLimit(1)
                             if model.removing.contains(e.path) {
-                                Text("Deleting…").font(.caption).foregroundStyle(.secondary)
+                                Text(L(L("Deleting…"))).font(.caption).foregroundStyle(.secondary)
                             } else if !e.isDirectory, let size = e.size {
                                 Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
                                     .font(.caption).foregroundStyle(.secondary)
@@ -122,7 +122,7 @@ private struct FolderView: View {
                 }
                 .contextMenu { menu(for: e) }
                 .swipeActions {
-                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = e }
+                    Button(L("Delete"), systemImage: "trash", role: .destructive) { deleting = e }
                 }
                 .disabled(model.removing.contains(e.path))
             }
@@ -131,13 +131,13 @@ private struct FolderView: View {
             if inFiles { EmptyView() }
             else if model.searching { searchOverlay }
             else if model.entries == nil, model.error == nil { ProgressView() }
-            else if !model.keepsListing, let error = model.error { StateView(symbol: "folder.badge.questionmark", title: "Can't Open Folder", message: error, actionTitle: "Try Again") { Task { await model.load() } } }
-            else if model.listed.isEmpty, model.error == nil { ContentUnavailableView("Empty Folder", systemImage: "folder") }
+            else if !model.keepsListing, let error = model.error { StateView(symbol: "folder.badge.questionmark", title: L("Can't Open Folder"), message: error, actionTitle: L("Try Again")) { Task { await model.load() } } }
+            else if model.listed.isEmpty, model.error == nil { ContentUnavailableView(L("Empty Folder"), systemImage: "folder") }
         }
-        .searchable(text: $model.query, prompt: "Search \(title)")
+        .searchable(text: $model.query, prompt: L("Search {title}", ["title": title]))
         .searchScopes($scope) {
-            Text("Names").tag(SearchScope.names)
-            Text("In Files").tag(SearchScope.contents)
+            Text(L("Names")).tag(SearchScope.names)
+            Text(L("In Files")).tag(SearchScope.contents)
         }
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
@@ -150,36 +150,36 @@ private struct FolderView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleMenu {
-            Button("Go to Folder…", systemImage: "arrow.turn.down.right") { path = ""; typingPath = true }
-            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = dir.isEmpty ? "." : dir }
+            Button(L("Go to Folder…"), systemImage: "arrow.turn.down.right") { path = ""; typingPath = true }
+            Button(L("Copy Path"), systemImage: "doc.on.doc") { UIPasteboard.general.string = dir.isEmpty ? "." : dir }
         }
-        .alert("Go to Folder", isPresented: $typingPath) {
-            TextField("../docs, src/lib or /full/path", text: $path)
+        .alert(L("Go to Folder"), isPresented: $typingPath) {
+            TextField(L("../docs, src/lib or /full/path"), text: $path)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("Cancel", role: .cancel) {}
-            Button("Go") { Task { follow(await model.go(path)) } }
+            Button(L("Cancel"), role: .cancel) {}
+            Button(L("Go")) { Task { follow(await model.go(path)) } }
         } message: {
-            Text("A full path, or one from this folder.")
+            Text(L("A full path, or one from this folder."))
         }
         .toolbar {
             // Beside the Spaces button, where a back arrow would be.
             ToolbarItem(placement: .topBarLeading) {
                 Button { Task { follow(await model.up()) } } label: { Image(systemName: "arrow.up") }
                     .disabled(!FsPaths.hasParent(dir) || model.climbing)
-                    .accessibilityLabel("Up one folder")
+                    .accessibilityLabel(L("Up one folder"))
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button("Upload from Files", systemImage: "folder") { importing = true }
-                    Button("Upload Photos or Videos", systemImage: "photo.on.rectangle") { choosingPhotos = true }
+                    Button(L("Upload from Files"), systemImage: "folder") { importing = true }
+                    Button(L("Upload Photos or Videos"), systemImage: "photo.on.rectangle") { choosingPhotos = true }
                     Divider()
-                    Button("New Folder", systemImage: "folder.badge.plus") { name = ""; naming = .newFolder }
+                    Button(L("New Folder"), systemImage: "folder.badge.plus") { name = ""; naming = .newFolder }
                 } label: {
                     Image(systemName: "plus")
                 }
                 .disabled(actions.transfer != nil || model.entries == nil)
-                .accessibilityLabel("Add")
+                .accessibilityLabel(L("Add"))
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
@@ -193,18 +193,18 @@ private struct FolderView: View {
             photoItems = []
             Task { await uploadPhotos(items) }
         }
-        .alert(naming?.title ?? "New Folder", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
-            TextField("Name", text: $name)
+        .alert(naming?.title ?? L("New Folder"), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+            TextField(L("Name"), text: $name)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("Cancel", role: .cancel) { naming = nil }
-            Button(naming?.action ?? "Create") { let n = naming; naming = nil; if let n { Task { await model.commit(n, name: name) } } }
+            Button(L("Cancel"), role: .cancel) { naming = nil }
+            Button(naming?.action ?? L("Create")) { let n = naming; naming = nil; if let n { Task { await model.commit(n, name: name) } } }
                 .disabled(!FolderModel.validName(name))
         }
-        .confirmationDialog(deleting.map { "Delete “\($0.name)”?" } ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+        .confirmationDialog(deleting.map { L("Delete “{value}”?", ["value": $0.name]) } ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { e in
-            Button("Delete", role: .destructive) { Task { await model.delete(e) } }
-            Button("Cancel", role: .cancel) {}
+            Button(L("Delete"), role: .destructive) { Task { await model.delete(e) } }
+            Button(L("Cancel"), role: .cancel) {}
         } message: { e in
             Text(FolderModel.deleteWarning(e, computer: ctx.computer))
         }
@@ -257,7 +257,7 @@ private struct FolderView: View {
 
     @ViewBuilder private var searchOverlay: some View {
         if let f = model.found, f.done, f.hits.isEmpty {
-            if let e = f.error { ContentUnavailableView("Couldn't Search", systemImage: "exclamationmark.triangle", description: Text(e)) }
+            if let e = f.error { ContentUnavailableView(L("Couldn't Search"), systemImage: "exclamationmark.triangle", description: Text(e)) }
             else { ContentUnavailableView.search(text: model.query) }
         } else if model.found?.hits.isEmpty != false {
             ProgressView(FolderModel.searchProgress(model.found))
@@ -266,17 +266,17 @@ private struct FolderView: View {
 
     @ViewBuilder private func menu(for e: FsEntry) -> some View {
         if !e.isDirectory {
-            Button("Save to Files", systemImage: "square.and.arrow.down") { actions.perform(.saveToFiles, path: e.path, ctx: ctx) }
+            Button(L("Save to Files"), systemImage: "square.and.arrow.down") { actions.perform(.saveToFiles, path: e.path, ctx: ctx) }
             if FileTypes.kind(forPath: e.name)?.savesToPhotos == true {
-                Button("Save to Photos", systemImage: "photo.badge.plus") { actions.perform(.saveToPhotos, path: e.path, ctx: ctx) }
+                Button(L("Save to Photos"), systemImage: "photo.badge.plus") { actions.perform(.saveToPhotos, path: e.path, ctx: ctx) }
             }
-            Button("Share…", systemImage: "square.and.arrow.up") { actions.perform(.share, path: e.path, ctx: ctx) }
+            Button(L(L("Share…")), systemImage: "square.and.arrow.up") { actions.perform(.share, path: e.path, ctx: ctx) }
             Divider()
         }
-        Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = e.path }
-        Button("Rename…", systemImage: "pencil") { name = e.name; naming = .rename(e) }
+        Button(L("Copy Path"), systemImage: "doc.on.doc") { UIPasteboard.general.string = e.path }
+        Button(L(L("Rename…")), systemImage: "pencil") { name = e.name; naming = .rename(e) }
         Divider()
-        Button("Delete", systemImage: "trash", role: .destructive) { deleting = e }
+        Button(L("Delete"), systemImage: "trash", role: .destructive) { deleting = e }
     }
 
     /// Photos and videos copied out of the library (original names), then uploaded together.

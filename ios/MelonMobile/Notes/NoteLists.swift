@@ -37,16 +37,16 @@ extension NotesStore {
 }
 
 extension NoteNode {
-    var deleteWarning: String { isFolder ? "Its notes and folders are deleted too, on every device." : "It's deleted on every device." }
+    var deleteWarning: String { isFolder ? L("Its notes and folders are deleted too, on every device.") : L("It's deleted on every device.") }
 }
 
 extension NotesSyncStatus {
     /// Only when it matters: notes waiting for the key, offline, or failing.
     var footnote: String? {
         switch self {
-        case .locked: "Saved on this phone. Notes sync once this phone has your account key."
-        case .offline: "Offline. Changes sync when you're back online."
-        case .failed(let why): "Couldn't sync notes: \(why)"
+        case .locked: L("Saved on this phone. Notes sync once this phone has your account key.")
+        case .offline: L("Offline. Changes sync when you're back online.")
+        case .failed(let why): L("Couldn't sync notes: {why}", ["why": why])
         case .off, .syncing, .upToDate: nil
         }
     }

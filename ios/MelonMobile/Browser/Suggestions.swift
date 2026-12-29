@@ -48,8 +48,8 @@ enum SuggestionEngine {
 
     static func toolTitle(_ kind: ToolKind) -> String {
         switch kind {
-        case .terminal: "New Terminal"
-        case .agents: "New Agent"
+        case .terminal: L("New Terminal")
+        case .agents: L("New Agent")
         default: kind.title
         }
     }
@@ -99,7 +99,7 @@ enum SuggestionEngine {
         if agentMode {
             guard hasTools, !text.isEmpty else { return [] }
             return OmniAgent.allCases.map {
-                Suggestion(id: "agent-\($0.rawValue)", kind: .agent($0, text), title: text, subtitle: "Ask \($0.title) in \(spaceName)", symbol: "sparkles")
+                Suggestion(id: "agent-\($0.rawValue)", kind: .agent($0, text), title: text, subtitle: L("Ask {value} in {spaceName}", ["value": $0.title, "spaceName": spaceName]), symbol: "sparkles")
             }
         }
         guard !text.isEmpty else { return [] }
@@ -115,35 +115,35 @@ enum SuggestionEngine {
         if hasTools, text.hasPrefix(">") {
             let command = text.dropFirst().trimmingCharacters(in: .whitespaces)
             if !command.isEmpty {
-                add(Suggestion(id: "run", kind: .runCommand(command), title: command, subtitle: "Run in a new terminal · \(spaceName)",
+                add(Suggestion(id: "run", kind: .runCommand(command), title: command, subtitle: L("Run in a new terminal · {spaceName}", ["spaceName": spaceName]),
                                symbol: "apple.terminal"))
             }
         }
         // The address filled in after what's typed: what Go opens.
         if let completion {
-            add(Suggestion(id: "complete", kind: .open(completion), title: URLInput.display(completion), subtitle: "Open address",
+            add(Suggestion(id: "complete", kind: .open(completion), title: URLInput.display(completion), subtitle: L("Open address"),
                            symbol: "arrow.up.right", url: completion))
         }
         let direct = URLInput.directURL(text)
         if let url = direct {
-            add(Suggestion(id: "open", kind: .open(url), title: URLInput.display(url), subtitle: "Open address", symbol: "arrow.up.right", url: url))
+            add(Suggestion(id: "open", kind: .open(url), title: URLInput.display(url), subtitle: L("Open address"), symbol: "arrow.up.right", url: url))
         }
         if hasTools || hasNotes, !text.hasPrefix(">"), q.count >= 2 {
             for tool in tools where (hasTools || tool.kind == .notes) && tool.words.contains(where: { $0.hasPrefix(q) }) {
                 add(Suggestion(id: "tool-\(tool.kind.rawValue)", kind: tool.kind == .agents ? .agentMode : .newTool(tool.kind),
                                title: toolTitle(tool.kind) + (tool.kind == .agents ? "…" : ""),
-                               subtitle: tool.kind == .agents ? "Claude or Codex in \(spaceName)" : "Open in \(spaceName)", symbol: tool.kind.symbol))
+                               subtitle: tool.kind == .agents ? L("Claude or Codex in {spaceName}", ["spaceName": spaceName]) : L("Open in {spaceName}", ["spaceName": spaceName]), symbol: tool.kind.symbol))
             }
         }
         let engine = model.phone.settings.searchEngine
-        add(Suggestion(id: "search", kind: .search(text), title: text, subtitle: "Search \(engine.title)", symbol: "magnifyingglass"))
+        add(Suggestion(id: "search", kind: .search(text), title: text, subtitle: L("Search {title}", ["title": engine.title]), symbol: "magnifyingglass"))
         // The search engine's own suggestions for it.
         for r in remote.prefix(4) {
             add(Suggestion(id: "rs-\(r)", kind: .search(r), title: r, subtitle: nil, symbol: "magnifyingglass"))
         }
         // A request in words (not an address) can go straight to an agent on the Space's computer.
         if hasTools, direct == nil, !text.hasPrefix(">"), text.split(separator: " ").count >= 2 {
-            add(Suggestion(id: "agent-claude", kind: .agent(.claude, text), title: text, subtitle: "Ask Claude in \(spaceName)", symbol: "sparkles"))
+            add(Suggestion(id: "agent-claude", kind: .agent(.claude, text), title: text, subtitle: L("Ask Claude in {spaceName}", ["spaceName": spaceName]), symbol: "sparkles"))
         }
 
         func matches(_ title: String, _ url: String) -> Bool {
@@ -153,19 +153,19 @@ enum SuggestionEngine {
         // Open tabs: This Phone, then the selected Space.
         for tab in model.phone.sortedTabs where matches(tab.title, tab.url) {
             add(Suggestion(id: "tab-\(tab.id)", kind: .switchTo(.phone(tab.id)), title: tab.title.isEmpty ? tab.url : tab.title,
-                           subtitle: "Switch to tab · \(ThisDevice.spaceName)", symbol: "square.on.square", url: URL(string: tab.url)))
+                           subtitle: (ThisDevice.isPad ? L("Switch to tab · This iPad") : L("Switch to tab · This Phone")), symbol: "square.on.square", url: URL(string: tab.url)))
         }
         for space in model.directory.spaces {
             for tab in model.directory.tabs(in: space.id) {
                 if let url = tab.webURL {
                     guard matches(model.shownTitle(tab), url.absoluteString) else { continue }
                     add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: model.shownTitle(tab),
-                                   subtitle: "Switch to tab · \(space.name)", symbol: "square.on.square", url: url))
+                                   subtitle: L("Switch to tab · {name}", ["name": space.name]), symbol: "square.on.square", url: url))
                 } else if let kind = tab.toolKind, kind.hasMobileView, space.id == model.selectedSpaceId,
                           model.shownTitle(tab).lowercased().contains(q) || kind.title.lowercased().hasPrefix(q) {
                     // The Space's open tools: its terminals, agents and files.
                     add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: model.shownTitle(tab),
-                                   subtitle: "Switch to \(kind.title) · \(tab.isPhoneOnly ? "Opened on this \(ThisDevice.noun)" : space.name)", symbol: kind.symbol))
+                                   subtitle: L("Switch to {title} · {value}", ["title": kind.title, "value": tab.isPhoneOnly ? (ThisDevice.isPad ? L("Opened on this iPad") : L("Opened on this phone")) : space.name]), symbol: kind.symbol))
                 }
             }
         }

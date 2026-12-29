@@ -19,7 +19,7 @@ struct GitToolView: View {
                     Button { showBranches = true } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "arrow.triangle.branch").foregroundStyle(.tint)
-                            Text(s.branch ?? "Detached HEAD").font(.headline).lineLimit(2).truncationMode(.middle).layoutPriority(1)
+                            Text(s.branch ?? L("Detached HEAD")).font(.headline).lineLimit(2).truncationMode(.middle).layoutPriority(1)
                             Spacer()
                             if s.ahead > 0 { Label("\(s.ahead)", systemImage: "arrow.up").labelStyle(.titleAndIcon).font(.caption.monospacedDigit()).fixedSize() }
                             if s.behind > 0 { Label("\(s.behind)", systemImage: "arrow.down").labelStyle(.titleAndIcon).font(.caption.monospacedDigit()).fixedSize() }
@@ -27,9 +27,9 @@ struct GitToolView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Branch \(s.branch ?? "detached"), \(s.ahead) ahead, \(s.behind) behind. Change branch")
+                    .accessibilityLabel(L("Branch {branch}, {ahead} ahead, {behind} behind. Change branch", ["branch": s.branch ?? "detached", "ahead": s.ahead, "behind": s.behind]))
                 } footer: {
-                    if let up = s.upstream { Text("Tracking \(up)") }
+                    if let up = s.upstream { Text(L("Tracking {up}", ["up": up])) }
                 }
 
                 if !model.staged.isEmpty {
@@ -37,33 +37,33 @@ struct GitToolView: View {
                         ForEach(model.staged, id: \.path) { f in
                             fileRow(f, staged: true)
                                 .swipeActions(edge: .trailing) {
-                                    Button("Unstage", systemImage: "minus.circle") { Task { await model.unstage([f.path]) } }.tint(.orange)
+                                    Button(L("Unstage"), systemImage: "minus.circle") { Task { await model.unstage([f.path]) } }.tint(.orange)
                                 }
                         }
                     } header: {
                         AdaptiveStack {
-                            Text("Staged · \(model.staged.count)")
+                            Text(L("Staged · {count}", ["count": model.staged.count]))
                             Spacer()
-                            Button("Unstage All") { Task { await model.unstage(model.staged.map(\.path)) } }.font(.caption)
+                            Button(L("Unstage All")) { Task { await model.unstage(model.staged.map(\.path)) } }.font(.caption)
                         }
                     }
                 }
                 Section {
                     if model.unstaged.isEmpty {
-                        Text(s.dirty ? "Everything is staged." : "Working tree clean.").foregroundStyle(.secondary)
+                        Text(s.dirty ? L("Everything is staged.") : L("Working tree clean.")).foregroundStyle(.secondary)
                     }
                     ForEach(model.unstaged, id: \.path) { f in
                         fileRow(f, staged: false)
                             .swipeActions(edge: .leading) {
-                                Button("Stage", systemImage: "plus.circle") { Task { await model.stage([f.path]) } }.tint(.green)
+                                Button(L("Stage"), systemImage: "plus.circle") { Task { await model.stage([f.path]) } }.tint(.green)
                             }
                     }
                 } header: {
                     AdaptiveStack {
-                        Text("Changes · \(model.unstaged.count)")
+                        Text(L("Changes · {count}", ["count": model.unstaged.count]))
                         Spacer()
                         if !model.unstaged.isEmpty {
-                            Button("Stage All") { Task { await model.stage(model.unstaged.map(\.path)) } }.font(.caption)
+                            Button(L("Stage All")) { Task { await model.stage(model.unstaged.map(\.path)) } }.font(.caption)
                         }
                     }
                 }
@@ -72,7 +72,7 @@ struct GitToolView: View {
         .overlay {
             if model.loading { ProgressView() }
             else if model.status == nil, let e = model.error {
-                StateView(symbol: "arrow.triangle.branch", title: "No Repository", message: e, actionTitle: "Try Again") { Task { await model.refresh() } }
+                StateView(symbol: "arrow.triangle.branch", title: L("No Repository"), message: e, actionTitle: L("Try Again")) { Task { await model.refresh() } }
             }
         }
         .refreshable { Haptics.tap(); await model.refresh() }
@@ -113,11 +113,11 @@ struct GitToolView: View {
         }
         .contextMenu {
             if staged {
-                Button("Unstage", systemImage: "minus.circle") { Task { await model.unstage([f.path]) } }
+                Button(L("Unstage"), systemImage: "minus.circle") { Task { await model.unstage([f.path]) } }
             } else {
-                Button("Stage", systemImage: "plus.circle") { Task { await model.stage([f.path]) } }
+                Button(L("Stage"), systemImage: "plus.circle") { Task { await model.stage([f.path]) } }
             }
-            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = f.path }
+            Button(L("Copy Path"), systemImage: "doc.on.doc") { UIPasteboard.general.string = f.path }
         }
     }
 }
@@ -153,7 +153,7 @@ struct GitDiffView: View {
         Group {
             if let diffs {
                 if diffs.isEmpty || diffs.allSatisfy({ $0.hunks.isEmpty }) {
-                    ContentUnavailableView(diffs.first?.binary == true ? "Binary File" : "No Changes", systemImage: "doc")
+                    ContentUnavailableView(diffs.first?.binary == true ? L("Binary File") : L("No Changes"), systemImage: "doc")
                 } else {
                     ScrollView([.vertical, .horizontal]) {
                         LazyVStack(alignment: .leading, spacing: 0) {
@@ -173,7 +173,7 @@ struct GitDiffView: View {
                     }
                 }
             } else if let error {
-                StateView(symbol: "exclamationmark.triangle", title: "Couldn't Load the Diff", message: error)
+                StateView(symbol: "exclamationmark.triangle", title: L("Couldn't Load the Diff"), message: error)
             } else {
                 ProgressView()
             }
@@ -218,6 +218,7 @@ struct DiffLines: View {
             }
         }
         .textSelection(.enabled)
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 
@@ -233,24 +234,24 @@ private struct CommitSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Commit message", text: $message, axis: .vertical)
+                    TextField(L("Commit message"), text: $message, axis: .vertical)
                         .lineLimit(3...8)
                         .focused($focused)
                 } footer: {
                     Text(model.stagedSummary)
                 }
-                Section("Staged") {
+                Section(L("Staged")) {
                     ForEach(model.staged, id: \.path) { Text($0.path).font(.footnote.monospaced()).lineLimit(1).truncationMode(.head) }
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }
-            .navigationTitle("Commit")
+            .navigationTitle(L("Commit"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if busy { ProgressView() } else {
-                        Button("Commit") { commit() }.disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button(L("Commit")) { commit() }.disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
@@ -303,10 +304,10 @@ private struct BranchPicker: View {
                     .disabled(busy != nil)
                 }
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Branches")
-            .navigationTitle("Branches")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("Branches"))
+            .navigationTitle(L("Branches"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Cancel")) { dismiss() } } }
             .task { await model.loadBranches() }
         }
     }

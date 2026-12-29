@@ -103,13 +103,13 @@ struct AddressEntryView: View {
             let found = await SearchSuggestions.fetch(q, engine: model.phone.settings.searchEngine)
             if !Task.isCancelled { remote = found }
         }
-        .confirmationDialog("Open a Terminal", isPresented: Binding(get: { !openTerminals.isEmpty }, set: { if !$0 { openTerminals = [] } }),
+        .confirmationDialog(L("Open a Terminal"), isPresented: Binding(get: { !openTerminals.isEmpty }, set: { if !$0 { openTerminals = [] } }),
                             titleVisibility: .visible, presenting: openTerminals) { terminals in
             ForEach(terminals) { t in
-                Button("Open “\(model.shownTitle(t))”") { openTerminals = []; model.open(synced: t) }
+                Button(L("Open “{value}”", ["value": model.shownTitle(t)])) { openTerminals = []; model.open(synced: t) }
             }
-            Button("New Terminal on \(ThisDevice.spaceName)") { openTerminals = []; model.openNewTool(.terminal, in: model.selectedSpaceId) }
-            Button("Cancel", role: .cancel) { openTerminals = [] }
+            Button((ThisDevice.isPad ? L("New Terminal on this iPad") : L("New Terminal on this phone"))) { openTerminals = []; model.openNewTool(.terminal, in: model.selectedSpaceId) }
+            Button(L("Cancel"), role: .cancel) { openTerminals = [] }
         } message: { _ in
             Text(StartPage.terminalChoiceMessage())
         }
@@ -140,7 +140,7 @@ struct AddressEntryView: View {
                 .onTapGesture { cancel() }
                 // A swipe down over the page puts the panel away too.
                 .gesture(DragGesture(minimumDistance: 12).onEnded { v in if v.translation.height > 40 { cancel() } })
-                .accessibilityLabel("Close the address panel")
+                .accessibilityLabel(L("Close the address panel"))
                 .accessibilityAddTraits(.isButton)
             VStack(spacing: 0) {
                 if !pad {
@@ -273,15 +273,15 @@ struct AddressEntryView: View {
             HStack(spacing: 8) {
                 if agentMode {
                     Button { agentMode = false } label: {
-                        Label("Agent", systemImage: "sparkles")
+                        Label(L("Agent"), systemImage: "sparkles")
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 9)
                             .frame(height: 28)
                             .background(.primary.opacity(0.1), in: .capsule)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Agent request")
-                    .accessibilityHint("Goes back to search")
+                    .accessibilityLabel(L("Agent request"))
+                    .accessibilityHint(L("Goes back to search"))
                 } else {
                     Image(systemName: model.isPrivateSelected ? "eye.slash" : "magnifyingglass")
                         .foregroundStyle(.secondary)
@@ -291,6 +291,7 @@ struct AddressEntryView: View {
                     .focused($focused)
                     .keyboardType(.webSearch)
                     .textContentType(.URL)
+                    .environment(\.layoutDirection, .leftToRight)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.go)
@@ -309,7 +310,7 @@ struct AddressEntryView: View {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Clear")
+                    .accessibilityLabel(L("Clear"))
                 }
             }
             .padding(.horizontal, 16)
@@ -319,7 +320,7 @@ struct AddressEntryView: View {
             if inPanel {
                 EmptyView()   // the panel goes away with a tap above it or a swipe down
             } else if model.currentPage != nil || model.route != nil {
-                Button("Cancel") { cancel() }
+                Button(L("Cancel")) { cancel() }
                     .font(.body.weight(.medium))
                     .buttonStyle(.plain)
                     .padding(.trailing, 4)
@@ -333,7 +334,7 @@ struct AddressEntryView: View {
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("Spaces and tabs")
+                .accessibilityLabel(L("Spaces and tabs"))
             }
         }
         .padding(.horizontal, 14)
@@ -415,9 +416,9 @@ struct AddressEntryView: View {
             text = ""
             agentMode = true
         case .agent(let agent, let prompt):
-            start("Starting \(agent.title)…") { try await model.startAgent(agent, prompt: prompt, in: model.selectedSpaceId) }
+            start(L("Starting {title}…", ["title": agent.title])) { try await model.startAgent(agent, prompt: prompt, in: model.selectedSpaceId) }
         case .runCommand(let command):
-            start("Opening a terminal…") { try await model.runInNewTerminal(command, in: model.selectedSpaceId) }
+            start(L("Opening a terminal…")) { try await model.runInNewTerminal(command, in: model.selectedSpaceId) }
         default: break
         }
     }
@@ -512,7 +513,7 @@ private struct StartContent: View {
                 let recent = StartPage.recentTabs(model, agentRows: agents.count)
                 if !recent.isEmpty || !agents.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("JUMP BACK IN").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 14)
+                        Text(L("JUMP BACK IN")).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 14)
                         ForEach(agents) { a in
                             Button { model.openAgent(a) } label: {
                                 HStack(spacing: 12) {
@@ -521,7 +522,7 @@ private struct StartContent: View {
                                         .frame(width: 18, height: 18)
                                         .overlay(alignment: .topTrailing) { AgentStatusDot(summary: a, size: 10).offset(x: 4, y: -4) }
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(a.title.isEmpty ? "Agent session" : a.title).lineLimit(1)
+                                        Text(a.title.isEmpty ? L("Agent session") : a.title).lineLimit(1)
                                         Text(StartPage.agentDetail(a, model: model)).font(.caption).foregroundStyle(a.status == .needsYou ? AgentStatusDot.needsYou : .secondary).lineLimit(1)
                                     }
                                     Spacer(minLength: 0)

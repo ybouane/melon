@@ -78,7 +78,7 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         backgroundColor = .secondarySystemBackground
         imageView.contentMode = .scaleAspectFit
         imageView.isAccessibilityElement = true
-        imageView.accessibilityLabel = "Image preview"
+        imageView.accessibilityLabel = L("Image preview")
         imageView.accessibilityIdentifier = "image-preview"
         addSubview(imageView)
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
@@ -142,7 +142,7 @@ struct SVGView: UIViewRepresentable {
         web.isOpaque = false
         web.backgroundColor = .secondarySystemBackground
         web.scrollView.backgroundColor = .secondarySystemBackground
-        web.accessibilityLabel = "Image preview"
+        web.accessibilityLabel = L("Image preview")
         web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         return web
     }
@@ -293,8 +293,8 @@ nonisolated enum PhotoSaver {
         case denied, incompatible
         var errorDescription: String? {
             switch self {
-            case .denied: "Melon isn't allowed to add to your photo library. You can allow it in Settings ▸ Privacy ▸ Photos."
-            case .incompatible: "Photos can't store this kind of file."
+            case .denied: L("Melon isn't allowed to add to your photo library. You can allow it in Settings ▸ Privacy ▸ Photos.")
+            case .incompatible: L("Photos can't store this kind of file.")
             }
         }
     }
@@ -325,7 +325,7 @@ struct DownloadProgressView: View {
             Image(systemName: "arrow.down.circle")
                 .font(.system(size: 40, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("Downloading \(name)").font(.headline).lineLimit(2).multilineTextAlignment(.center)
+            Text(L("Downloading {name}", ["name": name])).font(.headline).lineLimit(2).multilineTextAlignment(.center)
             Group {
                 if total > 0 { ProgressView(value: min(1, Double(received) / Double(total))) } else { IndeterminateBar() }
             }
@@ -335,7 +335,7 @@ struct DownloadProgressView: View {
                  : ByteCountFormatter.string(fromByteCount: received, countStyle: .file))
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(.secondary)
-            Button("Cancel", role: .cancel, action: cancel).buttonStyle(.glass)
+            Button(L("Cancel"), role: .cancel, action: cancel).buttonStyle(.glass)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

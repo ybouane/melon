@@ -86,8 +86,8 @@ final class GitModel {
 
     // MARK: Words
 
-    static func commitTitle(_ count: Int) -> String { "Commit \(count) File\(count == 1 ? "" : "s")" }
-    var stagedSummary: String { "\(staged.count) staged file\(staged.count == 1 ? "" : "s") on \(status?.branch ?? "HEAD")" }
+    static func commitTitle(_ count: Int) -> String { LN(count, "Commit {count} File", "Commit {count} Files") }
+    var stagedSummary: String { LN(staged.count, "{count} staged file on {branch}", "{count} staged files on {branch}", ["branch": status?.branch ?? "HEAD"]) }
 }
 
 struct GitDiffTarget: Hashable { var path: String; var staged: Bool; var untracked: Bool }

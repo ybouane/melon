@@ -168,7 +168,7 @@ private struct MarkdownListMarkerView: View {
             Image(systemName: done ? "checkmark.square.fill" : "square")
                 .foregroundStyle(done ? Color.accentColor : Color.secondary)
                 .imageScale(.medium)
-                .accessibilityLabel(done ? "Done" : "To do")
+                .accessibilityLabel(done ? L("Done") : L("To do"))
         }
     }
 }
@@ -182,7 +182,7 @@ private struct MarkdownCodeBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(SyntaxLanguage.fence(language)?.title ?? language ?? "Code")
+                Text(SyntaxLanguage.fence(language)?.title ?? language ?? L("Code"))
                     .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 Button {
@@ -190,7 +190,7 @@ private struct MarkdownCodeBlock: View {
                     copied = true
                     Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
                 } label: {
-                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(copied ? L("Copied") : L("Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.caption.weight(.medium))
                         .labelStyle(.iconOnly)
                         .frame(width: 30, height: 26)
@@ -198,7 +198,7 @@ private struct MarkdownCodeBlock: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .accessibilityLabel(copied ? "Copied" : "Copy code")
+                .accessibilityLabel(copied ? L("Copied") : L("Copy code"))
             }
             .padding(.leading, 12).padding(.trailing, 4)
             .frame(height: 30)
@@ -213,6 +213,7 @@ private struct MarkdownCodeBlock: View {
         }
         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator, lineWidth: 0.5) }
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 

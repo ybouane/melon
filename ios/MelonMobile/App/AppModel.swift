@@ -276,8 +276,8 @@ final class AppModel {
     func name(for spaceId: String) -> String {
         switch spaceId {
         case Self.phoneSpaceId: ThisDevice.spaceName
-        case Self.privateSpaceId: "Private"
-        default: directory.space(id: spaceId)?.name ?? "Space"
+        case Self.privateSpaceId: L("Private")
+        default: directory.space(id: spaceId)?.name ?? L("Space")
         }
     }
 
@@ -818,7 +818,7 @@ final class AppModel {
         if let tab = directory.tabs(in: s.spaceId).first(where: { $0.toolKind == .agents && ($0.content.agentRunId == s.threadId || AgentTabRuns.run(for: $0.id) == s.threadId) }) {
             open(synced: tab)
         } else {
-            openNewTool(.agents, in: s.spaceId, runId: s.threadId, title: s.title.isEmpty ? "Agent" : s.title)
+            openNewTool(.agents, in: s.spaceId, runId: s.threadId, title: s.title.isEmpty ? L("Agent") : s.title)
         }
     }
 

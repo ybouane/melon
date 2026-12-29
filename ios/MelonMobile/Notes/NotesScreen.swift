@@ -14,8 +14,8 @@ struct NotesScreen: View {
             if model.spaceHasNotes(spaceId) {
                 NotesHomeView(spaceId: spaceId)
             } else {
-                StateView(symbol: "note.text", title: "Notes Unavailable", message: "This Space isn't synced to this phone anymore.",
-                          actionTitle: "Open Spaces") { model.showDrawer() }
+                StateView(symbol: "note.text", title: L("Notes Unavailable"), message: L("This Space isn't synced to this phone anymore."),
+                          actionTitle: L("Open Spaces")) { model.showDrawer() }
                     .toolbar { SpacesToolbarButton() }
             }
         }
@@ -65,19 +65,19 @@ struct NotesHomeView: View {
         .overlay {
             if tree.isEmpty {
                 ContentUnavailableView {
-                    Label("No Notes", systemImage: "note.text")
+                    Label(L("No Notes"), systemImage: "note.text")
                 } description: {
-                    Text("Notes sync to your Macs and phones, end-to-end encrypted.")
+                    Text(L("Notes sync to your Macs and phones, end-to-end encrypted."))
                 } actions: {
-                    Button("New Note") { newNote(in: nil) }.buttonStyle(.borderedProminent)
+                    Button(L("New Note")) { newNote(in: nil) }.buttonStyle(.borderedProminent)
                 }
             } else if !query.isEmpty, store.search(spaceId: spaceId, query: query).isEmpty {
                 ContentUnavailableView.search(text: query)
             }
         }
         .safeAreaInset(edge: .bottom) { SyncFootnote(status: store.status) }
-        .searchable(text: $query, prompt: "Search notes")
-        .navigationTitle("Notes")
+        .searchable(text: $query, prompt: L("Search notes"))
+        .navigationTitle(L("Notes"))
         .navigationDestination(item: $openNote) { NoteScreen(noteId: $0.id, spaceId: spaceId).id($0.id).spacesButtonBesideBack() }
         // The note the tab shows on the desktop, as soon as the notes have arrived (they may still be syncing).
         .onAppear(perform: openInitial)
@@ -86,26 +86,26 @@ struct NotesHomeView: View {
             SpacesToolbarButton()
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("New Note", systemImage: "square.and.pencil") { newNote(in: nil) }
-                    Button("New Folder", systemImage: "folder.badge.plus") { newFolder(in: nil) }
+                    Button(L("New Note"), systemImage: "square.and.pencil") { newNote(in: nil) }
+                    Button(L("New Folder"), systemImage: "folder.badge.plus") { newFolder(in: nil) }
                 } label: {
                     Image(systemName: "plus")
                 }
-                .accessibilityLabel("Add")
+                .accessibilityLabel(L("Add"))
             }
         }
-        .alert(renaming?.isFolder == true ? "Rename Folder" : "Rename Note", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Title", text: $renameText)
-            Button("Rename") {
+        .alert(renaming?.isFolder == true ? L("Rename Folder") : L("Rename Note"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField(L("Title"), text: $renameText)
+            Button(L("Rename")) {
                 if let n = renaming { store.rename(id: n.id, title: renameText.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 renaming = nil
             }
-            Button("Cancel", role: .cancel) { renaming = nil }
+            Button(L("Cancel"), role: .cancel) { renaming = nil }
         }
         .confirmationDialog(deleteTitle, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { n in
-            Button(n.isFolder ? "Delete Folder" : "Delete Note", role: .destructive) { store.delete(id: n.id); deleting = nil }
-            Button("Cancel", role: .cancel) { deleting = nil }
+            Button(n.isFolder ? L("Delete Folder") : L("Delete Note"), role: .destructive) { store.delete(id: n.id); deleting = nil }
+            Button(L("Cancel"), role: .cancel) { deleting = nil }
         } message: { n in
             Text(n.deleteWarning)
         }
@@ -124,7 +124,7 @@ struct NotesHomeView: View {
 
     private var deleteTitle: String {
         guard let n = deleting else { return "" }
-        return "Delete “\(n.shownTitle)”?"
+        return L("Delete “{shownTitle}”?", ["shownTitle": n.shownTitle])
     }
 
     private var actions: NoteRowActions {
@@ -183,8 +183,8 @@ private struct NoteTreeRows: View {
                 DisclosureGroup(isExpanded: Binding(get: { expanded.contains(item.id) },
                                                     set: { if $0 { expanded.insert(item.id) } else { expanded.remove(item.id) } })) {
                     if children.isEmpty {
-                        Text("Empty folder").font(.subheadline).foregroundStyle(.secondary)
-                            .accessibilityLabel("Empty folder")
+                        Text(L("Empty folder")).font(.subheadline).foregroundStyle(.secondary)
+                            .accessibilityLabel(L("Empty folder"))
                     } else {
                         NoteTreeRows(items: children, expanded: $expanded, actions: actions)
                     }
@@ -224,24 +224,24 @@ private struct NoteRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(node.shownTitle), \(node.isFolder ? "folder" : "note")")
-        .accessibilityHint(node.isFolder ? (isExpanded ? "Collapses the folder" : "Expands the folder") : "Opens the note")
+        .accessibilityHint(node.isFolder ? (isExpanded ? L("Collapses the folder") : L("Expands the folder")) : L("Opens the note"))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button { actions.delete(node) } label: { Label("Delete", systemImage: "trash") }
+            Button { actions.delete(node) } label: { Label(L("Delete"), systemImage: "trash") }
                 .tint(.red)
         }
         .contextMenu {
             if node.isFolder {
                 Section {
-                    Button("New Note Here", systemImage: "square.and.pencil") { actions.newNote(node.id) }
-                    Button("New Folder Here", systemImage: "folder.badge.plus") { actions.newFolder(node.id) }
+                    Button(L("New Note Here"), systemImage: "square.and.pencil") { actions.newNote(node.id) }
+                    Button(L("New Folder Here"), systemImage: "folder.badge.plus") { actions.newFolder(node.id) }
                 }
             }
             Section {
-                Button("Rename", systemImage: "pencil") { actions.rename(node) }
-                Button("Change Icon", systemImage: "face.smiling") { actions.changeIcon(node) }
-                Button("Move…", systemImage: "folder") { actions.move(node) }
+                Button(L("Rename"), systemImage: "pencil") { actions.rename(node) }
+                Button(L("Change Icon"), systemImage: "face.smiling") { actions.changeIcon(node) }
+                Button(L(L("Move…")), systemImage: "folder") { actions.move(node) }
             }
-            Button("Delete", systemImage: "trash", role: .destructive) { actions.delete(node) }
+            Button(L("Delete"), systemImage: "trash", role: .destructive) { actions.delete(node) }
         }
     }
 }

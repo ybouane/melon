@@ -1,4 +1,5 @@
 import UIKit
+import MelonKit
 
 /// The look of the terminal keyboard: flat graphite keys, one green accent for what is active.
 private enum KB {
@@ -407,14 +408,14 @@ final class TerminalKeyboardView: UIInputView, UIInputViewAudioFeedback, UIConte
                     self?.model.setShortcut(index, to: choice.0)
                 }
             }
-            let ctrl = UIMenu(title: "Control Keys", image: UIImage(systemName: "control"),
+            let ctrl = UIMenu(title: L("Control Keys"), image: UIImage(systemName: "control"),
                               children: TerminalKeyboardModel.controlChoices.map(item))
-            let nav = UIMenu(title: "Navigation", options: .displayInline, children: TerminalKeyboardModel.navigationChoices.map(item))
-            let clip = UIMenu(title: "Clipboard", options: .displayInline, children: TerminalKeyboardModel.clipboardChoices.map(item))
-            let reset = UIAction(title: "Reset Shortcuts", image: UIImage(systemName: "arrow.counterclockwise"), attributes: .destructive) { [weak self] _ in
+            let nav = UIMenu(title: L("Navigation"), options: .displayInline, children: TerminalKeyboardModel.navigationChoices.map(item))
+            let clip = UIMenu(title: L("Clipboard"), options: .displayInline, children: TerminalKeyboardModel.clipboardChoices.map(item))
+            let reset = UIAction(title: L("Reset Shortcuts"), image: UIImage(systemName: "arrow.counterclockwise"), attributes: .destructive) { [weak self] _ in
                 self?.model.resetShortcuts()
             }
-            return UIMenu(title: "Shortcut", children: [clip, nav, ctrl, reset])
+            return UIMenu(title: L("Shortcut"), children: [clip, nav, ctrl, reset])
         }
     }
 }

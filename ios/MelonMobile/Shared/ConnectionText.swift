@@ -5,16 +5,16 @@ import MelonKit
 enum EnvironmentStatusText {
     static func short(_ s: EnvironmentStatus) -> String {
         switch s {
-        case .notShared: "Not available on this phone"
-        case .notConnected: "Not connected"
-        case .requestingAccess: "Waiting for access"
-        case .waitingForServer: "Waiting for this Space's server"
-        case .connecting: "Connecting…"
-        case .connected: "Connected"
-        case .offline: "Offline"
-        case .revoked: "Access removed"
-        case .keyChanged: "Identity changed"
-        case .needsPairing: "Pair again"
+        case .notShared: L("Not available on this phone")
+        case .notConnected: L("Not connected")
+        case .requestingAccess: L("Waiting for access")
+        case .waitingForServer: L("Waiting for this Space's server")
+        case .connecting: L(L("Connecting…"))
+        case .connected: L("Connected")
+        case .offline: L("Offline")
+        case .revoked: L("Access removed")
+        case .keyChanged: L("Identity changed")
+        case .needsPairing: L("Pair again")
         }
     }
 
@@ -22,8 +22,8 @@ enum EnvironmentStatusText {
     /// ("Local network · 4 ms", "Tailscale", "Tunnel · 85 ms"); nil when not connected.
     static func route(_ s: EnvironmentStatus, link: LinkRoutes? = nil) -> String? {
         guard case .connected(let kind) = s else { return nil }
-        guard let link, let active = link.active, active.kind == kind else { return kind == .direct ? "Local network" : "Tunnel" }
-        let name = active.kind == .tunnel ? "Tunnel" : RouteText.name(active)
+        guard let link, let active = link.active, active.kind == kind else { return kind == .direct ? L("Local network") : L("Tunnel") }
+        let name = active.kind == .tunnel ? L("Tunnel") : RouteText.name(active)
         return [name, link.latencyMs.map(RouteText.ms)].compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -34,8 +34,8 @@ enum EnvironmentStatusText {
 
     /// The menu's connect action: "Connect" before the first connection, "Reconnect" after.
     static func connectTitle(_ s: EnvironmentStatus) -> String {
-        if case .notConnected = s { return "Connect" }
-        return "Reconnect"
+        if case .notConnected = s { return L("Connect") }
+        return L("Reconnect")
     }
 }
 
@@ -44,11 +44,11 @@ enum RouteText {
     /// "Local network", "Tailscale", "IPv6", "Router port", "Cloudflare tunnel".
     static func name(_ r: MelonKit.Route) -> String {
         switch r.effectiveVia {
-        case .lan: "Local network"
+        case .lan: L("Local network")
         case .tailnet: "Tailscale"
         case .ipv6: "IPv6"
-        case .mapped: "Router port"
-        case nil: "Cloudflare tunnel"
+        case .mapped: L("Router port")
+        case nil: L("Cloudflare tunnel")
         }
     }
 
@@ -66,27 +66,27 @@ enum RouteText {
     /// "Connected directly · Local network · 4 ms" / "Through the Cloudflare tunnel · 85 ms"; nil when not connected.
     static func summary(_ link: LinkRoutes?) -> String? {
         guard let link, let active = link.active else { return nil }
-        let how = active.kind == .tunnel ? "Through the Cloudflare tunnel" : "Connected directly · \(name(active))"
+        let how = active.kind == .tunnel ? L("Through the Cloudflare tunnel") : L("Connected directly · {value}", ["value": name(active)])
         return [how, link.latencyMs.map(ms)].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// One route's last check: "In use · 4 ms", "Reachable · 12 ms", "No answer", "Not checked".
     static func state(_ e: LinkRoutes.Entry, link: LinkRoutes) -> String {
         switch e.state {
-        case .active: ["In use", link.latencyMs.map(ms)].compactMap { $0 }.joined(separator: " · ")
-        case .reachable(let t): "Reachable · \(ms(t))"
+        case .active: [L("In use"), link.latencyMs.map(ms)].compactMap { $0 }.joined(separator: " · ")
+        case .reachable(let t): L("Reachable · {value}", ["value": ms(t)])
         case .unreachable(let why): why
-        case .notChecked: "Not checked"
+        case .notChecked: L("Not checked")
         }
     }
 
     /// Where an address came from.
     static func source(_ r: MelonKit.Route) -> String {
         switch r.source {
-        case .pairing: "from the pairing code"
-        case .lease: "announced by the server"
-        case .manual: "added on this phone"
-        case .bonjour: "found on this network"
+        case .pairing: L("from the pairing code")
+        case .lease: L("announced by the server")
+        case .manual: L("added on this phone")
+        case .bonjour: L("found on this network")
         }
     }
 }
