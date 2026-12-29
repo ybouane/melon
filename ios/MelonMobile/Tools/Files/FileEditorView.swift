@@ -49,6 +49,16 @@ struct FileEditorView: View {
 
     private var htmlWeb: Bool { htmlWebOnce || htmlWebAlways }
 
+    /// The file as its preview shows it, edits included.
+    private func printFile() {
+        let source = editing ? controller.text : model.content
+        let (markdown, path, web) = (model.isMarkdown, shownPath, htmlWebOnce || HTMLPage.allowsWeb(ctx.spaceId))
+        Task { @MainActor in
+            let page = await HTMLPage.printable(source, markdown: markdown, ctx: ctx, path: path, web: web && !markdown)
+            PagePrinter.print(page, name: name)
+        }
+    }
+
     private var htmlPage: some View {
         VStack(spacing: 0) {
             if htmlWeb || htmlBlocked { htmlWebBar }
@@ -253,6 +263,9 @@ struct FileEditorView: View {
                         Divider()
                     }
                     Button("Save to Files", systemImage: "square.and.arrow.down") { actions.exportURL = textFileURL().map { IdentifiedURL(url: $0) } }
+                    if model.isMarkdown || model.isHTML {
+                        Button("Print…", systemImage: "printer") { printFile() }
+                    }
                     Button("Share", systemImage: "square.and.arrow.up") { actions.shareURL = textFileURL().map { IdentifiedURL(url: $0) } }
                     if editing, controller.isDirty {
                         Divider()

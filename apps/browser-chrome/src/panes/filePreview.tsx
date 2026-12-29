@@ -15,6 +15,7 @@ import { useClient } from "@melon/client";
 import type { SpaceId } from "@melon/types";
 import { getHljs, loadHljs } from "./agents/hljs.js";
 import { assetPaths, HTML_PREVIEW_SANDBOX, readInPieces, sandboxedHtml, type AssetAt, type LocalAssets } from "./htmlSandbox.js";
+import { PRINT_CSS, previewSandbox } from "./printPreview.js";
 import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "./codeBlock.js";
 
 /** The preview's own Markdown renderer (not the shared `marked`, which agent replies configure their own way): code
@@ -410,7 +411,7 @@ function SandboxedHtml({ text, path, spaceId }: { text: string; path?: string; s
         key={ver}
         ref={frame}
         className="ed-preview-frame"
-        sandbox={HTML_PREVIEW_SANDBOX}
+        sandbox={previewSandbox(HTML_PREVIEW_SANDBOX)}
         referrerPolicy="no-referrer"
         src={new URL(frameWeb ? "html-sandbox.html?web=1" : "html-sandbox.html", window.location.href).toString()}
         title="preview"
@@ -638,6 +639,7 @@ export const PREVIEW_CSS = `
 .ed-load__bar span{display:block;height:100%;border-radius:3px;background:var(--accent);transition:width .25s var(--ease)}
 .ed-load__meta{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
 .ed-preview{padding:24px 28px;max-width:860px;margin:0 auto}
+${PRINT_CSS}
 .ed-preview-html{position:absolute;inset:0;display:flex;flex-direction:column}
 .ed-preview-web{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--border-subtle);font-size:12px;color:var(--text-muted)}
 .ed-preview-web span{flex:1;min-width:160px}

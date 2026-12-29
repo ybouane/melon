@@ -9036,6 +9036,19 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     deliver(nil);
     return;
   }
+  // The editor's HTML preview is a sandboxed frame: print that page whole, not the box it shows in.
+  if (rfh->GetLastCommittedURL().SchemeIs("melon")) {
+    content::RenderFrameHost* preview = nullptr;
+    rfh->ForEachRenderFrameHost([&preview](content::RenderFrameHost* frame) {
+      if (frame->GetParent() && frame->IsRenderFrameLive() && frame->GetLastCommittedURL().SchemeIs("melon") &&
+          frame->GetLastCommittedURL().ExtractFileName() == "html-sandbox.html") {
+        preview = frame;
+      }
+    });
+    if (preview) {
+      rfh = preview;
+    }
+  }
 
   // Build default print-pages params for the current page (Letter/portrait, chrome default margins;
   // all options nullopt). The url is the inspected page's last-committed URL (used for

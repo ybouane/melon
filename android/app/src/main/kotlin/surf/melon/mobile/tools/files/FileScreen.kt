@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
@@ -364,6 +365,8 @@ private fun perform(owner: String, action: String, path: String, local: String?)
 @Composable
 private fun TextMenu(entry: FileEntry, editor: EditorState, s: FileState, markdownPreview: Boolean) {
     var open by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     Box {
         IconButton({ open = true }) { Icon(Icons.Outlined.MoreVert, "More") }
         DropdownMenu(open, { open = false }) {
@@ -378,6 +381,15 @@ private fun TextMenu(entry: FileEntry, editor: EditorState, s: FileState, markdo
                 open = false
                 Melon.send("files.file.export", params("key" to entry.key, "text" to if (editor.editing) editor.text else null, "share" to share))
             }
+            if (s.isMarkdown || s.isHTML) DropdownMenuItem({ Text("Print…") }, leadingIcon = { Icon(Icons.Outlined.Print, null) }, onClick = {
+                open = false
+                // The file as its preview shows it, edits included.
+                scope.launch {
+                    runCatching {
+                        Melon.call<Paper>("files.file.printable", params("key" to entry.key, "text" to if (editor.editing) editor.text else null, "web" to false))
+                    }.getOrNull()?.let { printPage(context, it) }
+                }
+            })
             DropdownMenuItem({ Text("Save to Files") }, leadingIcon = { Icon(Icons.Outlined.SaveAlt, null) }, onClick = { export(false) })
             DropdownMenuItem({ Text("Share") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { export(true) })
             if (editor.editing && editor.dirty) {

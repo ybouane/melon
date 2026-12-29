@@ -19,6 +19,11 @@ enum HTMLPage {
         .replacingOccurrences(of: "connect-src 'none'", with: "connect-src https: wss: data: blob:")
         .replacingOccurrences(of: "worker-src 'none'", with: "worker-src blob:")
 
+    /// The page printed for `source`: a Markdown file is laid out as HTML first.
+    static func printable(_ source: String, markdown: Bool, ctx: ToolContext, path: String, web: Bool) async -> String {
+        await build(markdown ? MarkdownHTML.page(source) : source, ctx: ctx, path: path, web: web, token: "")
+    }
+
     /// The source with the policy first, refreshes and <base> removed, and local files put in. `token` signs what the
     /// page's helper tells the app.
     static func build(_ source: String, ctx: ToolContext, path: String, web: Bool, token: String) async -> String {

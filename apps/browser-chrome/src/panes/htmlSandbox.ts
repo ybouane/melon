@@ -102,6 +102,8 @@ export const previewHelper = (token: string): string => `(function (T) {
   }
   w.addEventListener("click", click);
   w.addEventListener("auxclick", click);
+  // Windows and Linux print this frame by asking it to.
+  if (!ios && !droid) w.addEventListener("message", function (e) { if (e.source === parent && e.data && e.data.melonPrint) w.print(); });
 
   var told = false;
   document.addEventListener("securitypolicyviolation", function (e) {

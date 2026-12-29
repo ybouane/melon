@@ -44,6 +44,7 @@ import {
   type FileKind,
   type LoadProgress,
 } from "./filePreview.js";
+import { printPreview } from "./printPreview.js";
 import { keepInUrl, openToolPage, toolURL, type OpenModifiers } from "../toolUrl.js";
 import { EDITOR_CSS } from "./editorCss.js";
 import { MarkdownSync } from "./mdSync.js";
@@ -743,6 +744,11 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           }
           trailing={dirty ? <span className="ed-dirty" title="Unsaved changes" /> : undefined}
         />
+        {showEditorChrome && previewable && view !== "code" && (
+          <button className="mln-btn mln-btn--ghost" title="Print the preview" onClick={() => prevRef.current && printPreview(prevRef.current)}>
+            Print
+          </button>
+        )}
         {showEditorChrome && previewable && (
           <div className="mln-segmented" role="group" aria-label="View">
             {VIEWS.map((v) => (

@@ -2379,6 +2379,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // popup (the device-mode "toolbox") when it undocks, and that showed up as a blank Little Melon beside the window.
         if ["open-tab", "open-bg-tab", "open-peek", "open-window", "opensplit"].contains(action),
            URL(string: url)?.scheme?.lowercased() == "devtools" { return }
+        // The editor's Print button: a Melon page can't open a print dialog itself. Only a tool tab may ask.
+        if ["open-tab", "open-peek", "open-window"].contains(action), url.hasPrefix("melon://print") {
+            if let id = browser.activeTabId, let info = browser.info(id), info.kind == .tool, let host = browser.host(for: id) {
+                printPage(of: host, title: info.title)
+            }
+            return
+        }
         switch action {
         case "open-tab":      if let u = URL(string: url) { if !openToolURL(u) { browser.newTab(url: u, fromLink: true) } }
         case "open-bg-tab":

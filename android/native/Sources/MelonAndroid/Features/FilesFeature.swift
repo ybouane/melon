@@ -722,6 +722,14 @@ enum FilesFeature {
             let html = await HTMLPage.build(m.content, ctx: m.ctx, path: m.shownPath, web: web, token: token)
             return Page(html: html, web: web, always: always)
         }
+        struct Printed: Decodable { var key: String; var text: String?; var web: Bool }
+        struct Paper: Encodable { var name: String; var html: String }
+        Bridge.query("files.file.printable") { (p: Printed) -> Paper in
+            guard let m = files[p.key]?.model else { return Paper(name: "", html: "") }
+            let web = !m.isMarkdown && (p.web || HTMLPage.allowsWeb(m.ctx.spaceId))
+            let html = await HTMLPage.printable(p.text ?? m.content, markdown: m.isMarkdown, ctx: m.ctx, path: m.shownPath, web: web)
+            return Paper(name: m.name, html: html)
+        }
         struct Said: Decodable { var key: String; var message: String }
         struct Heard: Encodable { var blocked = false; var file: String?; var mail: String? }
         Bridge.query("files.file.htmlSaid") { (p: Said) -> Heard in
