@@ -1,14 +1,20 @@
 /**
  * Previewing an HTML file (an agent's artifact, a saved page) safely. The file is NOT trusted, so it runs in a sandboxed
  * iframe (scripts allowed, but no same-origin: an opaque origin that can reach nothing of Melon's, no cookies, no
- * storage, no popups, no top navigation) under a Content-Security-Policy that lets it draw itself but not call out:
+ * storage of its own, no popups, no top navigation) under a Content-Security-Policy that lets it draw itself but not call out:
  *
  *  - inline scripts, styles, images, fonts and media may be remote (a page needs pictures and web fonts);
  *  - no fetch / XHR / WebSocket / EventSource (`connect-src 'none'`), no frames, objects or workers, no form posts;
- *  - remote SCRIPTS are not loaded either (they could not call out, but the preview stays self-contained and predictable).
+ *  - remote SCRIPTS are not loaded either.
+ *
+ * The person can allow web content (once, or always in this Space): scripts and data over https then load too. Plain
+ * http stays refused, which is what devices on the local network speak.
  *
  * Local files the page names (`./logo.png`, `/img/a.png`, `style.css`, `app.js`) are read from the Space and inlined, so they work
  * though the iframe itself has no address to resolve them against.
+ *
+ * A small script of ours runs first in the page (`previewHelper`): it hands clicked links to Melon, gives the page a
+ * storage that lasts as long as the preview, and says when something from the web was refused.
  */
 
 export const HTML_PREVIEW_SANDBOX = "allow-scripts";
@@ -27,6 +33,85 @@ export const HTML_PREVIEW_CSP = [
   "form-action 'none'",
 ].join("; ");
 
+/** The policy once web content is allowed (the Core's header for that frame says the same). */
+export const HTML_PREVIEW_WEB_CSP = HTML_PREVIEW_CSP.replace("script-src 'unsafe-inline' 'unsafe-eval'", "script-src 'unsafe-inline' 'unsafe-eval' https: blob:")
+  .replace("connect-src 'none'", "connect-src https: wss: data: blob:")
+  .replace("worker-src 'none'", "worker-src blob:");
+
+/**
+ * The script put first in a previewed page (iOS and Android carry the same one: HTMLAssets.swift). It takes its own
+ * element out of the page, so the page's scripts never learn `token` and can't pass their messages off as its own; a
+ * link is only reported for a real click or key press (`isTrusted`).
+ */
+export const previewHelper = (token: string): string => `(function (T) {
+  var me = document.currentScript;
+  if (me) me.remove();
+  var w = window, ios = w.webkit && w.webkit.messageHandlers && w.webkit.messageHandlers.melonPreview, droid = w.melonPreview, send;
+  if (ios) send = ios.postMessage.bind(ios);
+  else if (droid && droid.post) { var post = droid.post.bind(droid), json = JSON.stringify; send = function (m) { post(json(m)); }; }
+  else { var up = parent.postMessage.bind(parent); send = function (m) { up(m, "*"); }; }
+
+  ["localStorage", "sessionStorage"].forEach(function (name) {
+    try { w[name].length; } catch (e) {
+      var kept = Object.create(null);
+      var store = {
+        getItem: function (k) { return k in kept ? kept[k] : null; },
+        setItem: function (k, v) { kept[k] = String(v); },
+        removeItem: function (k) { delete kept[k]; },
+        clear: function () { kept = Object.create(null); },
+        key: function (i) { var k = Object.keys(kept)[i]; return k === undefined ? null : k; },
+        get length() { return Object.keys(kept).length; }
+      };
+      try { Object.defineProperty(w, name, { configurable: true, value: store }); } catch (_) {}
+    }
+  });
+  try { document.cookie; } catch (e) {
+    var jar = {};
+    try {
+      Object.defineProperty(document, "cookie", {
+        configurable: true,
+        get: function () { return Object.keys(jar).map(function (k) { return k + "=" + jar[k]; }).join("; "); },
+        set: function (v) { var pair = String(v).split(";")[0], i = pair.indexOf("="); if (i > 0) jar[pair.slice(0, i).trim()] = pair.slice(i + 1).trim(); }
+      });
+    } catch (_) {}
+  }
+
+  function jump(to) {
+    try { to = decodeURIComponent(to); } catch (_) {}
+    var el = document.getElementById(to) || document.getElementsByName(to)[0];
+    if (el) el.scrollIntoView();
+    else if (!to || to === "top") w.scrollTo(0, 0);
+  }
+  function click(e) {
+    if (!e.isTrusted || e.defaultPrevented || e.button > 1) return;
+    var path = e.composedPath(), a = null;
+    for (var i = 0; i < path.length && !a; i++) {
+      var n = path[i];
+      if ((n.localName === "a" || n.localName === "area") && n.getAttribute("href") !== null) a = n;
+    }
+    if (!a) return;
+    var href = a.getAttribute("href").trim();
+    if (!href || /^javascript:/i.test(href)) return;
+    if (href.charAt(0) === "#") {
+      // The desktop's frame goes to a heading by itself; the phones' page has no address to do it with.
+      if (ios || droid) { e.preventDefault(); jump(href.slice(1)); }
+      return;
+    }
+    e.preventDefault();
+    send({ melonPreview: T, link: href });
+  }
+  w.addEventListener("click", click);
+  w.addEventListener("auxclick", click);
+
+  var told = false;
+  document.addEventListener("securitypolicyviolation", function (e) {
+    var rule = e.effectiveDirective || e.violatedDirective, at = e.blockedURI;
+    var web = /^(script-src|connect-src)/.test(rule) && /^(https|wss)(:|$)/.test(at);
+    var worker = /^(script-src|worker-src)/.test(rule) && at === "blob";
+    if (!told && (web || worker)) { told = true; send({ melonPreview: T, blocked: true }); }
+  });
+})(${JSON.stringify(token)});`;
+
 /**
  * A path in the page that names a file beside it. The page is not trusted and may send what it is given away through
  * an image address, so only relative paths count: never `/…`, `~…`, `file:` or a drive letter.
@@ -43,6 +128,8 @@ const EXTENSIONS = {
   media: /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg|apng|mp4|m4v|webm|mov|mp3|wav|ogg|m4a|aac|flac|vtt|woff2?|ttf|otf|eot)$/i,
   style: /\.css$/i,
   script: /\.m?js$/i,
+  /** A link to another file: any file, opened when clicked rather than put in the page. */
+  link: /[^\\/]$/,
 };
 export type AssetKind = keyof typeof EXTENSIONS;
 
@@ -50,6 +137,8 @@ export interface AssetAt {
   path: string;
   /** The folder the Core holds the read to, links followed. */
   within: string;
+  /** A full path on the computer: read only from a computer that says it held the read to `within`. */
+  absolute?: true;
 }
 
 /** `start` followed by `parts`, never climbing above its first `floor` folders; null when it would, or names nothing. */
@@ -69,7 +158,8 @@ function walk(start: string[], parts: string[], floor: number): string[] | null 
  * It stays inside the Space (for a page outside it, inside the page's own folder) and never names anything hidden.
  *
  * A path starting with `/` means "the site's root", which a file doesn't say: the page's folder, then each folder above
- * it up to the Space's, and the `public` folder of each. It never means the computer's root.
+ * it up to the Space's, and the `public` folder of each. When none of those has it, it may be a full path on the
+ * computer (as `file://` and `C:\\` ones are): the Core reads that only inside `within`.
  *
  * Scripts come from the page's folder or below only: a page that runs script could send what it loads elsewhere.
  *
@@ -78,12 +168,20 @@ function walk(start: string[], parts: string[], floor: number): string[] | null 
 export function assetPaths(ref: string, from: string | undefined, kind: AssetKind = "media", base?: string): AssetAt[] {
   if (!from || !ref) return [];
   const bare = decoded(cleanRef(ref));
+  if (!EXTENSIONS[kind].test(bare)) return [];
+  if (bare.split(/[\\/]/).some((p) => p.startsWith(".") && p !== "." && p !== "..")) return [];
   const rooted = bare.startsWith("/") && !bare.startsWith("//");
-  if (!isLocalRef(rooted ? bare.slice(1) : bare) || !EXTENSIONS[kind].test(bare)) return [];
-  const parts = bare.split(/[\\/]/);
-  if (parts.some((p) => p.startsWith(".") && p !== "." && p !== "..")) return [];
+  const named = fullPath(bare);
+  if (!named && !isLocalRef(rooted ? bare.slice(1) : bare)) return [];
+
   const outside = from.startsWith("/") || from.startsWith("~") || /^[a-z]:\//i.test(from);
   const folder = dirOf(from);
+  const within = outside ? folder || "/" : ".";
+  // A script's full path is held to the page's own folder, as a relative one is.
+  const disk = (path: string): AssetAt => ({ path, within: kind === "script" ? folder || "." : within, absolute: true });
+  if (named) return [disk(named)];
+
+  const parts = bare.split(/[\\/]/);
   const page = folder ? folder.split("/") : [];
   const floor = outside ? page.length : 0;
   let found: (string[] | null)[];
@@ -95,10 +193,17 @@ export function assetPaths(ref: string, from: string | undefined, kind: AssetKin
   } else {
     found = [walk(base === undefined ? page : base ? base.split("/") : [], parts, floor)];
   }
-  const within = outside ? folder || "/" : ".";
-  return found
+  const inSpace = found
     .filter((at): at is string[] => !!at && (kind !== "script" || page.every((p, i) => at[i] === p)))
-    .map((at) => ({ path: at.join("/"), within }));
+    .map((at): AssetAt => ({ path: at.join("/"), within }));
+  return rooted && /^\/[^/]+\//.test(bare) && !parts.includes("..") ? [...inSpace, disk(bare)] : inSpace;
+}
+
+/** The path a `file://` address or a drive letter names; null for anything else. */
+function fullPath(ref: string): string | null {
+  const file = /^file:\/\/(localhost)?(?=\/)/i;
+  const path = file.test(ref) ? ref.replace(file, "").replace(/^\/(?=[a-z]:)/i, "") : /^[a-z]:[\\/]/i.test(ref) ? ref : null;
+  return path && path.replace(/\\/g, "/");
 }
 
 const dirOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -190,8 +295,15 @@ const inSrcset = (set: string, assets?: LocalAssets): Promise<string> =>
     return made && made + m[1]!.slice(ref.length) + (m[2] ?? "");
   });
 
-/** The page ready for the sandboxed iframe's `srcDoc`: policy first, local files inlined, navigation tricks removed. */
-export async function sandboxedHtml(source: string, assets?: LocalAssets): Promise<string> {
+export interface PreviewOptions {
+  /** Web content is allowed. */
+  web?: boolean;
+  /** What `previewHelper` signs its messages with; without it the page gets no helper. */
+  token?: string;
+}
+
+/** The page ready for the sandboxed frame: policy first, our helper, local files inlined, navigation tricks removed. */
+export async function sandboxedHtml(source: string, assets?: LocalAssets, options: PreviewOptions = {}): Promise<string> {
   const doc = new DOMParser().parseFromString(source, "text/html");
   // A refresh or a <base> would send the frame (or its relative links) somewhere else.
   for (const el of Array.from(doc.querySelectorAll('meta[http-equiv], base'))) {
@@ -230,8 +342,10 @@ export async function sandboxedHtml(source: string, assets?: LocalAssets): Promi
       );
     }
   }
-  if (assets) {
-    for (const el of Array.from(doc.querySelectorAll("script[src]"))) {
+  for (const el of Array.from(doc.querySelectorAll("script[src]"))) {
+    const web = webRef(el.getAttribute("src")!);
+    if (web) el.setAttribute("src", web);
+    else if (assets) {
       jobs.push(
         first(assetPaths(el.getAttribute("src")!, assets.from, "script"), (at) => assets.text(at)).then((js) => {
           if (js == null) return;
@@ -242,11 +356,19 @@ export async function sandboxedHtml(source: string, assets?: LocalAssets): Promi
     }
   }
   await Promise.all(jobs);
-  // Links never navigate the frame (it has no popups either: nothing happens).
-  for (const a of Array.from(doc.querySelectorAll("a[href], area[href]"))) a.setAttribute("target", "_blank");
+  // Links never navigate the frame: the helper reports a click, and one it misses asks for a popup, which the frame
+  // hasn't got. `#heading` links stay as they are, to scroll the page.
+  for (const a of Array.from(doc.querySelectorAll("a[href], area[href]"))) {
+    if (!a.getAttribute("href")!.trim().startsWith("#")) a.setAttribute("target", "_blank");
+  }
   const csp = doc.createElement("meta");
   csp.setAttribute("http-equiv", "Content-Security-Policy");
-  csp.setAttribute("content", HTML_PREVIEW_CSP);
+  csp.setAttribute("content", options.web ? HTML_PREVIEW_WEB_CSP : HTML_PREVIEW_CSP);
+  if (options.token) {
+    const helper = doc.createElement("script");
+    helper.textContent = previewHelper(options.token);
+    doc.head.insertBefore(helper, doc.head.firstChild);
+  }
   doc.head.insertBefore(csp, doc.head.firstChild);
   return "<!doctype html>" + doc.documentElement.outerHTML;
 }

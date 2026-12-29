@@ -104,13 +104,18 @@ export function toolPageCsp(nonce?: string): string {
  * The HTML preview's frame (`html-sandbox.html`, shown in a sandboxed iframe): an untrusted page may draw itself, with
  * its inline scripts and styles and remote images, fonts and media, but can't call out: no fetch / XHR / WebSocket,
  * frames, objects, workers or form posts, and no remote scripts. Its own header, since a frame made from a string
- * would inherit the tool page's policy above (which allows no inline script).
+ * would inherit the tool page's policy above (which allows no inline script). `?web=1` is the frame for a page the
+ * person allowed web content: https scripts and data too, plain http still refused.
  */
 export const HTML_PREVIEW_CSP = [
   "default-src 'none'", "script-src 'unsafe-inline' 'unsafe-eval'", "style-src 'unsafe-inline' https: data:",
   "img-src https: http: data: blob:", "font-src https: http: data:", "media-src https: http: data: blob:",
   "connect-src 'none'", "frame-src 'none'", "object-src 'none'", "worker-src 'none'", "form-action 'none'",
 ].join("; ");
+
+export const HTML_PREVIEW_WEB_CSP = HTML_PREVIEW_CSP.replace("script-src 'unsafe-inline' 'unsafe-eval'", "script-src 'unsafe-inline' 'unsafe-eval' https: blob:")
+  .replace("connect-src 'none'", "connect-src https: wss: data: blob:")
+  .replace("worker-src 'none'", "worker-src blob:");
 
 /// Cross-origin headers so the Vite dev host (http://localhost:5173) can reach a Core on :8787.
 /// Harmless for the same-origin engine/`melon://` case. No credentials are used.
@@ -466,7 +471,7 @@ export async function startSyncServer(
     const type = MIME[extname(filePath).toLowerCase()] ?? "application/octet-stream";
     // Hashed build assets are immutable; index.html must never be cached so updates take effect.
     const cache = filePath.endsWith("index.html") ? "no-cache" : "public, max-age=31536000, immutable";
-    w.head(200, { "content-type": type, "cache-control": cache, ...(filePath.endsWith("index.html") ? { "content-security-policy": toolPageCsp() } : {}), ...(filePath.endsWith("html-sandbox.html") ? { "content-security-policy": HTML_PREVIEW_CSP, "cache-control": "no-cache" } : {}) });
+    w.head(200, { "content-type": type, "cache-control": cache, ...(filePath.endsWith("index.html") ? { "content-security-policy": toolPageCsp() } : {}), ...(filePath.endsWith("html-sandbox.html") ? { "content-security-policy": new URLSearchParams(url.split("?")[1] ?? "").get("web") === "1" ? HTML_PREVIEW_WEB_CSP : HTML_PREVIEW_CSP, "cache-control": "no-cache" } : {}) });
     const stream = createReadStream(filePath);
     stream.on("data", (c) => w.write(Buffer.isBuffer(c) ? c : Buffer.from(c)));
     stream.on("end", () => w.end());

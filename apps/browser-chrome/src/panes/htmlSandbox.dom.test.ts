@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { assetPaths, HTML_PREVIEW_CSP, isLocalRef, MAX_ASSET_BYTES, readInPieces, sandboxedHtml } from "./htmlSandbox.js";
+import { assetPaths, HTML_PREVIEW_CSP, HTML_PREVIEW_WEB_CSP, isLocalRef, MAX_ASSET_BYTES, previewHelper, readInPieces, sandboxedHtml } from "./htmlSandbox.js";
 
 describe("htmlSandbox", () => {
   it("puts the policy first and keeps connections shut", async () => {
@@ -54,9 +54,11 @@ describe("htmlSandbox", () => {
   });
   it("looks for a /path from the page's folder up, never from the computer's root", () => {
     expect(assetPaths("/img/a.png", "web/docs/index.html").map((a) => a.path)).toEqual([
-      "web/docs/img/a.png", "web/docs/public/img/a.png", "web/img/a.png", "web/public/img/a.png", "img/a.png", "public/img/a.png",
+      "web/docs/img/a.png", "web/docs/public/img/a.png", "web/img/a.png", "web/public/img/a.png", "img/a.png", "public/img/a.png", "/img/a.png",
     ]);
-    expect(assetPaths("/etc/a.png", "/tmp/out/index.html").map((a) => a.path)).toEqual(["/tmp/out/etc/a.png", "/tmp/out/public/etc/a.png"]);
+    expect(assetPaths("/etc/a.png", "/tmp/out/index.html").map((a) => a.path)).toEqual(["/tmp/out/etc/a.png", "/tmp/out/public/etc/a.png", "/etc/a.png"]);
+    // The full path is only read inside the page's own folder.
+    expect(assetPaths("/etc/a.png", "/tmp/out/index.html").every((a) => a.within === "/tmp/out")).toBe(true);
     expect(assetPaths("/../a.png", "index.html")).toEqual([]);
     expect(assetPaths("//host.test/a.png", "index.html")).toEqual([]);
   });
@@ -88,5 +90,34 @@ describe("htmlSandbox", () => {
       { from: "index.html", dataUrl: ask, text: ask },
     );
     expect(asked).toEqual(["ok.png"]);
+  });
+  it("reads a full path or a file:// address only inside the folder it is held to", () => {
+    expect(assetPaths("file:///Users/me/site/a%20b.png", "index.html")).toEqual([{ path: "/Users/me/site/a b.png", within: ".", absolute: true }]);
+    expect(assetPaths("C:\\site\\a.png", "index.html")).toEqual([{ path: "C:/site/a.png", within: ".", absolute: true }]);
+    expect(assetPaths("file:///C:/site/a.png", "index.html")).toEqual([{ path: "C:/site/a.png", within: ".", absolute: true }]);
+    expect(assetPaths("file:///Users/me/app.js", "web/index.html", "script")).toEqual([{ path: "/Users/me/app.js", within: "web", absolute: true }]);
+    expect(assetPaths("file:///Users/me/.ssh/a.png", "index.html")).toEqual([]);
+    expect(assetPaths("file:///Users/me/key.pem", "index.html")).toEqual([]);
+  });
+  it("finds the files a link may name, of any kind", () => {
+    expect(assetPaths("about.html#team", "site/index.html", "link")).toEqual([{ path: "site/about.html", within: "." }]);
+    expect(assetPaths("docs/", "index.html", "link")).toEqual([]);
+    expect(assetPaths("https://x.test/a", "index.html", "link")).toEqual([]);
+    expect(assetPaths(".env", "index.html", "link")).toEqual([]);
+  });
+  it("opens the web to scripts and data over https only, when allowed", async () => {
+    const out = await sandboxedHtml('<script src="//cdn.test/a.js"></script><a href="#x">x</a><a href="b.html">b</a>', undefined, { web: true });
+    expect(out).toContain("connect-src https: wss: data: blob:");
+    expect(out).toContain('src="https://cdn.test/a.js"');
+    expect(out).toContain('<a href="#x">');
+    expect(out).toContain('<a href="b.html" target="_blank">');
+    expect(HTML_PREVIEW_WEB_CSP).not.toMatch(/(script|connect)-src[^;]*\shttp:/);
+    expect(HTML_PREVIEW_WEB_CSP).toContain("frame-src 'none'");
+  });
+  it("puts the helper ahead of the page's own scripts, and it parses", async () => {
+    const out = await sandboxedHtml("<head><script>window.page=1</script></head>", undefined, { token: "secret-token" });
+    expect(out.indexOf("secret-token")).toBeLessThan(out.indexOf("window.page=1"));
+    expect(out.indexOf("Content-Security-Policy")).toBeLessThan(out.indexOf("secret-token"));
+    expect(() => new Function(previewHelper("t"))).not.toThrow();
   });
 });

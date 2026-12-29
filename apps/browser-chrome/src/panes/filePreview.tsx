@@ -14,7 +14,7 @@ import { toolURL } from "../toolUrl.js";
 import { useClient } from "@melon/client";
 import type { SpaceId } from "@melon/types";
 import { getHljs, loadHljs } from "./agents/hljs.js";
-import { HTML_PREVIEW_SANDBOX, readInPieces, sandboxedHtml, type LocalAssets } from "./htmlSandbox.js";
+import { assetPaths, HTML_PREVIEW_SANDBOX, readInPieces, sandboxedHtml, type AssetAt, type LocalAssets } from "./htmlSandbox.js";
 import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "./codeBlock.js";
 
 /** The preview's own Markdown renderer (not the shared `marked`, which agent replies configure their own way): code
@@ -38,27 +38,32 @@ md.use({
   },
 });
 
+/** A file's bytes as base64 from a computer that holds the read to `at.within`; null when it can't be read. */
+function readPieces(client: ReturnType<typeof useClient>, spaceId: string, at: AssetAt): Promise<string | null> {
+  return readInPieces((offset, length) => client.call("fs.readRange", { spaceId: spaceId as SpaceId, path: at.path, within: at.within, offset, length })).catch(() => null);
+}
+
 /** A local image named in a Markdown file, as a data URL; cached per Space and path while the page is open. */
 const localImages = new Map<string, Promise<string | null>>();
-function readLocalImage(
-  client: ReturnType<typeof useClient>,
-  spaceId: string,
-  path: string,
-  /** The folder the Core holds the read to (an HTML page's assets). */
-  within?: string,
-): Promise<string | null> {
+function readLocalImage(client: ReturnType<typeof useClient>, spaceId: string, at: string | AssetAt): Promise<string | null> {
+  // `within` is the folder the Core holds the read to (an HTML page's assets).
+  const { path, within, absolute } = typeof at === "string" ? { path: at, within: undefined, absolute: undefined } : at;
   const key = `${spaceId}\n${within ?? ""}\n${path}`;
   let hit = localImages.get(key);
   if (!hit) {
-    hit = client
-      .call("fs.readBase64", { spaceId: spaceId as SpaceId, path, ...(within ? { within } : {}) })
-      .then((r) => r.dataBase64)
-      .catch(async (e: { code?: string }) => {
-        if (e?.code !== "too_large" || !within) throw e;
-        const data = await readInPieces((offset, length) => client.call("fs.readRange", { spaceId: spaceId as SpaceId, path, offset, length, within }));
-        if (data == null) throw e;
-        return data;
-      })
+    // A full path is only read by a computer that says it held it to the folder, which the piecewise read does.
+    const whole = absolute
+      ? readPieces(client, spaceId, at as AssetAt).then((data) => data ?? Promise.reject(new Error("not read")))
+      : client
+          .call("fs.readBase64", { spaceId: spaceId as SpaceId, path, ...(within ? { within } : {}) })
+          .then((r) => r.dataBase64)
+          .catch(async (e: { code?: string }) => {
+            if (e?.code !== "too_large" || !within) throw e;
+            const data = await readPieces(client, spaceId, { path, within });
+            if (data == null) throw e;
+            return data;
+          });
+    hit = whole
       .then((data) => `data:${mimeForExt(path)};base64,${data}`)
       .catch(() => {
         localImages.delete(key); // missing now, maybe there later: don't keep the failure
@@ -282,30 +287,61 @@ function previewLinkHandler(filePath: string | undefined, spaceId: string | unde
     window.open(toolURL("editor", params), "_blank");
   };
 }
-/** An HTML file run in a sandboxed frame (see htmlSandbox.ts): no calls out, no reach into Melon; local files it names are inlined. */
+/** Where "always allow web content" is kept: this device's editor, per Space. */
+const webKey = (spaceId: string) => `melon.htmlPreview.web.${spaceId}`;
+const webAlways = (spaceId: string | undefined): boolean => {
+  try {
+    return !!spaceId && localStorage.getItem(webKey(spaceId)) === "1";
+  } catch {
+    return false;
+  }
+};
+const keepWebAlways = (spaceId: string, on: boolean): void => {
+  try {
+    if (on) localStorage.setItem(webKey(spaceId), "1");
+    else localStorage.removeItem(webKey(spaceId));
+  } catch {
+    /* no storage: it lasts as long as the preview */
+  }
+};
+
+/** An HTML file run in a sandboxed frame (see htmlSandbox.ts): no reach into Melon; local files it names are inlined. */
 function SandboxedHtml({ text, path, spaceId }: { text: string; path?: string; spaceId?: string }): ReactNode {
   const client = useClient();
   const [doc, setDoc] = useState<string | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const ready = useRef(false);
+  const token = useRef("");
   const [ver, setVer] = useState(0); // a new frame for each version of the page: it starts clean
+  const [always, setAlways] = useState(() => webAlways(spaceId));
+  const [once, setOnce] = useState<string | null>(null); // the file allowed this time
+  const [blocked, setBlocked] = useState(false);
+  const web = always || (once !== null && once === (path ?? ""));
+  const [frameWeb, setFrameWeb] = useState(web); // the frame's own policy is chosen with the page it shows
+  useEffect(() => setAlways(webAlways(spaceId)), [spaceId]);
   useEffect(() => {
     let live = true;
     const timer = setTimeout(() => {
       const assets: LocalAssets | undefined = spaceId
         ? {
             from: path,
-            dataUrl: (at) => readLocalImage(client, spaceId, at.path, at.within),
+            dataUrl: (at) => readLocalImage(client, spaceId, at),
             text: (at) =>
-              client
-                .call("fs.read", { spaceId: spaceId as SpaceId, ...at })
-                .then((r) => r.content)
-                .catch(() => null),
+              at.absolute
+                ? readPieces(client, spaceId, at).then((b64) => (b64 == null ? null : new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))))
+                : client
+                    .call("fs.read", { spaceId: spaceId as SpaceId, path: at.path, within: at.within })
+                    .then((r) => r.content)
+                    .catch(() => null),
           }
         : undefined;
-      void sandboxedHtml(text, assets).then((d) => {
+      const signed = crypto.randomUUID();
+      void sandboxedHtml(text, assets, { web, token: signed }).then((d) => {
         if (!live) return;
         ready.current = false;
+        token.current = signed;
+        setBlocked(false);
+        setFrameWeb(web);
         setDoc(d);
         setVer((v) => v + 1);
       });
@@ -314,33 +350,92 @@ function SandboxedHtml({ text, path, spaceId }: { text: string; path?: string; s
       live = false;
       clearTimeout(timer);
     };
-  }, [text, path, spaceId, client]);
+  }, [text, path, spaceId, client, web]);
   const send = useCallback(() => {
     if (ready.current && doc != null) frame.current?.contentWindow?.postMessage({ doc }, "*");
   }, [doc]);
   useEffect(() => {
     const on = (e: MessageEvent) => {
-      if (e.source !== frame.current?.contentWindow || !e.data?.ready) return;
-      ready.current = true;
-      send();
+      if (e.source !== frame.current?.contentWindow || !e.data) return;
+      // Once per frame: a page asking again would be handed the helper's token.
+      if (e.data.ready) {
+        if (ready.current) return;
+        ready.current = true;
+        send();
+      } else if (token.current && e.data.melonPreview === token.current) {
+        if (e.data.blocked) setBlocked(true);
+        else if (typeof e.data.link === "string") void openPreviewLink(client, e.data.link, path, spaceId);
+      }
     };
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
-  }, [send]);
+  }, [send, client, path, spaceId]);
   useEffect(send, [send]);
+  const stop = () => {
+    if (spaceId) keepWebAlways(spaceId, false);
+    setAlways(false);
+    setOnce(null);
+  };
   // Its own document (with its own policy: a frame made from a string would inherit this page's, which allows no
   // inline script), told what to show.
   return (
-    <iframe
-      key={ver}
-      ref={frame}
-      className="ed-preview-frame"
-      sandbox={HTML_PREVIEW_SANDBOX}
-      referrerPolicy="no-referrer"
-      src={new URL("html-sandbox.html", window.location.href).toString()}
-      title="preview"
-    />
+    <div className="ed-preview-html">
+      {blocked && !web ? (
+        <div className="ed-preview-web">
+          <span>This page tried to load content from the web.</span>
+          <button className="mln-btn" onClick={() => setOnce(path ?? "")}>
+            Allow once
+          </button>
+          {spaceId && (
+            <button
+              className="mln-btn"
+              onClick={() => {
+                keepWebAlways(spaceId, true);
+                setAlways(true);
+              }}
+            >
+              Always in this Space
+            </button>
+          )}
+        </div>
+      ) : web ? (
+        <div className="ed-preview-web">
+          <span>{always ? "Web content is allowed in this Space." : "Web content is allowed."}</span>
+          <button className="mln-btn" onClick={stop}>
+            Stop allowing
+          </button>
+        </div>
+      ) : null}
+      <iframe
+        key={ver}
+        ref={frame}
+        className="ed-preview-frame"
+        sandbox={HTML_PREVIEW_SANDBOX}
+        referrerPolicy="no-referrer"
+        src={new URL(frameWeb ? "html-sandbox.html?web=1" : "html-sandbox.html", window.location.href).toString()}
+        title="preview"
+      />
+    </div>
   );
+}
+
+/** A link clicked in an HTML preview: a web one opens a tab, one naming a file of the Space opens it in Melon. */
+async function openPreviewLink(client: ReturnType<typeof useClient>, raw: string, from: string | undefined, spaceId: string | undefined): Promise<void> {
+  const href = raw.startsWith("//") ? `https:${raw}` : raw;
+  if (/^(https?|mailto):/i.test(href)) {
+    window.open(href, "_blank");
+    return;
+  }
+  if (!spaceId) return;
+  for (const at of assetPaths(href, from, "link")) {
+    const there = await client
+      .call("fs.readRange", { spaceId: spaceId as SpaceId, path: at.path, within: at.within, offset: 0, length: 1 })
+      .then((r) => !!r.held)
+      .catch(() => false);
+    if (!there) continue;
+    window.open(toolURL("editor", { path: at.path, peek: "1", spaceId }), "_blank");
+    return;
+  }
 }
 
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-");
@@ -543,7 +638,10 @@ export const PREVIEW_CSS = `
 .ed-load__bar span{display:block;height:100%;border-radius:3px;background:var(--accent);transition:width .25s var(--ease)}
 .ed-load__meta{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
 .ed-preview{padding:24px 28px;max-width:860px;margin:0 auto}
-.ed-preview-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:white}
+.ed-preview-html{position:absolute;inset:0;display:flex;flex-direction:column}
+.ed-preview-web{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--border-subtle);font-size:12px;color:var(--text-muted)}
+.ed-preview-web span{flex:1;min-width:160px}
+.ed-preview-frame{flex:1;min-height:0;width:100%;border:0;background:white}
 .ed-md{clip-path:inset(0);line-height:1.6;font-size:14px;color:var(--text);user-select:text}
 .ed-md>:first-child{margin-top:0}
 .ed-md h1,.ed-md h2,.ed-md h3,.ed-md h4{font-weight:650;margin:1.3em 0 .5em;line-height:1.25}
