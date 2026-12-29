@@ -282,7 +282,7 @@ fun HistorySheet(app: AppState) {
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("Clear history") },
+            title = { Text("Clear this Space's history") },
             confirmButton = {
                 state?.ranges.orEmpty().forEach { range ->
                     AlertButton(onClick = {

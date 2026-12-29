@@ -83,7 +83,7 @@ enum SuggestionEngine {
                 best = (typed + full.dropFirst(q.count), target, score)
             }
         }
-        for h in model.phone.history.prefix(2000) { consider(h.url, Double(min(h.visits, 40)) + 2) }
+        for h in model.phone.history(in: model.historyProfile).prefix(2000) { consider(h.url, Double(min(h.visits, 40)) + 2) }
         for f in model.phone.favorites { consider(f.url, 30) }
         for t in model.phone.sortedTabs { consider(t.url, 10) }
         return best.map { ($0.text, $0.url) }
@@ -173,7 +173,7 @@ enum SuggestionEngine {
             guard let url = URL(string: fav.url) else { continue }
             add(Suggestion(id: "fav-\(fav.id)", kind: .favorite(url), title: fav.title, subtitle: URLInput.display(url), symbol: "star", url: url))
         }
-        let history = model.phone.history
+        let history = model.phone.history(in: model.historyProfile)
             .filter { matches($0.title, $0.url) }
             .sorted { score($0, q) > score($1, q) }
             .prefix(8)

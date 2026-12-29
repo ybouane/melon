@@ -110,16 +110,16 @@ enum BrowserLibraryFeature {
 
     private static func registerLists() {
         Bridge.topic("library.history") { (p: Query) in
-            History(days: HistoryList.days(model.phone.history, query: p.query ?? "").map { day, entries in
+            History(days: HistoryList.days(model.phone.history(in: model.historyProfile), query: p.query ?? "").map { day, entries in
                         Day(day: day, entries: entries.map { Entry(id: $0.id, title: $0.title, url: $0.url) })
                     },
-                    hasHistory: !model.phone.history.isEmpty,
+                    hasHistory: !model.phone.history(in: model.historyProfile).isEmpty,
                     ranges: HistoryList.ClearRange.allCases.map { Range(id: $0.rawValue, title: $0.title) })
         }
         Bridge.action("library.open") { (p: Link) in if let url = URL(string: p.url) { model.openFromLibrary(url) } }
         Bridge.action("library.history.delete") { (p: Identified) in model.phone.removeHistory([p.id]) }
         Bridge.action("library.history.clear") { (p: Identified) in
-            if let range = HistoryList.ClearRange(rawValue: p.id) { model.phone.clearHistory(since: range.since) }
+            if let range = HistoryList.ClearRange(rawValue: p.id) { model.phone.clearHistory(since: range.since, profile: model.historyProfile) }
         }
 
         Bridge.topic("library.favorites") {

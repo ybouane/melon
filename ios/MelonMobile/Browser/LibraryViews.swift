@@ -43,18 +43,18 @@ struct HistoryView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Clear…", role: .destructive) { confirmClear = true }.disabled(model.phone.history.isEmpty)
+                    Button("Clear…", role: .destructive) { confirmClear = true }.disabled(model.phone.history(in: model.historyProfile).isEmpty)
                 }
             }
-            .confirmationDialog("Clear history", isPresented: $confirmClear) {
+            .confirmationDialog("Clear this Space's history", isPresented: $confirmClear, titleVisibility: .visible) {
                 ForEach(HistoryList.ClearRange.allCases, id: \.self) { range in
-                    Button(range.title, role: .destructive) { model.phone.clearHistory(since: range.since) }
+                    Button(range.title, role: .destructive) { model.phone.clearHistory(since: range.since, profile: model.historyProfile) }
                 }
             }
         }
     }
 
-    private var grouped: [(String, [HistoryEntry])] { HistoryList.days(model.phone.history, query: query) }
+    private var grouped: [(String, [HistoryEntry])] { HistoryList.days(model.phone.history(in: model.historyProfile), query: query) }
 }
 
 // MARK: - Favorites

@@ -241,6 +241,8 @@ final class AppModel {
 
     var isPhoneSelected: Bool { selectedSpaceId == Self.phoneSpaceId }
     var isPrivateSelected: Bool { selectedSpaceId == Self.privateSpaceId }
+    /// Whose history the address field and History show: the selected Space's (This Phone's while browsing privately).
+    var historyProfile: String { isPrivateSelected ? Self.phoneSpaceId : selectedSpaceId }
     var selectedSyncedSpace: SyncedSpace? { directory.space(id: selectedSpaceId) }
 
     /// Spaces in the selector: This Phone, the synced ones, and Private while it's open.
@@ -873,9 +875,9 @@ extension AppModel: WebPageHost {
         switch page.ref {
         case .phone(let id):
             phone.updateTab(id: id, url: url.absoluteString, title: page.title)
-            phone.recordVisit(url: url, title: page.title)
-        case .synced:
-            phone.recordVisit(url: url, title: page.title)
+            phone.recordVisit(url: url, title: page.title, profile: Self.phoneSpaceId)
+        case .synced(let id):
+            phone.recordVisit(url: url, title: page.title, profile: directory.tab(id: id)?.spaceId)
         case .privateTab(let id):
             if let i = privateTabs.firstIndex(where: { $0.id == id }) { privateTabs[i].url = url.absoluteString }
         }
@@ -887,7 +889,7 @@ extension AppModel: WebPageHost {
         switch page.ref {
         case .phone(let id):
             phone.updateTab(id: id, url: url.absoluteString, title: title)
-            phone.updateHistoryTitle(url: url, title: title)
+            phone.updateHistoryTitle(url: url, title: title, profile: Self.phoneSpaceId)
             // Give the page a moment to paint (web fonts, first images) before it's photographed.
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(700))
@@ -895,7 +897,7 @@ extension AppModel: WebPageHost {
                 self.snapshots.capture(page)
             }
         case .synced(let id):
-            phone.updateHistoryTitle(url: url, title: title)
+            phone.updateHistoryTitle(url: url, title: title, profile: directory.tab(id: id)?.spaceId)
             let s = url.absoluteString
             let record = directory.tab(id: id)
             let fresh = openedHere.remove(id) != nil

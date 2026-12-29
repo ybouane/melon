@@ -20,6 +20,9 @@ struct HistoryEntry: Identifiable, Codable, Hashable {
     var title: String
     var visitedAt: Date = .now
     var visits: Int = 1
+    /// The web profile it was visited in (a Space's id, each having its own cookies here); nil (older history) shows
+    /// in every one.
+    var profile: String? = nil
 }
 
 struct Favorite: Identifiable, Codable, Hashable {
@@ -197,32 +200,46 @@ final class PhoneStore {
 
     // MARK: History
 
-    func recordVisit(url: URL, title: String) {
+    /// What a Space's profile sees: its own visits and those from before history was per profile, one row per page.
+    func history(in profile: String) -> [HistoryEntry] {
+        var seen = Set<String>()
+        return history.filter { ($0.profile == nil || $0.profile == profile) && seen.insert($0.url).inserted }
+    }
+
+    func recordVisit(url: URL, title: String, profile: String?) {
         guard let scheme = url.scheme, scheme == "http" || scheme == "https" else { return }
         let s = url.absoluteString
-        if let i = history.firstIndex(where: { $0.url == s }) {
+        if let i = history.firstIndex(where: { $0.url == s && $0.profile == profile }) {
             var e = history.remove(at: i)
             e.visits += 1; e.visitedAt = .now
             if !title.isEmpty { e.title = title }
             history.insert(e, at: 0)
         } else {
-            history.insert(HistoryEntry(url: s, title: title), at: 0)
+            history.insert(HistoryEntry(url: s, title: title, profile: profile), at: 0)
             if history.count > Self.historyCap { history.removeLast(history.count - Self.historyCap) }
         }
     }
 
-    func updateHistoryTitle(url: URL, title: String) {
-        guard !title.isEmpty, let i = history.firstIndex(where: { $0.url == url.absoluteString }), history[i].title != title else { return }
+    func updateHistoryTitle(url: URL, title: String, profile: String?) {
+        guard !title.isEmpty, let i = history.firstIndex(where: { $0.url == url.absoluteString && $0.profile == profile }),
+              history[i].title != title else { return }
         history[i].title = title
     }
 
-    func removeHistory(_ ids: Set<String>) { history.removeAll { ids.contains($0.id) } }
-    func clearHistory(since: Date? = nil) {
-        if let since { history.removeAll { $0.visitedAt >= since } } else {
-            history.removeAll()
-            // The kept icons would still say which sites were visited.
-            FaviconStore.shared.clear()
+    func removeHistory(_ ids: Set<String>) {
+        // A deleted page's older profile-less copy goes with it, or it would show in its place.
+        let urls = Set(history.filter { ids.contains($0.id) }.map(\.url))
+        history.removeAll { ids.contains($0.id) || ($0.profile == nil && urls.contains($0.url)) }
+    }
+
+    /// With a profile, only what that profile sees goes; without one (Settings), everything.
+    func clearHistory(since: Date? = nil, profile: String? = nil) {
+        history.removeAll {
+            e in
+            (since.map { e.visitedAt >= $0 } ?? true) && (profile == nil || e.profile == nil || e.profile == profile)
         }
+        // The kept icons would still say which sites were visited.
+        if history.isEmpty { FaviconStore.shared.clear() }
     }
 
     // MARK: Favorites
