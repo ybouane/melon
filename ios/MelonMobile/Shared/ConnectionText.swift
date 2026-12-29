@@ -61,7 +61,7 @@ enum RouteText {
         }
     }
 
-    static func ms(_ ms: Int) -> String { ms < 1 ? "<1 ms" : "\(ms) ms" }
+    static func ms(_ ms: Int) -> String { "\u{2066}" + (ms < 1 ? "<1 ms" : "\(ms) ms") + "\u{2069}" }
 
     /// "Connected directly · Local network · 4 ms" / "Through the Cloudflare tunnel · 85 ms"; nil when not connected.
     static func summary(_ link: LinkRoutes?) -> String? {

@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import surf.melon.mobile.core.tr
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.ThemeState
 import surf.melon.mobile.core.params
@@ -171,7 +172,7 @@ fun SpaceSwitcher(state: SwitcherState, theme: ThemeState, modifier: Modifier = 
                             .animateContentSize(spring(dampingRatio = 0.82f, stiffness = 380f))
                             .padding(horizontal = if (sidebar) 8.dp else if (selected) 14.dp else 10.dp)
                             .semantics(mergeDescendants = true) {
-                                contentDescription = listOfNotNull(chip.name, chip.badge?.label?.let { "agents: $it" }).joinToString(", ")
+                                contentDescription = listOfNotNull(chip.name, chip.badge?.label?.let { tr("agents: {label}", "label" to it) }).joinToString(", ")
                                 this.selected = selected
                             },
                         verticalAlignment = Alignment.CenterVertically,

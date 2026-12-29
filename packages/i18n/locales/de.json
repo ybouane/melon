@@ -4009,6 +4009,7 @@
  "agent has updates": "Agent hat Neues",
  "agent working": "Agent arbeitet",
  "agents need you": "Agenten brauchen dich",
+ "agents: {label}": "Agenten: {label}",
  "alias or user@host": "Alias oder user@host",
  "an agent needs you": "ein Agent braucht dich",
  "an agent stopped with an error": "ein Agent wurde mit einem Fehler gestoppt",

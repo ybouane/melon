@@ -1,5 +1,11 @@
 package surf.melon.mobile.settings
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
@@ -30,7 +36,10 @@ internal fun SectionScope.LanguageRow() {
     val options = listOf("" to tr("System")) + L10n.languages
     FormRow(tr("Language"), icon = Icons.Outlined.LanguageIcon, onClick = { open = true }, longTrailing = false) {
         Box {
-            Icon(Icons.Outlined.UnfoldMore, options.firstOrNull { it.first == chosen }?.second)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(options.firstOrNull { it.first == chosen }?.second.orEmpty(), Modifier.padding(end = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Outlined.UnfoldMore, null)
+            }
             DropdownMenu(open, onDismissRequest = { open = false }) {
                 for ((code, name) in options) {
                     DropdownMenuItem(

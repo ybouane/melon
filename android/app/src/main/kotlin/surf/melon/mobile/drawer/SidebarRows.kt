@@ -1,5 +1,7 @@
 package surf.melon.mobile.drawer
 
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -310,7 +312,8 @@ private fun SplitRow(context: SidebarContext, row: RowState, modifier: Modifier)
 @Composable
 private fun FolderRow(context: SidebarContext, row: RowState) {
     val collapsed = row.collapsed == true
-    val turn by animateFloatAsState(if (collapsed) 0f else 90f, label = "chevron")
+    val down = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -90f else 90f
+    val turn by animateFloatAsState(if (collapsed) 0f else down, label = "chevron")
     RowChrome(
         row.title, false, context.compact, context.theme,
         Modifier.clickable { Melon.send("drawer.toggleFolder", params("spaceId" to context.spaceId, "folderId" to row.folderId)) }

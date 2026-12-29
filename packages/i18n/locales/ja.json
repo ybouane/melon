@@ -3981,6 +3981,7 @@
  "agent has updates": "エージェントに更新あり",
  "agent working": "エージェントが作業中",
  "agents need you": "エージェントが対応待ち",
+ "agents: {label}": "エージェント: {label}",
  "alias or user@host": "エイリアスまたはuser@host",
  "an agent needs you": "エージェントが対応を待っています",
  "an agent stopped with an error": "エージェントがエラーで停止しました",

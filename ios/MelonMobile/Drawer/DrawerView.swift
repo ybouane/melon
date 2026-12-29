@@ -735,6 +735,7 @@ private struct FolderRow: View {
     var collapsed: Bool
     var count: Int
     var toggle: () -> Void
+    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
         Button(action: toggle) {
@@ -745,7 +746,7 @@ private struct FolderRow: View {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                    .rotationEffect(.degrees(collapsed ? 0 : layoutDirection == .rightToLeft ? -90 : 90))
             }
         }
         .buttonStyle(.plain)
@@ -1012,7 +1013,7 @@ struct SpaceSelector: View {
         // The current Space's plate is the Mac's switcher plate: its ink over the Space's own surface.
         .glassEffect(.regular.tint(selected ? theme.pill : nil).interactive(), in: .capsule)
         .glassEffectID(id, in: glass)
-        .accessibilityLabel([model.name(for: id), model.agentActivity.badge(for: id).label.map { "agents: \($0)" }].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([model.name(for: id), model.agentActivity.badge(for: id).label.map { L("agents: {label}", ["label": $0]) }].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

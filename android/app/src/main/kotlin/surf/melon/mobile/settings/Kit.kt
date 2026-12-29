@@ -198,7 +198,7 @@ internal fun SectionScope.FormRow(
     Row(modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         icon?.let { Icon(it, null, Modifier.padding(end = 14.dp).size(22.dp), tint = if (enabled) iconTint else MaterialTheme.colorScheme.onSurfaceVariant) }
         // The title takes what a switch or a button leaves; beside a value it takes its own width and the value the rest.
-        Column((if (value == null && !longTrailing) Modifier.weight(1f) else Modifier).padding(end = 12.dp)) {
+        Column((if (value == null && !longTrailing) Modifier.weight(1f) else if (value != null) Modifier.widthIn(max = 200.dp) else Modifier).padding(end = 12.dp)) {
             Text(title, color = if (enabled) titleColor else MaterialTheme.colorScheme.onSurfaceVariant)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             below?.invoke()

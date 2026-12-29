@@ -400,7 +400,7 @@ struct PhoneTabMenu: View {
                 Label(L("Move to Space"), systemImage: "arrow.right.square")
             }
         }
-        Button(L("Archive"), systemImage: "archivebox") { model.archivePhoneTab(id: tab.id) }
+        Button(L("Archive Tab"), systemImage: "archivebox") { model.archivePhoneTab(id: tab.id) }
         Button(L("Close Tab"), systemImage: "xmark", role: .destructive) {
             if let close { close() } else { model.close(ref) }
         }

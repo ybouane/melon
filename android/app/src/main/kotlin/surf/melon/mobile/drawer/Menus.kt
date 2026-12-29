@@ -45,7 +45,7 @@ fun PhoneTabMenu(tab: CardState, pageKind: String, moveTargets: List<MoveTarget>
     MenuItem(tr("Copy Link"), Icons.Outlined.ContentCopy) { send("copy") }
     if (!isPrivate) {
         if (web && moveTargets.isNotEmpty()) MenuItem(tr("Move to Space"), Icons.AutoMirrored.Outlined.ArrowForward) { moving = true }
-        MenuItem(tr("Archive"), Icons.Outlined.Archive) { send("archive") }
+        MenuItem(tr("Archive Tab"), Icons.Outlined.Archive) { send("archive") }
     }
     MenuItem(tr("Close Tab"), Icons.Outlined.Close, destructive = true) { dismiss(); close() }
 }
