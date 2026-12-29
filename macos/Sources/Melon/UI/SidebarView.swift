@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import UniformTypeIdentifiers
 
 /// What the command bar should open as.
@@ -815,12 +816,9 @@ struct SidebarView: View {
     }
 
     @State private var endDropTargeted = false
-    /// The tab list's content: its top (relative to the visible area) and height, for the thin scroller.
-    @State private var listMetrics = TabListMetrics.Value()
-    @State private var scrollerShown = false
-    /// Where the active tab's row last was, in the list's content coordinates (nil until it reports).
-    @State private var activeRowFrame: CGRect?
-    @State private var scrollerHide: DispatchWorkItem?
+    /// The tab list's scroll position, for the thin scroller and the arrow. Held, not observed: only those two redraw
+    /// as it changes. As state of this view, every frame of a scroll rebuilt the whole sidebar.
+    @State private var listScroll = TabListScroll()
 
     /// Scroll ids for the rows, so the list can bring the active tab into view.
     static func rowID(tab: UUID) -> String { "tab-\(tab.uuidString)" }
@@ -913,18 +911,20 @@ struct SidebarView: View {
                 // played the spring on whatever else changed in that update, with nothing moving.
                 .animation(Motion.anim(.spring(response: 0.32, dampingFraction: 0.82)), value: todayLine)
                 .padding(.horizontal, 8)
-                .background(ScrollObserver { m in
-                    let scrolled = abs(m.top - listMetrics.top) > 0.5
-                    listMetrics = m
-                    if scrolled { flashScroller() }
-                })
+                .background(ScrollObserver { [listScroll] in listScroll.update($0) })
             }
-            .overlay(alignment: .topTrailing) { thinScroller(viewport: geo.size.height) }
-            .overlay { activeRowArrow(viewport: geo.size.height, proxy: proxy) }
+            .overlay(alignment: .topTrailing) {
+                ThinScroller(scroll: listScroll, viewport: geo.size.height, color: Theme.frameText(spaceAccent))
+            }
+            .overlay {
+                ActiveRowArrow(scroll: listScroll, viewport: geo.size.height, row: activeRow, light: Theme.frameIsLight(spaceAccent)) { row in
+                    Motion.with(.easeInOut(duration: 0.3)) { proxy.scrollTo(row, anchor: .center) }
+                }
+            }
             // Switching to a tab (⌃Tab, the command bar, ⌘1…9, another Space) scrolls its row into view; a row
             // already on screen doesn't move. After a Space switch or a folder opening, the row appears a beat later.
             .onChange(of: browser.activeTabId) { id in
-                activeRowFrame = nil
+                listScroll.report(nil)
                 guard let id else { return }
                 let row = revealRowID(id)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -938,64 +938,7 @@ struct SidebarView: View {
     /// The scroll id of the row showing the active tab.
     private var activeRow: String? { browser.activeTabId.map(revealRowID) }
 
-    /// A row scrolled far away leaves the lazy stack and stops reporting; it keeps its last place in the list.
-    private func reportActiveRow(_ f: CGRect) { if f != activeRowFrame { activeRowFrame = f } }
-
-    /// Which edge the active tab's row has been scrolled past, if any. The row's frame is in the list's content, so it
-    /// only changes with layout; the scroll position comes from the NSScrollView (a geometry preference doesn't
-    /// reliably leave a scroll view).
-    private func activeRowEdge(viewport: CGFloat) -> VerticalEdge? {
-        guard let f = activeRowFrame, viewport > 0 else { return nil }
-        let minY = f.minY + listMetrics.top, maxY = f.maxY + listMetrics.top
-        if maxY < 6 { return .top }
-        if minY > viewport - 6 { return .bottom }
-        return nil
-    }
-
-    /// Arc's arrow: when the current tab is scrolled out of view, a round button at that edge brings it back.
-    @ViewBuilder private func activeRowArrow(viewport: CGFloat, proxy: ScrollViewProxy) -> some View {
-        let edge = activeRowEdge(viewport: viewport)
-        VStack {
-            if edge == .bottom { Spacer(minLength: 0) }
-            if let edge, let row = activeRow {
-                ScrollToTabButton(up: edge == .top, light: Theme.frameIsLight(spaceAccent)) {
-                    Motion.with(.easeInOut(duration: 0.3)) { proxy.scrollTo(row, anchor: .center) }
-                }
-                .help("Show Current Tab")
-                .accessibilityLabel("Scroll to current tab")
-                .padding(.vertical, 8)
-                .transition(.opacity.combined(with: .scale(scale: 0.8)))
-            }
-            if edge == .top { Spacer(minLength: 0) }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(Motion.anim(.easeOut(duration: 0.18)), value: edge)
-    }
-
-    /// A 3-point capsule at the right edge: where the visible part sits in the list, shown while it scrolls.
-    @ViewBuilder private func thinScroller(viewport: CGFloat) -> some View {
-        let content = listMetrics.height
-        if content > viewport + 1, viewport > 0 {
-            let thumb = max(28, viewport * viewport / content)
-            let progress = min(1, max(0, -listMetrics.top / (content - viewport)))
-            Capsule()
-                .fill(Theme.frameText(spaceAccent).opacity(0.32))
-                .frame(width: 3, height: thumb)
-                .offset(x: -2, y: progress * (viewport - thumb))
-                .opacity(scrollerShown ? 1 : 0)
-                .animation(Motion.anim(.easeOut(duration: 0.25)), value: scrollerShown)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func flashScroller() {
-        scrollerShown = true
-        scrollerHide?.cancel()
-        let hide = DispatchWorkItem { scrollerShown = false }
-        scrollerHide = hide
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: hide)
-    }
+    private func reportActiveRow(_ f: CGRect) { listScroll.report(f) }
 
     /// A persistent split group, surfaced in the sidebar as ONE combined pill. How it draws inside is the Split tabs
     /// setting (SplitTabStyle): a mini-map of chips, a group of rows, or a grid card, with Hybrid choosing per layout.
@@ -1042,11 +985,7 @@ struct SidebarView: View {
             if !members.contains(where: { $0.id == browser.activeTabId }) { browser.select(focused) }
         }
         // Dropping a tab or another split here puts it just above this split.
-        .overlay(alignment: .top) {
-            if dropIndicator.mode(for: gid) == .reorder {
-                DropBar(depth: depth).offset(y: -2)
-            }
-        }
+        .overlay(alignment: .top) { SplitDropBar(gid: gid, depth: depth) }
         // Dragging the pill moves the whole split up or down the list, into the Pinned section or a folder; dragging a
         // pane's icon (in the pill) takes just that tab.
         .onDrag {
@@ -1201,8 +1140,6 @@ struct SidebarView: View {
         default: break
         }
     }
-
-    @ObservedObject private var dropIndicator = TabDropIndicator.shared
 
     private static func groupDragProvider(_ gid: UUID) -> NSItemProvider {
         let s = gid.uuidString
@@ -2290,28 +2227,39 @@ enum TabDropMode { case none, reorder, after, split, into }
 /// a short timer; once the drag ends (no more updates arrive) the timer clears the indicator within a
 /// few hundred ms, guaranteeing it always disappears. A direct drop / exit clears it immediately.
 @MainActor
-final class TabDropIndicator: ObservableObject {
+final class TabDropIndicator {
     static let shared = TabDropIndicator()
-    @Published private(set) var target: UUID?
-    @Published private(set) var mode: TabDropMode = .none
-    /// How far in an insertion bar sits, when not at its row's depth.
-    @Published private(set) var depth: Int?
-    /// For a split: the dragged tab lands on the left of the row's tab (else the right).
-    @Published private(set) var leading = false
+
+    /// What one row shows.
+    struct Shown: Equatable {
+        var mode: TabDropMode = .none
+        /// How far in an insertion bar sits, when not at its row's depth.
+        var depth: Int?
+        /// For a split: the dragged tab lands on the left of the row's tab (else the right).
+        var leading = false
+    }
+
+    private let state = CurrentValueSubject<(target: UUID?, shown: Shown), Never>((nil, Shown()))
     private var clearTask: Task<Void, Never>?
 
-    func set(_ id: UUID, _ m: TabDropMode, depth d: Int? = nil, leading l: Bool = false) {
-        if target != id || mode != m { target = id; mode = m }
-        if leading != l { leading = l }
-        if depth != d { depth = d }
+    /// What the row `id` shows, sent only when that changes: a moving drop target redraws the row it leaves and the row
+    /// it reaches, not every row in the list.
+    func changes(for id: UUID) -> AnyPublisher<Shown, Never> {
+        state.map { $0.target == id ? $0.shown : Shown() }.removeDuplicates().eraseToAnyPublisher()
+    }
+
+    func set(_ id: UUID, _ m: TabDropMode, depth: Int? = nil, leading: Bool = false) {
+        state.send((id, Shown(mode: m, depth: depth, leading: leading)))
         clearTask?.cancel()
         clearTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)   // self-heals a stuck indicator
             if !Task.isCancelled { self?.clear() }
         }
     }
-    func clear() { clearTask?.cancel(); clearTask = nil; if target != nil { target = nil }; mode = .none; if depth != nil { depth = nil } }
-    func mode(for id: UUID) -> TabDropMode { target == id ? mode : .none }
+    func clear() {
+        clearTask?.cancel(); clearTask = nil
+        if state.value.target != nil { state.send((nil, Shown())) }
+    }
 }
 
 /// Drop handling for a sidebar row (a tab, a folder, a split): see `RowDrop`. The row shows an insertion bar above or
@@ -2486,6 +2434,18 @@ private struct SelectedRowRing: View {
 }
 
 /// The insertion bar a drop shows between rows: white, so it reads on any Space color, indented to where the item lands.
+/// The insertion bar above a split's pill. Its own view, so a moving drop target doesn't rebuild the whole sidebar.
+private struct SplitDropBar: View {
+    let gid: UUID
+    let depth: Int
+    @State private var drop = TabDropIndicator.Shown()
+
+    var body: some View {
+        ZStack { if drop.mode == .reorder { DropBar(depth: depth).offset(y: -2) } }
+            .onReceive(TabDropIndicator.shared.changes(for: gid)) { drop = $0 }
+    }
+}
+
 private struct DropBar: View {
     var depth: Int = 0
     var body: some View {
@@ -2572,7 +2532,7 @@ private struct TabRow: View {
     @State private var rowWidth: CGFloat = 0
     /// When the row's tab came to the front (nil: it isn't), so only a later, deliberate click renames it.
     @State private var activeSince: Date?
-    @ObservedObject private var dropIndicator = TabDropIndicator.shared
+    @State private var dropShown = TabDropIndicator.Shown()
     @Environment(\.spaceAccentHex) private var accentHex
     @State private var editing = false
     @State private var draft = ""
@@ -2581,7 +2541,7 @@ private struct TabRow: View {
     @FocusState private var nameFocused: Bool
 
     /// This row's live drop mode, from the shared (single-target) coordinator.
-    private var dropMode: TabDropMode { dropIndicator.mode(for: tab.id) }
+    private var dropMode: TabDropMode { dropShown.mode }
 
     /// Set by the list: selects the previous/next tab (keyboard Up/Down within the tab list).
     var selectNeighbor: ((Int) -> Void)? = nil
@@ -2800,15 +2760,16 @@ private struct TabRow: View {
                 .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
         }
         .overlay(alignment: .bottom) {
-            Group { if dropMode == .after { DropBar(depth: dropIndicator.depth ?? depth).offset(y: 2) } }
+            Group { if dropMode == .after { DropBar(depth: dropShown.depth ?? depth).offset(y: 2) } }
                 .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
         }
         .overlay {
-            Group { if dropMode == .split { SplitDropHint(leading: dropIndicator.leading).padding(.leading, CGFloat(depth) * 14) } }
+            Group { if dropMode == .split { SplitDropHint(leading: dropShown.leading).padding(.leading, CGFloat(depth) * 14) } }
                 .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
-                .animation(Motion.anim(.spring(response: 0.22, dampingFraction: 0.9)), value: dropIndicator.leading)
+                .animation(Motion.anim(.spring(response: 0.22, dampingFraction: 0.9)), value: dropShown.leading)
         }
         .contentShape(Rectangle())
+        .onReceive(TabDropIndicator.shared.changes(for: tab.id)) { dropShown = $0 }
         .a11yButton(tabA11yLabel, value: tabA11yValue, hint: "Switch to this tab", selected: active, activate: select,
                     actions: tabA11yActions, enabled: !editing)
         .a11yKeyboard(cornerRadius: 8, activate: select, arrow: { d in selectNeighbor?(d) },
@@ -2968,8 +2929,8 @@ private struct FolderRow: View {
     var drop: RowDrop
     @State private var hover = false
     @State private var rowHeight: CGFloat = 32
-    @ObservedObject private var dropIndicator = TabDropIndicator.shared
-    private var dropTargeted: Bool { dropIndicator.mode(for: folder.id) == .into }
+    @State private var dropShown = TabDropIndicator.Shown()
+    private var dropTargeted: Bool { dropShown.mode == .into }
     @State private var draft = ""
     @FocusState private var nameFocused: Bool
     @Environment(\.spaceAccentHex) private var accentHex
@@ -3028,12 +2989,13 @@ private struct FolderRow: View {
         .help(editing ? "" : "Double-click to rename")
         .background(GeometryReader { g in Color.clear.onAppear { rowHeight = g.size.height } })
         .overlay(alignment: .top) {
-            if dropIndicator.mode(for: folder.id) == .reorder { DropBar(depth: depth).offset(y: -2) }
+            if dropShown.mode == .reorder { DropBar(depth: depth).offset(y: -2) }
         }
         .overlay(alignment: .bottom) {
-            if dropIndicator.mode(for: folder.id) == .after { DropBar(depth: dropIndicator.depth ?? depth).offset(y: 2) }
+            if dropShown.mode == .after { DropBar(depth: dropShown.depth ?? depth).offset(y: 2) }
         }
-        .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropIndicator.mode(for: folder.id))
+        .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropShown.mode)
+        .onReceive(TabDropIndicator.shared.changes(for: folder.id)) { dropShown = $0 }
         // Folders drag like tabs: anywhere in the Pinned section, or into another folder.
         .onDrag {
             SidebarDragged.finish(); TabDragState.folder = folder.id
@@ -4446,6 +4408,91 @@ final class ClosureMenuItem: NSMenuItem {
 /// The sidebar tab list's content position and height.
 enum TabListMetrics {
     struct Value: Equatable { var top: CGFloat = 0; var height: CGFloat = 0 }
+}
+
+/// Where the tab list is scrolled to. Its own object, so a scroll redraws only the views that observe it.
+@MainActor
+private final class TabListScroll: ObservableObject {
+    /// The list's content: its top (relative to the visible area) and height.
+    @Published private(set) var metrics = TabListMetrics.Value()
+    @Published private(set) var scrollerShown = false
+    /// Where the active tab's row last was, in the list's content coordinates (nil until it reports). A row scrolled far
+    /// away leaves the lazy stack and stops reporting; it keeps its last place in the list.
+    @Published private(set) var activeRow: CGRect?
+    private var hide: DispatchWorkItem?
+
+    func report(_ frame: CGRect?) { if frame != activeRow { activeRow = frame } }
+
+    func update(_ m: TabListMetrics.Value) {
+        let scrolled = abs(m.top - metrics.top) > 0.5
+        if m != metrics { metrics = m }
+        guard scrolled else { return }
+        if !scrollerShown { scrollerShown = true }
+        hide?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.scrollerShown = false }
+        hide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+    }
+}
+
+/// A 3-point capsule at the right edge: where the visible part sits in the list, shown while it scrolls.
+private struct ThinScroller: View {
+    @ObservedObject var scroll: TabListScroll
+    let viewport: CGFloat
+    let color: Color
+
+    var body: some View {
+        let content = scroll.metrics.height
+        if content > viewport + 1, viewport > 0 {
+            let thumb = max(28, viewport * viewport / content)
+            let progress = min(1, max(0, -scroll.metrics.top / (content - viewport)))
+            Capsule()
+                .fill(color.opacity(0.32))
+                .frame(width: 3, height: thumb)
+                .offset(x: -2, y: progress * (viewport - thumb))
+                .opacity(scroll.scrollerShown ? 1 : 0)
+                .animation(Motion.anim(.easeOut(duration: 0.25)), value: scroll.scrollerShown)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Arc's arrow: when the current tab is scrolled out of view, a round button at that edge brings it back.
+private struct ActiveRowArrow: View {
+    @ObservedObject var scroll: TabListScroll
+    let viewport: CGFloat
+    /// The scroll id of the row showing the active tab.
+    let row: String?
+    let light: Bool
+    let reveal: (String) -> Void
+
+    /// Which edge the row has been scrolled past, if any. Its frame is in the list's content, so it only changes with
+    /// layout; the scroll position comes from the NSScrollView (a geometry preference doesn't reliably leave a scroll view).
+    private var edge: VerticalEdge? {
+        guard let f = scroll.activeRow, viewport > 0 else { return nil }
+        let minY = f.minY + scroll.metrics.top, maxY = f.maxY + scroll.metrics.top
+        if maxY < 6 { return .top }
+        if minY > viewport - 6 { return .bottom }
+        return nil
+    }
+
+    var body: some View {
+        let edge = edge
+        VStack {
+            if edge == .bottom { Spacer(minLength: 0) }
+            if let edge, let row {
+                ScrollToTabButton(up: edge == .top, light: light) { reveal(row) }
+                    .help("Show Current Tab")
+                    .accessibilityLabel("Scroll to current tab")
+                    .padding(.vertical, 8)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
+            if edge == .top { Spacer(minLength: 0) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(Motion.anim(.easeOut(duration: 0.18)), value: edge)
+    }
 }
 
 /// The tab list's content coordinate space, where the active tab's row reports its frame.
