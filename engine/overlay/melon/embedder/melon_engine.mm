@@ -21,6 +21,7 @@
 // + link errors. Everything is real code; nothing is faked to "look" working.
 
 #import "melon/embedder/melon_engine.h"
+#import "melon/embedder/melon_l10n.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "melon/embedder/melon_blocklist.h"
 #include "melon/embedder/melon_tab_awake.h"
@@ -1112,12 +1113,12 @@ inline void ShowRestrictedFileAccessDialog(
     content::WebContents* web_contents) {
   using Result = ChromeFileSystemAccessPermissionContext::SensitiveEntryResult;
   NSAlert* alert = [[NSAlert alloc] init];
-  alert.messageText = is_directory ? @"This folder can\u2019t be used" : @"This file can\u2019t be used";
+  alert.messageText = is_directory ? MelonL(@"This folder can\u2019t be used") : MelonL(@"This file can\u2019t be used");
   alert.informativeText = is_directory
-      ? @"It contains system files or is protected (your home folder, for example). Choose a folder inside it or somewhere else."
-      : @"It is a system or protected file. Choose a different file.";
-  [alert addButtonWithTitle:is_directory ? @"Choose a Different Folder" : @"Choose a Different File"];
-  [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+      ? MelonL(@"It contains system files or is protected (your home folder, for example). Choose a folder inside it or somewhere else.")
+      : MelonL(@"It is a system or protected file. Choose a different file.");
+  [alert addButtonWithTitle:is_directory ? MelonL(@"Choose a Different Folder") : MelonL(@"Choose a Different File")];
+  [alert addButtonWithTitle:MelonL(@"Cancel")].keyEquivalent = @"\033";
   auto shared = std::make_shared<base::OnceCallback<void(Result)>>(std::move(callback));
   void (^answer)(NSModalResponse) = ^(NSModalResponse response) {
     if (*shared) std::move(*shared).Run(response == NSAlertFirstButtonReturn ? Result::kTryAgain : Result::kAbort);
@@ -1703,35 +1704,35 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
     // copy and search, as Chrome does (ContextMenuContentType). The page's items (View Page Source, Inspect…) would
     // act on DevTools itself.
     if (_isEditable) {
-      [menu addItem:[self itemWithTitle:@"Undo" tag:kMelonCtxUndo enabled:(edit & blink::kCanUndo) != 0]];
-      [menu addItem:[self itemWithTitle:@"Redo" tag:kMelonCtxRedo enabled:(edit & blink::kCanRedo) != 0]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Undo") tag:kMelonCtxUndo enabled:(edit & blink::kCanUndo) != 0]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Redo") tag:kMelonCtxRedo enabled:(edit & blink::kCanRedo) != 0]];
       [menu addItem:[NSMenuItem separatorItem]];
-      [menu addItem:[self itemWithTitle:@"Cut" tag:kMelonCtxCut enabled:canCut]];
-      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
-      [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxPaste enabled:canPaste]];
-      [menu addItem:[self itemWithTitle:@"Paste and Match Style" tag:kMelonCtxPasteAndMatchStyle enabled:canPaste]];
-      [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Cut") tag:kMelonCtxCut enabled:canCut]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Copy") tag:kMelonCtxCopy enabled:canCopy]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Paste") tag:kMelonCtxPaste enabled:canPaste]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Paste and Match Style") tag:kMelonCtxPasteAndMatchStyle enabled:canPaste]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Select All") tag:kMelonCtxSelectAll enabled:canSelectAll]];
     } else if (hasSelection) {
-      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Copy") tag:kMelonCtxCopy enabled:canCopy]];
     } else {
       return NO;
     }
   } else if (isTool) {
     if (isTerminal) {
-      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxTermCopy enabled:YES keyEquivalent:@"c"]];
-      [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxTermPaste enabled:YES keyEquivalent:@"v"]];
-      [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxTermSelectAll enabled:YES keyEquivalent:@"a"]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Copy") tag:kMelonCtxTermCopy enabled:YES keyEquivalent:@"c"]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Paste") tag:kMelonCtxTermPaste enabled:YES keyEquivalent:@"v"]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Select All") tag:kMelonCtxTermSelectAll enabled:YES keyEquivalent:@"a"]];
       [menu addItem:[NSMenuItem separatorItem]];
-      [menu addItem:[self itemWithTitle:@"Clear" tag:kMelonCtxTermClear enabled:YES keyEquivalent:@"k"]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Clear") tag:kMelonCtxTermClear enabled:YES keyEquivalent:@"k"]];
     } else if (_isEditable) {
-      [menu addItem:[self itemWithTitle:@"Cut" tag:kMelonCtxCut enabled:canCut keyEquivalent:@"x"]];
-      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy keyEquivalent:@"c"]];
-      [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxPaste enabled:canPaste keyEquivalent:@"v"]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Cut") tag:kMelonCtxCut enabled:canCut keyEquivalent:@"x"]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Copy") tag:kMelonCtxCopy enabled:canCopy keyEquivalent:@"c"]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Paste") tag:kMelonCtxPaste enabled:canPaste keyEquivalent:@"v"]];
       [menu addItem:[NSMenuItem separatorItem]];
-      [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll keyEquivalent:@"a"]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Select All") tag:kMelonCtxSelectAll enabled:canSelectAll keyEquivalent:@"a"]];
     } else if (hasSelection) {
-      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy keyEquivalent:@"c"]];
-      [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll keyEquivalent:@"a"]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Copy") tag:kMelonCtxCopy enabled:canCopy keyEquivalent:@"c"]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Select All") tag:kMelonCtxSelectAll enabled:canSelectAll keyEquivalent:@"a"]];
     } else {
       return NO;  // empty, non-editable tool surface — nothing to offer
     }
@@ -1740,22 +1741,22 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
   // The page menu follows Arc's (Chromium's on macOS), section by section; empty sections fall away below.
   NSString* term = hasSelection ? [self truncatedSelectionForMenu] : @"";
   NSString* engine = [[NSUserDefaults standardUserDefaults] stringForKey:@"searchEngine"] ?: @"Google";
-  NSString* searchTitle = [NSString stringWithFormat:@"Search %@ for “%@”", engine, term];
+  NSString* searchTitle = MelonL(@"Search {engine} for “{term}”", @{@"engine" : engine, @"term" : term});
   const bool isPassword = params.form_control_type == blink::mojom::FormControlType::kInputPassword;
 
   // Back / Forward / Reload on the page itself only, not on a link, image, selection or field.
   if (plainPage) {
-    [menu addItem:[self itemWithTitle:@"Back" tag:kMelonCtxBack enabled:nav.CanGoBack()]];
-    [menu addItem:[self itemWithTitle:@"Forward" tag:kMelonCtxForward enabled:nav.CanGoForward()]];
-    [menu addItem:[self itemWithTitle:@"Reload" tag:kMelonCtxReload enabled:YES]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Back") tag:kMelonCtxBack enabled:nav.CanGoBack()]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Forward") tag:kMelonCtxForward enabled:nav.CanGoForward()]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Reload") tag:kMelonCtxReload enabled:YES]];
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:[self itemWithTitle:@"Save As…" tag:kMelonCtxSavePageAs enabled:YES]];
-    [menu addItem:[self itemWithTitle:@"Print…" tag:kMelonCtxPrint enabled:YES]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Save As…") tag:kMelonCtxSavePageAs enabled:YES]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Print…") tag:kMelonCtxPrint enabled:YES]];
     if (melon::g_contextMenuObserver) {
       // Into the person's own language, as Arc's "Translate to English".
       NSString* code = [NSLocale preferredLanguages].firstObject ?: @"en";
-      NSString* lang = [[NSLocale currentLocale] localizedStringForLanguageCode:code] ?: @"Your Language";
-      [menu addItem:[self itemWithTitle:[@"Translate to " stringByAppendingString:lang.localizedCapitalizedString]
+      NSString* lang = [[NSLocale currentLocale] localizedStringForLanguageCode:code] ?: MelonL(@"Your Language");
+      [menu addItem:[self itemWithTitle:MelonL(@"Translate to {language}", @{@"language" : lang.localizedCapitalizedString})
                                     tag:kMelonCtxTranslate
                                 enabled:YES]];
     }
@@ -1765,12 +1766,12 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
   if (hasLink) {
     // Arc's link destinations, in Arc's order: a new tab or window, beside this page, a Little Melon, a private window.
     const bool shell = melon::g_contextMenuObserver != nullptr;
-    [menu addItem:[self itemWithTitle:@"Open Link in New Tab" tag:kMelonCtxOpenLinkInNewTab enabled:YES]];
-    [menu addItem:[self itemWithTitle:@"Open Link in New Window" tag:kMelonCtxOpenLinkInNewWindow enabled:YES]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Open Link in New Tab") tag:kMelonCtxOpenLinkInNewTab enabled:YES]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Open Link in New Window") tag:kMelonCtxOpenLinkInNewWindow enabled:YES]];
     if (shell) {
-      [menu addItem:[self itemWithTitle:@"Open Link in Split View" tag:kMelonCtxOpenLinkInSplit enabled:YES]];
-      [menu addItem:[self itemWithTitle:@"Open Link in Little Melon" tag:kMelonCtxOpenLinkInLittle enabled:YES]];
-      [menu addItem:[self itemWithTitle:@"Open Link in Private Window" tag:kMelonCtxOpenLinkInPrivate enabled:YES]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Open Link in Split View") tag:kMelonCtxOpenLinkInSplit enabled:YES]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Open Link in Little Melon") tag:kMelonCtxOpenLinkInLittle enabled:YES]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Open Link in Private Window") tag:kMelonCtxOpenLinkInPrivate enabled:YES]];
     }
     [menu addItem:[NSMenuItem separatorItem]];
     // A link to a Melon tool (a file in the editor, a folder in Files) has no address worth saving or sharing: its
@@ -1778,18 +1779,18 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
     if (GURL(_linkURL).SchemeIs("melon")) {
       [menu removeItemAtIndex:menu.numberOfItems - 1];
     } else {
-      [menu addItem:[self itemWithTitle:@"Save Link As…" tag:kMelonCtxDownloadLink enabled:YES]];
-      [menu addItem:[self itemWithTitle:@"Copy Link Address" tag:kMelonCtxCopyLinkAddress enabled:YES]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Save Link As…") tag:kMelonCtxDownloadLink enabled:YES]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Copy Link Address") tag:kMelonCtxCopyLinkAddress enabled:YES]];
     }
     [menu addItem:[NSMenuItem separatorItem]];
   }
 
   if (_hasImage) {
     const BOOL hasSrc = !_srcURL.empty();
-    [menu addItem:[self itemWithTitle:@"Open Image in New Tab" tag:kMelonCtxOpenImageInNewTab enabled:hasSrc]];
-    [menu addItem:[self itemWithTitle:@"Save Image As…" tag:kMelonCtxSaveImageAs enabled:YES]];
-    [menu addItem:[self itemWithTitle:@"Copy Image" tag:kMelonCtxCopyImage enabled:YES]];
-    [menu addItem:[self itemWithTitle:@"Copy Image Address" tag:kMelonCtxCopyImageAddress enabled:hasSrc]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Open Image in New Tab") tag:kMelonCtxOpenImageInNewTab enabled:hasSrc]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Save Image As…") tag:kMelonCtxSaveImageAs enabled:YES]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Copy Image") tag:kMelonCtxCopyImage enabled:YES]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Copy Image Address") tag:kMelonCtxCopyImageAddress enabled:hasSrc]];
     [menu addItem:[NSMenuItem separatorItem]];
   }
 
@@ -1812,21 +1813,21 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
                                 enabled:YES]];
     }
     if (n == 0) {
-      [menu addItem:[self itemWithTitle:@"No Guesses Found" tag:kMelonCtxSpellLearn enabled:NO]];
+      [menu addItem:[self itemWithTitle:MelonL(@"No Guesses Found") tag:kMelonCtxSpellLearn enabled:NO]];
     }
-    [menu addItem:[self itemWithTitle:@"Learn Spelling" tag:kMelonCtxSpellLearn enabled:YES]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Learn Spelling") tag:kMelonCtxSpellLearn enabled:YES]];
     [menu addItem:[NSMenuItem separatorItem]];
   }
 
   // Selected text (not in a password field): Look Up on its own, then the search.
   if (hasSelection && !isPassword) {
-    [menu addItem:[self itemWithTitle:[NSString stringWithFormat:@"Look Up “%@”", term] tag:kMelonCtxLookUp enabled:YES]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Look Up “{term}”", @{@"term" : term}) tag:kMelonCtxLookUp enabled:YES]];
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:[self itemWithTitle:searchTitle tag:kMelonCtxSearchWeb enabled:YES]];
     if (!_isEditable) {
-      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Copy") tag:kMelonCtxCopy enabled:canCopy]];
       if (!hasLink) {
-        [menu addItem:[self itemWithTitle:@"Print…" tag:kMelonCtxPrint enabled:YES]];
+        [menu addItem:[self itemWithTitle:MelonL(@"Print…") tag:kMelonCtxPrint enabled:YES]];
       }
     }
     [menu addItem:[NSMenuItem separatorItem]];
@@ -1835,25 +1836,25 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
   if (_isEditable) {
     // The macOS Emoji & Symbols palette leads a field's menu, as in Chrome and Arc; it inserts into the focused
     // web input through the standard insertText: path.
-    [menu addItem:[self itemWithTitle:@"Emoji & Symbols" tag:kMelonCtxEmoji enabled:YES]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Emoji & Symbols") tag:kMelonCtxEmoji enabled:YES]];
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:[self itemWithTitle:@"Undo" tag:kMelonCtxUndo enabled:(edit & blink::kCanUndo) != 0]];
-    [menu addItem:[self itemWithTitle:@"Redo" tag:kMelonCtxRedo enabled:(edit & blink::kCanRedo) != 0]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Undo") tag:kMelonCtxUndo enabled:(edit & blink::kCanUndo) != 0]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Redo") tag:kMelonCtxRedo enabled:(edit & blink::kCanRedo) != 0]];
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:[self itemWithTitle:@"Cut" tag:kMelonCtxCut enabled:canCut]];
-    [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
-    [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxPaste enabled:canPaste]];
-    [menu addItem:[self itemWithTitle:@"Paste and Match Style" tag:kMelonCtxPasteAndMatchStyle enabled:canPaste]];
-    [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Cut") tag:kMelonCtxCut enabled:canCut]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Copy") tag:kMelonCtxCopy enabled:canCopy]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Paste") tag:kMelonCtxPaste enabled:canPaste]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Paste and Match Style") tag:kMelonCtxPasteAndMatchStyle enabled:canPaste]];
+    [menu addItem:[self itemWithTitle:MelonL(@"Select All") tag:kMelonCtxSelectAll enabled:canSelectAll]];
     [menu addItem:[NSMenuItem separatorItem]];
     if (hasSelection && !isPassword) {
-      [menu addItem:[self itemWithTitle:@"Print…" tag:kMelonCtxPrint enabled:YES]];
+      [menu addItem:[self itemWithTitle:MelonL(@"Print…") tag:kMelonCtxPrint enabled:YES]];
       [menu addItem:[NSMenuItem separatorItem]];
     }
     // Writing Direction ▸ Default / Left to Right / Right to Left, checked from what the field reports.
-    NSMenuItem* direction = [[NSMenuItem alloc] initWithTitle:@"Writing Direction" action:nil keyEquivalent:@""];
+    NSMenuItem* direction = [[NSMenuItem alloc] initWithTitle:MelonL(@"Writing Direction") action:nil keyEquivalent:@""];
     direction.image = [NSImage imageWithSystemSymbolName:@"text.alignleft" accessibilityDescription:nil];
-    NSMenu* dsub = [[NSMenu alloc] initWithTitle:@"Writing Direction"];
+    NSMenu* dsub = [[NSMenu alloc] initWithTitle:MelonL(@"Writing Direction")];
     dsub.autoenablesItems = NO;
     auto addDirection = [&](NSString* title, MelonContextMenuTag tag, int flags) {
       NSMenuItem* it = [self itemWithTitle:title tag:tag
@@ -1862,9 +1863,9 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
                                                                              : NSControlStateValueOff;
       [dsub addItem:it];
     };
-    addDirection(@"Default", kMelonCtxWritingDefault, params.writing_direction_default);
-    addDirection(@"Left to Right", kMelonCtxWritingLTR, params.writing_direction_left_to_right);
-    addDirection(@"Right to Left", kMelonCtxWritingRTL, params.writing_direction_right_to_left);
+    addDirection(MelonL(@"Default"), kMelonCtxWritingDefault, params.writing_direction_default);
+    addDirection(MelonL(@"Left to Right"), kMelonCtxWritingLTR, params.writing_direction_left_to_right);
+    addDirection(MelonL(@"Right to Left"), kMelonCtxWritingRTL, params.writing_direction_right_to_left);
     direction.submenu = dsub;
     [menu addItem:direction];
     [menu addItem:[NSMenuItem separatorItem]];
@@ -1879,32 +1880,32 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
                         isEditable:_isEditable];
 
   if (plainPage) {
-    [menu addItem:[self itemWithTitle:@"View Page Source" tag:kMelonCtxViewSource enabled:nav.CanViewSource()]];
+    [menu addItem:[self itemWithTitle:MelonL(@"View Page Source") tag:kMelonCtxViewSource enabled:nav.CanViewSource()]];
   }
-  [menu addItem:[self itemWithTitle:@"Inspect" tag:kMelonCtxInspectElement enabled:YES]];
+  [menu addItem:[self itemWithTitle:MelonL(@"Inspect") tag:kMelonCtxInspectElement enabled:YES]];
   [menu addItem:[NSMenuItem separatorItem]];
 
   // What macOS adds to every text menu, at the end as it does: Speech ▸ for selected text, AutoFill ▸ on a web
   // page's field (each opens macOS's own picker on the field; the shell sends AppKit's AutoFill command).
   if ((hasSelection && !isPassword) || melon::MelonSpeaking()) {
-    NSMenuItem* speech = [[NSMenuItem alloc] initWithTitle:@"Speech" action:nil keyEquivalent:@""];
+    NSMenuItem* speech = [[NSMenuItem alloc] initWithTitle:MelonL(@"Speech") action:nil keyEquivalent:@""];
     speech.image = [NSImage imageWithSystemSymbolName:@"text.bubble" accessibilityDescription:nil];
-    NSMenu* sub = [[NSMenu alloc] initWithTitle:@"Speech"];
+    NSMenu* sub = [[NSMenu alloc] initWithTitle:MelonL(@"Speech")];
     sub.autoenablesItems = NO;
-    [sub addItem:[self itemWithTitle:@"Start Speaking" tag:kMelonCtxStartSpeaking enabled:hasSelection && !isPassword]];
-    [sub addItem:[self itemWithTitle:@"Stop Speaking" tag:kMelonCtxStopSpeaking enabled:melon::MelonSpeaking()]];
+    [sub addItem:[self itemWithTitle:MelonL(@"Start Speaking") tag:kMelonCtxStartSpeaking enabled:hasSelection && !isPassword]];
+    [sub addItem:[self itemWithTitle:MelonL(@"Stop Speaking") tag:kMelonCtxStopSpeaking enabled:melon::MelonSpeaking()]];
     speech.submenu = sub;
     [menu addItem:speech];
   }
   const GURL page(_pageURL);
   if (_isEditable && (page.SchemeIsHTTPOrHTTPS() || page.SchemeIsFile())) {
-    NSMenuItem* autofill = [[NSMenuItem alloc] initWithTitle:@"AutoFill" action:nil keyEquivalent:@""];
+    NSMenuItem* autofill = [[NSMenuItem alloc] initWithTitle:MelonL(@"AutoFill") action:nil keyEquivalent:@""];
     autofill.image = [NSImage imageWithSystemSymbolName:@"rectangle.and.pencil.and.ellipsis" accessibilityDescription:nil];
-    NSMenu* sub = [[NSMenu alloc] initWithTitle:@"AutoFill"];
+    NSMenu* sub = [[NSMenu alloc] initWithTitle:MelonL(@"AutoFill")];
     sub.autoenablesItems = NO;
-    [sub addItem:[self itemWithTitle:@"Contact…" tag:kMelonCtxAutoFillContact enabled:YES]];
-    [sub addItem:[self itemWithTitle:@"Passwords…" tag:kMelonCtxAutoFillPassword enabled:YES]];
-    [sub addItem:[self itemWithTitle:@"Credit Card…" tag:kMelonCtxAutoFillCard enabled:YES]];
+    [sub addItem:[self itemWithTitle:MelonL(@"Contact…") tag:kMelonCtxAutoFillContact enabled:YES]];
+    [sub addItem:[self itemWithTitle:MelonL(@"Passwords…") tag:kMelonCtxAutoFillPassword enabled:YES]];
+    [sub addItem:[self itemWithTitle:MelonL(@"Credit Card…") tag:kMelonCtxAutoFillCard enabled:YES]];
     autofill.submenu = sub;
     [menu addItem:autofill];
   }
@@ -4410,15 +4411,15 @@ class MelonJSDialogManager : public content::JavaScriptDialogManager {
       NSAlert* alert = [[NSAlert alloc] init];
       if (++shown_[web_contents] > 1) {
         alert.showsSuppressionButton = YES;
-        alert.suppressionButton.title = @"Don’t allow this page to show more dialogs";
+        alert.suppressionButton.title = MelonL(@"Don’t allow this page to show more dialogs");
       }
       alert.alertStyle = NSAlertStyleInformational;
       std::string host;
       if (render_frame_host) {
         host = std::string(render_frame_host->GetLastCommittedURL().host());
       }
-      alert.messageText = host.empty() ? @"This page says:"
-                                       : [NSString stringWithFormat:@"“%s” says:", host.c_str()];
+      alert.messageText = host.empty() ? MelonL(@"This page says:")
+                                       : MelonL(@"“{host}” says:", @{@"host" : base::SysUTF8ToNSString(host)});
       alert.informativeText = base::SysUTF16ToNSString(message_text);
       NSTextField* input = nil;
       if (dialog_type == content::JAVASCRIPT_DIALOG_TYPE_PROMPT) {
@@ -4426,9 +4427,9 @@ class MelonJSDialogManager : public content::JavaScriptDialogManager {
         input.stringValue = base::SysUTF16ToNSString(default_prompt_text);
         alert.accessoryView = input;
       }
-      [alert addButtonWithTitle:@"OK"];
+      [alert addButtonWithTitle:MelonL(@"OK")];
       if (dialog_type != content::JAVASCRIPT_DIALOG_TYPE_ALERT) {
-        [alert addButtonWithTitle:@"Cancel"];
+        [alert addButtonWithTitle:MelonL(@"Cancel")];
       }
       if (input) {
         [alert.window setInitialFirstResponder:input];
@@ -4463,13 +4464,13 @@ class MelonJSDialogManager : public content::JavaScriptDialogManager {
     @autoreleasepool {
       NSAlert* alert = [[NSAlert alloc] init];
       alert.alertStyle = NSAlertStyleWarning;
-      alert.messageText = is_reload ? @"Reload site?" : @"Leave site?";
+      alert.messageText = is_reload ? MelonL(@"Reload site?") : MelonL(@"Leave site?");
       // Name the site: on quit several pages may ask in turn.
       std::string host = web_contents ? std::string(web_contents->GetLastCommittedURL().host()) : std::string();
-      alert.informativeText = host.empty() ? @"Changes you made may not be saved."
-          : [NSString stringWithFormat:@"Changes you made on %s may not be saved.", host.c_str()];
-      [alert addButtonWithTitle:is_reload ? @"Reload" : @"Leave"];
-      [alert addButtonWithTitle:@"Stay"];
+      alert.informativeText = host.empty() ? MelonL(@"Changes you made may not be saved.")
+          : MelonL(@"Changes you made on {host} may not be saved.", @{@"host" : base::SysUTF8ToNSString(host)});
+      [alert addButtonWithTitle:is_reload ? MelonL(@"Reload") : MelonL(@"Leave")];
+      [alert addButtonWithTitle:MelonL(@"Stay")];
       NSModalResponse resp = [alert runModal];
       std::move(callback).Run(resp == NSAlertFirstButtonReturn, std::u16string());
     }
@@ -4571,11 +4572,11 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     NSView* view = source->GetNativeView().GetNativeNSView();
     NSWindow* window = view.window ?: NSApp.keyWindow ?: NSApp.mainWindow;
     NSAlert* alert = [[NSAlert alloc] init];
-    alert.messageText = @"Resubmit the form?";
-    alert.informativeText = @"This page was made from information you sent. Reloading sends it again, which repeats "
-                            @"what it did (a purchase or a post, for example).";
-    [alert addButtonWithTitle:@"Resubmit"];
-    [alert addButtonWithTitle:@"Cancel"];
+    alert.messageText = MelonL(@"Resubmit the form?");
+    alert.informativeText = MelonL(@"This page was made from information you sent. Reloading sends it again, which repeats "
+                                   @"what it did (a purchase or a post, for example).");
+    [alert addButtonWithTitle:MelonL(@"Resubmit")];
+    [alert addButtonWithTitle:MelonL(@"Cancel")];
     void (^answer)(NSModalResponse) = ^(NSModalResponse r) {
       if (!weak) return;
       if (r == NSAlertFirstButtonReturn) weak->GetController().ContinuePendingReload();
@@ -4719,10 +4720,10 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       NSString* host = base::SysUTF8ToNSString(web_contents->GetLastCommittedURL().host());
       if (this_tab_only) {
         NSAlert* alert = [[NSAlert alloc] init];
-        alert.messageText = [NSString stringWithFormat:@"%@ wants to share this tab", host.length ? host : @"This page"];
-        alert.informativeText = @"The page will be able to see this tab until sharing stops.";
-        [alert addButtonWithTitle:@"Share"];
-        [alert addButtonWithTitle:@"Cancel"];
+        alert.messageText = host.length ? MelonL(@"{host} wants to share this tab", @{@"host" : host}) : MelonL(@"This page wants to share this tab");
+        alert.informativeText = MelonL(@"The page will be able to see this tab until sharing stops.");
+        [alert addButtonWithTitle:MelonL(@"Share")];
+        [alert addButtonWithTitle:MelonL(@"Cancel")];
         const bool share = [alert runModal] == NSAlertFirstButtonReturn;
         FinishDisplayMedia(web_contents->GetWeakPtr(), request, std::move(callback),
                            share ? tab_id(web_contents) : DesktopMediaID());
@@ -4752,7 +4753,7 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       for (uint32_t i = 0; i < count; ++i) {
         [sources addObject:@{
           @"kind" : @"screen",
-          @"title" : count == 1 ? @"Entire Screen" : [NSString stringWithFormat:@"Screen %u", i + 1],
+          @"title" : count == 1 ? MelonL(@"Entire Screen") : MelonL(@"Screen {n}", @{@"n" : @(i + 1).stringValue}),
           @"displayId" : @(displays[i]),
         }];
         ids->emplace_back(DesktopMediaID::TYPE_SCREEN, static_cast<DesktopMediaID::Id>(displays[i]));
@@ -4805,10 +4806,10 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       CGRequestScreenCaptureAccess();
       @autoreleasepool {
         NSAlert* a = [[NSAlert alloc] init];
-        a.messageText = @"Melon needs Screen Recording permission";
-        a.informativeText = @"Allow Melon in System Settings → Privacy & Security → Screen & System Audio "
-                            @"Recording, then restart Melon and try sharing again. Tab sharing works without it.";
-        [a addButtonWithTitle:@"OK"];
+        a.messageText = MelonL(@"Melon needs Screen Recording permission");
+        a.informativeText = MelonL(@"Allow Melon in System Settings → Privacy & Security → Screen & System Audio "
+                                   @"Recording, then restart Melon and try sharing again. Tab sharing works without it.");
+        [a addButtonWithTitle:MelonL(@"OK")];
         [a runModal];
       }
       media_id = DesktopMediaID();
@@ -5407,18 +5408,19 @@ class MelonLoginDelegate : public content::LoginDelegate {
     std::optional<net::AuthCredentials> creds;
     @autoreleasepool {
       NSAlert* alert = [[NSAlert alloc] init];
-      alert.messageText = @"Authentication Required";
+      alert.messageText = MelonL(@"Authentication Required");
       std::string host(url.host());
       std::string realm = auth_info.realm.empty() ? host : auth_info.realm;
       alert.informativeText =
-          base::SysUTF8ToNSString("The site " + host + " requires a username and password. (" + realm + ")");
-      [alert addButtonWithTitle:@"Sign In"];
-      [alert addButtonWithTitle:@"Cancel"];
+          MelonL(@"The site {host} requires a username and password. ({realm})",
+                 @{@"host" : base::SysUTF8ToNSString(host), @"realm" : base::SysUTF8ToNSString(realm)});
+      [alert addButtonWithTitle:MelonL(@"Sign In")];
+      [alert addButtonWithTitle:MelonL(@"Cancel")];
       NSView* box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 260, 52)];
       NSTextField* user = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 28, 260, 22)];
-      user.placeholderString = @"Username";
+      user.placeholderString = MelonL(@"Username");
       NSSecureTextField* pass = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 22)];
-      pass.placeholderString = @"Password";
+      pass.placeholderString = MelonL(@"Password");
       [box addSubview:user];
       [box addSubview:pass];
       alert.accessoryView = box;
@@ -7320,7 +7322,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
                 completion:(void (^)(NSString*, NSString*))done {
   content::WebContents* wc = [self contentsForView:view];
   if (!wc) {
-    done(nil, @"No page to install.");
+    done(nil, MelonL(@"No page to install."));
     return;
   }
   melon::InstallWebApp(wc, prompt, done);
@@ -8671,13 +8673,13 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   if (net::IsCertStatusError(ssl.cert_status)) {
     NSMutableArray<NSString*>* errs = [NSMutableArray array];
     const net::CertStatus cs = ssl.cert_status;
-    if (cs & net::CERT_STATUS_COMMON_NAME_INVALID) [errs addObject:@"Hostname mismatch"];
-    if (cs & net::CERT_STATUS_DATE_INVALID)        [errs addObject:@"Expired or not yet valid"];
-    if (cs & net::CERT_STATUS_AUTHORITY_INVALID)   [errs addObject:@"Untrusted authority"];
+    if (cs & net::CERT_STATUS_COMMON_NAME_INVALID) [errs addObject:MelonL(@"Hostname mismatch")];
+    if (cs & net::CERT_STATUS_DATE_INVALID)        [errs addObject:MelonL(@"Expired or not yet valid")];
+    if (cs & net::CERT_STATUS_AUTHORITY_INVALID)   [errs addObject:MelonL(@"Untrusted authority")];
     if (cs & net::CERT_STATUS_REVOKED)             [errs addObject:@"Revoked"];
-    if (cs & net::CERT_STATUS_INVALID)             [errs addObject:@"Invalid certificate"];
-    if (cs & net::CERT_STATUS_WEAK_SIGNATURE_ALGORITHM) [errs addObject:@"Weak signature algorithm"];
-    if (cs & net::CERT_STATUS_WEAK_KEY)            [errs addObject:@"Weak key"];
+    if (cs & net::CERT_STATUS_INVALID)             [errs addObject:MelonL(@"Invalid certificate")];
+    if (cs & net::CERT_STATUS_WEAK_SIGNATURE_ALGORITHM) [errs addObject:MelonL(@"Weak signature algorithm")];
+    if (cs & net::CERT_STATUS_WEAK_KEY)            [errs addObject:MelonL(@"Weak key")];
     if (cs & net::CERT_STATUS_NON_UNIQUE_NAME)     [errs addObject:@"Non-unique name"];
     if (errs.count) {
       d[@"certErrors"] = errs;

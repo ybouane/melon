@@ -4,6 +4,8 @@
 
 #import <Cocoa/Cocoa.h>
 
+#import "melon_l10n.h"
+
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
@@ -178,7 +180,7 @@ class MelonChooserDialog : public permissions::ChooserController::View {
     [v addSubview:spinner_];
 
     if (controller_->ShouldShowReScanButton()) {
-      rescan_ = [NSButton buttonWithTitle:@"Re-scan" target:target_ action:@selector(rescan:)];
+      rescan_ = [NSButton buttonWithTitle:MelonL(@"Re-scan") target:target_ action:@selector(rescan:)];
       rescan_.frame = NSMakeRect(44, 8, 80, 28);
       [v addSubview:rescan_];
     }
@@ -216,9 +218,9 @@ class MelonChooserDialog : public permissions::ChooserController::View {
     table_.enabled = has_options && !controller_->TableViewAlwaysDisabled();
     select_all_.hidden = !(has_options && controller_->ShouldShowSelectAllCheckbox());
     if (!adapter_authorized_) {
-      status_.stringValue = @"Melon doesn't have permission to use Bluetooth. Allow it in System Settings.";
+      status_.stringValue = MelonL(@"Melon doesn't have permission to use Bluetooth. Allow it in System Settings.");
     } else if (adapter_off_) {
-      status_.stringValue = @"Bluetooth is turned off.";
+      status_.stringValue = MelonL(@"Bluetooth is turned off.");
     } else if (n == 0) {
       status_.stringValue = refreshing_ ? NS(controller_->GetThrobberLabelAndTooltip().first)
                                         : NS(controller_->GetNoOptionsText());
