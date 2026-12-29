@@ -14,7 +14,7 @@ import Testing
     @Test func assetsStayInsideTheSpaceOrThePagesFolder() {
         #expect(HTMLAssets.assetPaths("../img/a.png?v=2", from: "site/pages/index.html", kind: .media).map(\.path) == ["site/img/a.png"])
         #expect(HTMLAssets.assetPaths("a.css", from: "/tmp/out/index.html", kind: .style).map(\.within) == ["/tmp/out"])
-        for ref in ["~/a.png", "file:///a.png", "https://x.test/a.png", "//x.test/a.png", "../../a.png", "/../a.png", ".git/a.png", "key.pem", "%2e%2e/%2e%2e/a.png"] {
+        for ref in ["~/a.png", "https://x.test/a.png", "//x.test/a.png", "../../a.png", "/../a.png", ".git/a.png", "key.pem", "%2e%2e/%2e%2e/a.png"] {
             #expect(HTMLAssets.assetPaths(ref, from: "site/index.html", kind: .media).isEmpty, "\(ref)")
         }
         #expect(HTMLAssets.assetPaths("../a.png", from: "/tmp/out/index.html", kind: .media).isEmpty)
@@ -23,8 +23,36 @@ import Testing
 
     @Test func aRootPathIsLookedForFromThePagesFolderUp() {
         #expect(HTMLAssets.assetPaths("/img/a.png", from: "web/docs/index.html", kind: .media).map(\.path) ==
-            ["web/docs/img/a.png", "web/docs/public/img/a.png", "web/img/a.png", "web/public/img/a.png", "img/a.png", "public/img/a.png"])
-        #expect(HTMLAssets.assetPaths("/etc/a.png", from: "/tmp/out/index.html", kind: .media).map(\.path) == ["/tmp/out/etc/a.png", "/tmp/out/public/etc/a.png"])
+            ["web/docs/img/a.png", "web/docs/public/img/a.png", "web/img/a.png", "web/public/img/a.png", "img/a.png", "public/img/a.png", "/img/a.png"])
+        #expect(HTMLAssets.assetPaths("/etc/a.png", from: "/tmp/out/index.html", kind: .media).map(\.path) == ["/tmp/out/etc/a.png", "/tmp/out/public/etc/a.png", "/etc/a.png"])
+        #expect(HTMLAssets.assetPaths("/etc/a.png", from: "/tmp/out/index.html", kind: .media).allSatisfy { $0.within == "/tmp/out" })
+    }
+
+    @Test func aFullPathIsReadOnlyInsideTheFolderItIsHeldTo() {
+        for (ref, path) in [("file:///Users/me/a%20b.png", "/Users/me/a b.png"), ("C:\\site\\a.png", "C:/site/a.png"), ("file:///C:/site/a.png", "C:/site/a.png")] {
+            let at = HTMLAssets.assetPaths(ref, from: "index.html", kind: .media)
+            #expect(at.map(\.path) == [path], "\(ref)")
+            #expect(at.allSatisfy { $0.absolute && $0.within == "." })
+        }
+        #expect(HTMLAssets.assetPaths("file:///Users/me/app.js", from: "web/index.html", kind: .script).map(\.within) == ["web"])
+        #expect(HTMLAssets.assetPaths("file:///Users/me/.ssh/a.png", from: "index.html", kind: .media).isEmpty)
+    }
+
+    @Test func aLinkMayNameAnyFile() {
+        #expect(HTMLAssets.assetPaths("about.html#team", from: "site/index.html", kind: .link).map(\.path) == ["site/about.html"])
+        for ref in ["docs/", "https://x.test/a", ".env", "#top"] {
+            #expect(HTMLAssets.assetPaths(ref, from: "index.html", kind: .link).isEmpty, "\(ref)")
+        }
+    }
+
+    @Test func onlyOurScriptsMessagesAreHeard() {
+        let token = "abc-123"
+        #expect(HTMLAssets.message(["melonPreview": token, "link": "a.html"], token: token) == .link("a.html"))
+        #expect(HTMLAssets.message(["melonPreview": token, "blocked": true], token: token) == .blocked)
+        #expect(HTMLAssets.message(["melonPreview": "guess", "link": "a.html"], token: token) == nil)
+        #expect(HTMLAssets.message(["link": "a.html"], token: "") == nil)
+        let page = HTMLAssets.withPolicy("<script>page()</script>", policy: "x", helper: HTMLAssets.previewHelper(token))
+        #expect(page.range(of: token)!.lowerBound < page.range(of: "page()")!.lowerBound)
     }
 
     @Test func scriptsComeFromThePagesFolderOrBelow() {

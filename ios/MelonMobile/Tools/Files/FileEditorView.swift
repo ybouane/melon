@@ -19,6 +19,13 @@ struct FileEditorView: View {
     @State private var markdownEditPreview = false
     /// An HTML file opens as its source; Preview runs it in a sandbox.
     @State private var htmlPreview = false
+    @Environment(\.openURL) private var openURL
+    @Environment(AppModel.self) private var app
+    @State private var htmlWebOnce = false
+    @State private var htmlWebAlways = false
+    @State private var htmlBlocked = false
+    /// A file of the Space a link in the preview names.
+    @State private var htmlLink: HTMLLink?
     @AppStorage("files.wrapLines") private var wraps = true
     @AppStorage("files.lineNumbers") private var lineNumbers = true
 
@@ -37,6 +44,71 @@ struct FileEditorView: View {
     private var name: String { model.name }
     private var showsHTMLPreview: Bool { model.isHTML && htmlPreview && !editing }
     private var showsMarkdownPreview: Bool { model.isMarkdown && (editing ? markdownEditPreview : !markdownSource) }
+
+    private struct HTMLLink: Identifiable { var id: String { path }; var path: String }
+
+    private var htmlWeb: Bool { htmlWebOnce || htmlWebAlways }
+
+    private var htmlPage: some View {
+        VStack(spacing: 0) {
+            if htmlWeb || htmlBlocked { htmlWebBar }
+            HTMLPreview(source: model.content, ctx: ctx, path: shownPath, web: htmlWeb) { heard($0) }
+                .ignoresSafeArea(.container, edges: .bottom)
+        }
+        .onAppear { htmlWebAlways = HTMLPage.allowsWeb(ctx.spaceId) }
+        .onChange(of: shownPath) { htmlWebOnce = false; htmlBlocked = false }
+        .sheet(item: $htmlLink) { link in
+            NavigationStack {
+                FileEditorView(ctx: ctx, path: link.path)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { htmlLink = nil } } }
+            }
+        }
+    }
+
+    private var htmlWebBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(htmlWeb ? (htmlWebAlways ? "Web content is allowed in this Space." : "Web content is allowed.")
+                         : "This page tried to load content from the web.")
+                .font(.footnote).foregroundStyle(.secondary)
+            HStack {
+                if htmlWeb {
+                    Button("Stop Allowing") {
+                        HTMLPage.setAllowsWeb(false, spaceId: ctx.spaceId)
+                        htmlWebAlways = false
+                        htmlWebOnce = false
+                        htmlBlocked = false
+                    }
+                } else {
+                    Button("Allow Once") { htmlWebOnce = true }
+                    Button("Always in This Space") {
+                        HTMLPage.setAllowsWeb(true, spaceId: ctx.spaceId)
+                        htmlWebAlways = true
+                    }
+                }
+            }
+            .buttonStyle(.bordered).controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal).padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func heard(_ message: HTMLAssets.Message) {
+        switch message {
+        case .blocked:
+            htmlBlocked = true
+        case .link(let href):
+            let from = shownPath
+            Task { @MainActor in
+                switch await HTMLPage.target(href, ctx: ctx, path: from) {
+                case .web(let url) where url.scheme?.lowercased() == "mailto": openURL(url)
+                case .web(let url): app.newTab(url: url, in: ctx.spaceId)
+                case .file(let path): htmlLink = HTMLLink(path: path)
+                case nil: break
+                }
+            }
+        }
+    }
 
     var body: some View {
         Group {
@@ -59,7 +131,7 @@ struct FileEditorView: View {
                         MarkdownPreview(source: editing ? controller.text : model.content, ctx: ctx, path: shownPath)
                     }
                     if showsHTMLPreview {
-                        HTMLPreview(source: model.content, ctx: ctx, path: shownPath).ignoresSafeArea(.container, edges: .bottom)
+                        htmlPage
                     }
                 }
             case .confirm:

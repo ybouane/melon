@@ -709,9 +709,47 @@ enum FilesFeature {
             let to = Int(min(Int64(piece.count), Int64(from) + p.length))
             return piece.subdata(in: from..<to)
         }
-        Bridge.query("files.file.html") { (p: Key) -> String in
-            guard let m = files[p.key]?.model else { return "" }
-            return await HTMLPage.build(m.content, ctx: m.ctx, path: m.shownPath)
+        // The token each preview's helper signs with: what a page posts without it is not heard.
+        var htmlTokens: [String: String] = [:]
+        struct Preview: Decodable { var key: String; var web: Bool }
+        struct Page: Encodable { var html: String; var web: Bool; var always: Bool }
+        Bridge.query("files.file.html") { (p: Preview) -> Page in
+            guard let m = files[p.key]?.model else { return Page(html: "", web: false, always: false) }
+            let always = HTMLPage.allowsWeb(m.ctx.spaceId)
+            let web = p.web || always
+            let token = UUID().uuidString
+            htmlTokens[p.key] = token
+            let html = await HTMLPage.build(m.content, ctx: m.ctx, path: m.shownPath, web: web, token: token)
+            return Page(html: html, web: web, always: always)
+        }
+        struct Said: Decodable { var key: String; var message: String }
+        struct Heard: Encodable { var blocked = false; var file: String?; var mail: String? }
+        Bridge.query("files.file.htmlSaid") { (p: Said) -> Heard in
+            guard let m = files[p.key]?.model,
+                  let body = (try? JSONSerialization.jsonObject(with: Data(p.message.utf8))) as? [String: Any],
+                  let said = HTMLAssets.message(body, token: htmlTokens[p.key] ?? "") else { return Heard() }
+            switch said {
+            case .blocked:
+                return Heard(blocked: true)
+            case .link(let href):
+                switch await HTMLPage.target(href, ctx: m.ctx, path: m.shownPath) {
+                case .web(let url) where url.scheme?.lowercased() == "mailto": return Heard(mail: url.absoluteString)
+                case .web(let url): AppHost.model!.newTab(url: url, in: m.ctx.spaceId)
+                case .file(let path): return Heard(file: path)
+                case nil: break
+                }
+                return Heard()
+            }
+        }
+        Bridge.action("files.file.htmlStop") { (p: Key) in
+            guard let m = files[p.key]?.model else { return }
+            HTMLPage.setAllowsWeb(false, spaceId: m.ctx.spaceId)
+            DefaultsStore.save()
+        }
+        Bridge.action("files.file.htmlAlways") { (p: Key) in
+            guard let m = files[p.key]?.model else { return }
+            HTMLPage.setAllowsWeb(true, spaceId: m.ctx.spaceId)
+            DefaultsStore.save()
         }
         Bridge.query("files.file.markdown") { (p: Source) -> [MarkdownBlockState] in
             guard let m = files[p.key]?.model else { return [] }

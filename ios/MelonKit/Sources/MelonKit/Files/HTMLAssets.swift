@@ -3,7 +3,11 @@ import Foundation
 /// The rules for previewing an HTML file that isn't trusted (the desktop's htmlSandbox.ts): which files it may name,
 /// and where its Content-Security-Policy goes.
 public enum HTMLAssets {
-    public enum Kind: Sendable { case media, style, script }
+    public enum Kind: Sendable {
+        case media, style, script
+        /// A link to another file: any file, opened when tapped rather than put in the page.
+        case link
+    }
 
     private static func extensions(_ kind: Kind) -> Set<String> {
         switch kind {
@@ -12,6 +16,7 @@ public enum HTMLAssets {
                       "woff", "woff2", "ttf", "otf", "eot"]
         case .style: ["css"]
         case .script: ["js", "mjs"]
+        case .link: []
         }
     }
 
@@ -45,14 +50,16 @@ public enum HTMLAssets {
         }
     }
 
-    public typealias At = (path: String, within: String)
+    /// `absolute`: a full path on the computer, read only from a computer that says it held the read to `within`.
+    public typealias At = (path: String, within: String, absolute: Bool)
 
     /// The files `ref` may stand for, best first, read for the HTML file at `from`; none when it may not be read. They
     /// stay inside the Space (for a page outside it, inside the page's own folder) and never name anything hidden.
     /// `within` is the folder the computer holds the read to, links followed.
     ///
     /// A path starting with `/` means "the site's root", which a file doesn't say: the page's folder, then each folder
-    /// above it up to the Space's, and the `public` folder of each. It never means the computer's root.
+    /// above it up to the Space's, and the `public` folder of each. When none of those has it, it may be a full path on
+    /// the computer (as `file://` and `C:\` ones are): the computer reads that only inside `within`.
     ///
     /// Scripts come from the page's folder or below only: a page that runs script could send what it loads elsewhere.
     ///
@@ -61,17 +68,28 @@ public enum HTMLAssets {
         let bare = ref.trimmingCharacters(in: .whitespacesAndNewlines).prefix { $0 != "?" && $0 != "#" }
         let clean = String(bare).removingPercentEncoding ?? String(bare)
         let rooted = clean.hasPrefix("/") && !clean.hasPrefix("//")
+        let named = fullPath(clean)
+        if kind == .link {
+            if clean.hasSuffix("/") || clean.hasSuffix("\\") { return [] }
+        } else if !extensions(kind).contains((clean as NSString).pathExtension.lowercased()) {
+            return []
+        }
+        if clean.split(whereSeparator: { $0 == "/" || $0 == "\\" }).contains(where: { $0.hasPrefix(".") && $0 != "." && $0 != ".." }) { return [] }
         let rest = rooted ? String(clean.dropFirst()) : clean
-        if rest.isEmpty || rest.hasPrefix("/") || rest.hasPrefix("\\") || rest.hasPrefix("~") { return [] }
-        if rest.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) != nil { return [] }
-        guard extensions(kind).contains((rest as NSString).pathExtension.lowercased()) else { return [] }
-        let parts = rest.split(whereSeparator: { $0 == "/" || $0 == "\\" }).map(String.init)
-        if parts.contains(where: { $0.hasPrefix(".") && $0 != "." && $0 != ".." }) { return [] }
+        if named == nil {
+            if rest.isEmpty || rest.hasPrefix("/") || rest.hasPrefix("\\") || rest.hasPrefix("~") { return [] }
+            if rest.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) != nil { return [] }
+        }
 
         let outside = from.hasPrefix("/") || from.hasPrefix("~") || from.range(of: "^[A-Za-z]:/", options: .regularExpression) != nil
         let folder = directory(of: from)
         let page = folder.isEmpty ? [] : folder.components(separatedBy: "/")
         let floor = outside ? page.count : 0
+        let within = outside ? (folder.isEmpty ? "/" : folder) : "."
+        // A script's full path is held to the page's own folder, as a relative one is.
+        func disk(_ path: String) -> At { (path, kind == .script ? (folder.isEmpty ? "." : folder) : within, true) }
+        if let named { return [disk(named)] }
+        let parts = rest.split(whereSeparator: { $0 == "/" || $0 == "\\" }).map(String.init)
         var found: [[String]] = []
         if rooted {
             for n in stride(from: page.count, through: floor, by: -1) {
@@ -84,8 +102,23 @@ public enum HTMLAssets {
             let start = base.map { $0.isEmpty ? [] : $0.components(separatedBy: "/") } ?? page
             if let at = walk(start, parts, floor: floor) { found.append(at) }
         }
-        let within = outside ? (folder.isEmpty ? "/" : folder) : "."
-        return found.filter { kind != .script || $0.starts(with: page) }.map { ($0.joined(separator: "/"), within) }
+        var out: [At] = found.filter { kind != .script || $0.starts(with: page) }.map { ($0.joined(separator: "/"), within, false) }
+        if rooted, clean.range(of: "^/[^/]+/", options: .regularExpression) != nil, !parts.contains("..") { out.append(disk(clean)) }
+        return out
+    }
+
+    /// The path a `file://` address or a drive letter names; nil for anything else.
+    private static func fullPath(_ ref: String) -> String? {
+        var path: String
+        if let file = ref.range(of: "^file://(localhost)?(?=/)", options: [.regularExpression, .caseInsensitive]) {
+            path = String(ref[file.upperBound...])
+            if path.range(of: "^/[A-Za-z]:", options: .regularExpression) != nil { path.removeFirst() }
+        } else if ref.range(of: "^[A-Za-z]:[\\\\/]", options: .regularExpression) != nil {
+            path = ref
+        } else {
+            return nil
+        }
+        return path.replacingOccurrences(of: "\\", with: "/")
     }
 
     /// `start` followed by `parts`, never climbing above its first `floor` folders; nil when it would, or names nothing.
@@ -173,6 +206,8 @@ public enum HTMLAssets {
             return "<style>\(await css(text, base: directory(of: file.path)))</style>"
         }
         return await replacing(out, #"<script\b[^>]*?(?<=\s)src\s*=\s*(["'])(.*?)\1[^>]*>\s*</script>"#) { m in
+            // `//host/…` means https here too.
+            if let tag = m[0], let src = m[2], src.hasPrefix("//") { return tag.replacingOccurrences(of: src, with: "https:" + src) }
             guard let file = await first(assetPaths(m[2] ?? "", from: from, kind: .script)),
                   let text = String(data: file.data, encoding: .utf8) else { return nil }
             return "<script>\(text.replacingOccurrences(of: "</script", with: "<\\/script", options: .caseInsensitive))</script>"
@@ -197,7 +232,101 @@ public enum HTMLAssets {
 
     /// `html` with the policy ahead of everything in it. Never put inside the page's own markup: a `<header>`, a
     /// commented-out `<head>` or a script before it would take the policy's place.
-    public static func withPolicy(_ html: String, policy: String) -> String {
-        "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">" + html
+    /// `helper` is our script (`previewHelper`), ahead of the page's own.
+    public static func withPolicy(_ html: String, policy: String, helper: String? = nil) -> String {
+        let script = helper.map { "<script>\($0)</script>" } ?? ""
+        return "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">" + script + html
     }
+
+    /// What `previewHelper` tells the app.
+    public enum Message: Equatable, Sendable {
+        /// Something from the web was refused.
+        case blocked
+        /// A link was tapped: its `href` as written.
+        case link(String)
+    }
+
+    /// The message, only when it is signed with `token`: the page can post to the app too.
+    public static func message(_ body: [String: Any], token: String) -> Message? {
+        guard !token.isEmpty, body["melonPreview"] as? String == token else { return nil }
+        if let href = body["link"] as? String { return .link(href) }
+        return body["blocked"] as? Bool == true ? .blocked : nil
+    }
+
+    /// The script put first in a previewed page (htmlSandbox.ts's `previewHelper`, the same text). It takes its own
+    /// element out of the page, so the page's scripts never learn `token`; a link is only reported for a real tap.
+    public static func previewHelper(_ token: String) -> String {
+        helperSource + "\"\(token.filter { $0.isLetter || $0.isNumber || $0 == "-" })\");"
+    }
+
+    private static let helperSource = #"""
+    (function (T) {
+      var me = document.currentScript;
+      if (me) me.remove();
+      var w = window, ios = w.webkit && w.webkit.messageHandlers && w.webkit.messageHandlers.melonPreview, droid = w.melonPreview, send;
+      if (ios) send = ios.postMessage.bind(ios);
+      else if (droid && droid.post) { var post = droid.post.bind(droid), json = JSON.stringify; send = function (m) { post(json(m)); }; }
+      else { var up = parent.postMessage.bind(parent); send = function (m) { up(m, "*"); }; }
+
+      ["localStorage", "sessionStorage"].forEach(function (name) {
+        try { w[name].length; } catch (e) {
+          var kept = Object.create(null);
+          var store = {
+            getItem: function (k) { return k in kept ? kept[k] : null; },
+            setItem: function (k, v) { kept[k] = String(v); },
+            removeItem: function (k) { delete kept[k]; },
+            clear: function () { kept = Object.create(null); },
+            key: function (i) { var k = Object.keys(kept)[i]; return k === undefined ? null : k; },
+            get length() { return Object.keys(kept).length; }
+          };
+          try { Object.defineProperty(w, name, { configurable: true, value: store }); } catch (_) {}
+        }
+      });
+      try { document.cookie; } catch (e) {
+        var jar = {};
+        try {
+          Object.defineProperty(document, "cookie", {
+            configurable: true,
+            get: function () { return Object.keys(jar).map(function (k) { return k + "=" + jar[k]; }).join("; "); },
+            set: function (v) { var pair = String(v).split(";")[0], i = pair.indexOf("="); if (i > 0) jar[pair.slice(0, i).trim()] = pair.slice(i + 1).trim(); }
+          });
+        } catch (_) {}
+      }
+
+      function jump(to) {
+        try { to = decodeURIComponent(to); } catch (_) {}
+        var el = document.getElementById(to) || document.getElementsByName(to)[0];
+        if (el) el.scrollIntoView();
+        else if (!to || to === "top") w.scrollTo(0, 0);
+      }
+      function click(e) {
+        if (!e.isTrusted || e.defaultPrevented || e.button > 1) return;
+        var path = e.composedPath(), a = null;
+        for (var i = 0; i < path.length && !a; i++) {
+          var n = path[i];
+          if ((n.localName === "a" || n.localName === "area") && n.getAttribute("href") !== null) a = n;
+        }
+        if (!a) return;
+        var href = a.getAttribute("href").trim();
+        if (!href || /^javascript:/i.test(href)) return;
+        if (href.charAt(0) === "#") {
+          // The desktop's frame goes to a heading by itself; the phones' page has no address to do it with.
+          if (ios || droid) { e.preventDefault(); jump(href.slice(1)); }
+          return;
+        }
+        e.preventDefault();
+        send({ melonPreview: T, link: href });
+      }
+      w.addEventListener("click", click);
+      w.addEventListener("auxclick", click);
+
+      var told = false;
+      document.addEventListener("securitypolicyviolation", function (e) {
+        var rule = e.effectiveDirective || e.violatedDirective, at = e.blockedURI;
+        var web = /^(script-src|connect-src)/.test(rule) && /^(https|wss)(:|$)/.test(at);
+        var worker = /^(script-src|worker-src)/.test(rule) && at === "blob";
+        if (!told && (web || worker)) { told = true; send({ melonPreview: T, blocked: true }); }
+      });
+    })(
+    """#
 }

@@ -296,7 +296,7 @@ fun FileViewer(
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when {
                             markdownPreview -> MarkdownPreview(entry.key, s.path, s.contentID, if (editor.editing) editor.text else null)
-                            htmlPreview -> HtmlPreview(entry.key, s.contentID)
+                            htmlPreview -> HtmlPreview(entry.key, s.contentID, onOpen)
                             editor.loaded == s.contentID -> CodeEditor(editor, editor.editing && !s.lossy, s.wraps, s.lineNumbers, Modifier.fillMaxSize())
                         }
                     }
