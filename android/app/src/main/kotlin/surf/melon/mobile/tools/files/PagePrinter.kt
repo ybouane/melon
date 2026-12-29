@@ -2,6 +2,8 @@ package surf.melon.mobile.tools.files
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.WebResourceRequest
@@ -29,8 +31,8 @@ fun printPage(context: Context, paper: Paper) {
             override fun onPageFinished(view: WebView, url: String?) {
                 if (done) return
                 done = true
-                // What the page's scripts draw once loaded.
-                view.postDelayed({
+                // What the page's scripts draw once loaded. (A view's own postDelayed waits for it to be on screen.)
+                Handler(Looper.getMainLooper()).postDelayed({
                     val manager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
                     manager.print(paper.name, view.createPrintDocumentAdapter(paper.name), PrintAttributes.Builder().build())
                 }, 500)
