@@ -1,6 +1,6 @@
 import type { PageState } from "@melon/bridge";
 import { containerItems, isAwayFromHome, leaves, NO_SELECTION, onScreen, prune, select, selectedInOrder, splitHolding, splitLabel, type Folder, type Selection, type Tab, type TabsAction, type TabsState, favoritesOf } from "@melon/shell-model";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { AgentBadgeView, badgeForRun, EMPTY as EMPTY_BADGE, merge as mergeBadges, runOf, useAgentBadges } from "./agentBadges.js";
 import { Favicon, Icon } from "./icons.js";
@@ -902,40 +902,6 @@ export function Sidebar(props: Props) {
 
   // MARK: Keep the current tab in view; Arc's arrow when it's scrolled off; the thin scroller
 
-  const [scroll, setScroll] = useState({ top: 0, height: 0, view: 0 });
-  const [scrolling, setScrolling] = useState(false);
-  const hideScroller = useRef(0);
-  const [edge, setEdge] = useState<"up" | "down" | null>(null);
-  // The list's scroll position and the active row's edge, read once per frame: never set from inside a render's layout
-  // pass, where a value that moves between renders (a scroll settling, fractional DPI pixels) would loop until React
-  // gives up ("Maximum update depth exceeded").
-  const scrollFrame = useRef(0);
-  const readScroll = () => {
-    if (scrollFrame.current) return;
-    scrollFrame.current = requestAnimationFrame(() => {
-      scrollFrame.current = 0;
-      const el = list.current;
-      if (!el) return;
-      const next = { top: Math.round(el.scrollTop), height: Math.round(el.scrollHeight), view: Math.round(el.clientHeight) };
-      setScroll((old) => (old.top === next.top && old.height === next.height && old.view === next.view ? old : next));
-      const row = el.querySelector<HTMLElement>(".row.active, .split-group.on");
-      const top = row ? row.offsetTop - next.top : 0;
-      const side = !row ? null : top + row.offsetHeight < 6 ? "up" : top > next.view - 6 ? "down" : null;
-      setEdge((old) => (old === side ? old : side));
-    });
-  };
-  useLayoutEffect(readScroll);
-  useEffect(() => {
-    const el = list.current;
-    if (!el) return;
-    const ro = new ResizeObserver(readScroll);
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-      cancelAnimationFrame(scrollFrame.current);
-      scrollFrame.current = 0;
-    };
-  }, []);
   const scrollToRow = (center: boolean, ms: number) => {
     const el = list.current;
     const row = el?.querySelector<HTMLElement>(".row.active, .split-group.on");
@@ -972,9 +938,6 @@ export function Sidebar(props: Props) {
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId]);
-
-  const thumb = scroll.height > scroll.view + 1 && scroll.view > 0 ? Math.max(28, (scroll.view * scroll.view) / scroll.height) : 0;
-  const progress = thumb ? Math.min(1, Math.max(0, scroll.top / (scroll.height - scroll.view))) : 0;
 
   const [dividerHover, setDividerHover] = useState(false);
   const clearable = rows.flat().some((t) => /^https?:/.test(t.url));
@@ -1232,12 +1195,6 @@ export function Sidebar(props: Props) {
               className="sb-list"
               ref={list}
               onMouseDown={dragWindow}
-              onScroll={() => {
-                readScroll();
-                setScrolling(true);
-                clearTimeout(hideScroller.current);
-                hideScroller.current = window.setTimeout(() => setScrolling(false), 800);
-              }}
             >
               {lines.map((l) => (l.kind === "folder" ? folderRow(l.folder, l.depth) : tabRow(l.tab, l.depth, true)))}
               {/* Arc's line between Pinned and Today: "Clear" on hover; dropping on it pins at the end. */}
@@ -1340,14 +1297,7 @@ export function Sidebar(props: Props) {
               </li>
               <li className="sb-ghosts" aria-hidden="true" />
             </ul>
-            {thumb > 0 && (
-              <i className={`sb-scroller${scrolling ? " shown" : ""}`} style={{ height: thumb, transform: `translateY(${progress * (scroll.view - thumb)}px)` }} />
-            )}
-            {edge && (
-              <button key={edge} className={`sb-totab ${edge}`} title="Show Current Tab" aria-label="Scroll to current tab" onClick={() => scrollToRow(true, 300)}>
-                <Icon name={edge === "up" ? "arrow.up" : "arrow.down"} size={13} weight="semibold" />
-              </button>
-            )}
+            <ScrollMarks list={list} reveal={() => scrollToRow(true, 300)} />
           </div>
         </div>
       </div>
@@ -1457,6 +1407,73 @@ export function Sidebar(props: Props) {
 }
 
 /** An in-place name field: Enter or leaving it keeps the name, Esc puts the old one back. */
+/**
+ * The list's thin scroller, and Arc's arrow when the current tab is scrolled out of view. Their own component: the scroll
+ * position is its state, so scrolling redraws these two and not every row of the sidebar.
+ */
+function ScrollMarks({ list, reveal }: { list: RefObject<HTMLElement | null>; reveal(): void }) {
+  const [scroll, setScroll] = useState({ top: 0, height: 0, view: 0 });
+  const [scrolling, setScrolling] = useState(false);
+  const [edge, setEdge] = useState<"up" | "down" | null>(null);
+  // The list's scroll position and the active row's edge, read once per frame: never set from inside a render's layout
+  // pass, where a value that moves between renders (a scroll settling, fractional DPI pixels) would loop until React
+  // gives up ("Maximum update depth exceeded").
+  const frame = useRef(0);
+  const read = () => {
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      const el = list.current;
+      if (!el) return;
+      const next = { top: Math.round(el.scrollTop), height: Math.round(el.scrollHeight), view: Math.round(el.clientHeight) };
+      setScroll((old) => (old.top === next.top && old.height === next.height && old.view === next.view ? old : next));
+      const row = el.querySelector<HTMLElement>(".row.active, .split-group.on");
+      const top = row ? row.offsetTop - next.top : 0;
+      const side = !row ? null : top + row.offsetHeight < 6 ? "up" : top > next.view - 6 ? "down" : null;
+      setEdge((old) => (old === side ? old : side));
+    });
+  };
+  // Again whenever the sidebar redraws: rows come, go and move.
+  useLayoutEffect(read);
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    let hide = 0;
+    const onScroll = () => {
+      read();
+      setScrolling(true);
+      clearTimeout(hide);
+      hide = window.setTimeout(() => setScrolling(false), 800);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      clearTimeout(hide);
+      ro.disconnect();
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    };
+  }, []);
+
+  const thumb = scroll.height > scroll.view + 1 && scroll.view > 0 ? Math.max(28, (scroll.view * scroll.view) / scroll.height) : 0;
+  const progress = thumb ? Math.min(1, Math.max(0, scroll.top / (scroll.height - scroll.view))) : 0;
+
+  return (
+    <>
+      {thumb > 0 && (
+        <i className={`sb-scroller${scrolling ? " shown" : ""}`} style={{ height: thumb, transform: `translateY(${progress * (scroll.view - thumb)}px)` }} />
+      )}
+      {edge && (
+        <button key={edge} className={`sb-totab ${edge}`} title="Show Current Tab" aria-label="Scroll to current tab" onClick={reveal}>
+          <Icon name={edge === "up" ? "arrow.up" : "arrow.down"} size={13} weight="semibold" />
+        </button>
+      )}
+    </>
+  );
+}
+
 function RenameField(props: { initial: string; placeholder?: string; commit(name: string, changed: boolean): void; cancel(): void }) {
   const done = useRef(false);
   return (

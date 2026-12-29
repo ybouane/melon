@@ -42,12 +42,19 @@ export function useListMotion(box: RefObject<HTMLElement | null>, epoch: string)
     epoch,
     rows: new Map(),
   });
+  const laidOut = useRef("");
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const rows = new Map<string, { el: HTMLElement; top: number; left: number; width: number; height: number; shift: number }>();
     // Not the rows fading out in `.sb-ghosts`: counting those made each one, once gone, a removed row to fade out again.
-    for (const row of el.querySelectorAll<HTMLElement>("[data-motion]")) if (!row.closest(".sb-ghosts")) rows.set(row.dataset.motion!, { el: row, ...place(row, el) });
+    const found = [...el.querySelectorAll<HTMLElement>("[data-motion]")].filter((row) => !row.closest(".sb-ghosts"));
+    // Measuring every row is what costs, and most redraws move none (a drop bar following a dragged tab, a title
+    // loading): only when the rows, their order or the list's size changed.
+    const layout = `${epoch} ${el.scrollHeight} ${el.clientWidth} ${found.map((row) => row.dataset.motion).join()}`;
+    if (layout === laidOut.current && found.every((row) => last.current.rows.get(row.dataset.motion!)?.el === row)) return;
+    laidOut.current = layout;
+    const rows = new Map<string, { el: HTMLElement; top: number; left: number; width: number; height: number; shift: number }>();
+    for (const row of found) rows.set(row.dataset.motion!, { el: row, ...place(row, el) });
     const before = last.current;
     last.current = { epoch, rows };
     if (before.epoch !== epoch || reduceMotion() || !before.rows.size) return;
