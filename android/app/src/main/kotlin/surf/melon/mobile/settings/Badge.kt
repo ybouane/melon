@@ -17,6 +17,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import surf.melon.mobile.MainActivity
 import surf.melon.mobile.R
 import surf.melon.mobile.core.Host
+import surf.melon.mobile.core.tr
+import surf.melon.mobile.core.trn
 
 private const val CHANNEL = "agents"
 private const val ID = 1
@@ -50,13 +52,12 @@ internal object Badge {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (front || count == 0) return manager.cancel(ID)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Agents", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(true) },
+            NotificationChannel(CHANNEL, tr("Agents"), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(true) },
         )
         val open = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
         )
-        val text = if (count == 1) "1 agent session is waiting for you or has finished"
-        else "$count agent sessions are waiting for you or have finished"
+        val text = trn(count, "1 agent session is waiting for you or has finished", "{count} agent sessions are waiting for you or have finished")
         manager.notify(
             ID,
             Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle("Melon")

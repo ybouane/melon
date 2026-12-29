@@ -75,6 +75,8 @@ import surf.melon.mobile.tools.files.SearchField
 import surf.melon.mobile.tools.files.SheetBar
 import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.ModalBottomSheet
+import surf.melon.mobile.core.tr
+import surf.melon.mobile.core.trn
 
 // Change Icon and Move… (iOS's NotesSheets).
 
@@ -126,23 +128,23 @@ fun NoteIconPicker(current: String?, pick: (String?) -> Unit, dismiss: () -> Uni
 
     val sheet = rememberModalBottomSheetState()
     ModalBottomSheet(dismiss, Modifier.statusBarsPadding(), sheetState = sheet, containerColor = MaterialTheme.colorScheme.surface) {
-        SheetBar("Change Icon", dismiss) {
+        SheetBar(tr("Change Icon"), dismiss) {
             Box {
-                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
+                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, tr("More")) }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("Random Emoji") }, leadingIcon = { Icon(Icons.Outlined.Shuffle, null) }, onClick = {
+                    DropdownMenuItem({ Text(tr("Random Emoji")) }, leadingIcon = { Icon(Icons.Outlined.Shuffle, null) }, onClick = {
                         menu = false
                         catalog?.groups?.randomOrNull()?.emoji?.randomOrNull()?.firstOrNull()?.let(::choose)
                     })
                     if (current != null) DropdownMenuItem(
-                        { Text("Remove Icon", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; pick(null); dismiss() },
+                        { Text(tr("Remove Icon"), color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; pick(null); dismiss() },
                         leadingIcon = { Icon(Icons.Outlined.Cancel, null, tint = MaterialTheme.colorScheme.error) },
                     )
                 }
             }
         }
         // Searching takes the whole height, as on the iPhone: at half height the keyboard would cover the results.
-        Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { sheet.expand() } }) { SearchField(query, "Search emoji") { query = it } }
+        Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { sheet.expand() } }) { SearchField(query, tr("Search emoji")) { query = it } }
         val shown = catalog
         // Full height from the start: a sheet that opens short and grows would stay at its full height, not half.
         if (shown == null) {
@@ -152,11 +154,11 @@ fun NoteIconPicker(current: String?, pick: (String?) -> Unit, dismiss: () -> Uni
         val names = remember(shown) { shown.groups.flatMap { it.emoji }.associate { it[0] to it[1] } }
         val searching = query.isNotBlank()
         val sections: List<Pair<String, List<String>>> =
-            if (searching) listOf("${hits.size} Match${if (hits.size == 1) "" else "es"}" to hits)
-            else (if (shown.recent.isEmpty()) emptyList() else listOf("Recent" to shown.recent)) +
+            if (searching) listOf(trn(hits.size, "{count} Match", "{count} Matches") to hits)
+            else (if (shown.recent.isEmpty()) emptyList() else listOf(tr("Recent") to shown.recent)) +
                 shown.groups.map { g -> g.name to g.emoji.map { it[0] } }
         if (!searching) {
-            val tabs = (if (shown.recent.isEmpty()) emptyList() else listOf("Recent" to "clock")) + shown.groups.map { it.name to it.symbol }
+            val tabs = (if (shown.recent.isEmpty()) emptyList() else listOf(tr("Recent") to "clock")) + shown.groups.map { it.name to it.symbol }
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                 tabs.forEachIndexed { i, (name, symbol) ->
                     IconButton(
@@ -168,7 +170,7 @@ fun NoteIconPicker(current: String?, pick: (String?) -> Unit, dismiss: () -> Uni
             HorizontalDivider()
         }
         if (searching && hits.isEmpty()) {
-            Box(Modifier.fillMaxSize().imePadding()) { Message(Icons.Outlined.SearchOff, "No Results for “$query”", "Check the spelling or try a new search.") }
+            Box(Modifier.fillMaxSize().imePadding()) { Message(Icons.Outlined.SearchOff, tr("No Results for “{query}”", "query" to query), tr("Check the spelling or try a new search.")) }
         } else {
             LazyVerticalGrid(
                 GridCells.Adaptive(48.dp), Modifier.fillMaxSize().imePadding(), grid,
@@ -215,13 +217,13 @@ fun NoteMoveSheet(id: String, tint: Color, dismiss: () -> Unit) {
     }
     ModalBottomSheet(dismiss, Modifier.statusBarsPadding(), sheetState = rememberModalBottomSheetState()) {
         val t = targets
-        SheetBar(t?.title ?: "Move", dismiss)
+        SheetBar(t?.title ?: tr("Move"), dismiss)
         if (t == null) {
             Box(Modifier.fillMaxSize())
             return@ModalBottomSheet
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-            item { MoveRow("Top Level", 0, t.top, { Icon(Icons.Outlined.Inbox, null, tint = tint) }) { move(null) } }
+            item { MoveRow(tr("Top Level"), 0, t.top, { Icon(Icons.Outlined.Inbox, null, tint = tint) }) { move(null) } }
             items(t.rows, key = { it.id }) { row ->
                 MoveRow(row.title, row.depth, row.current, { NoteGlyph(row.icon, isFolder = true, expanded = false, tint = tint) }) { move(row.id) }
             }
@@ -233,7 +235,7 @@ fun NoteMoveSheet(id: String, tint: Color, dismiss: () -> Unit) {
 private fun MoveRow(title: String, depth: Int, selected: Boolean, glyph: @Composable () -> Unit, pick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = pick).heightIn(min = 52.dp).padding(start = (24 + depth * 18).dp, end = 24.dp)
-            .semantics(mergeDescendants = true) { if (selected) contentDescription = "$title, current location" },
+            .semantics(mergeDescendants = true) { if (selected) contentDescription = tr("{title}, current location", "title" to title) },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { glyph() }

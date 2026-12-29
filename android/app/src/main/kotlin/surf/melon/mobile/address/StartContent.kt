@@ -58,6 +58,7 @@ import surf.melon.mobile.ui.glassPlate
 import surf.melon.mobile.ui.glassPress
 import surf.melon.mobile.ui.softTop
 import surf.melon.mobile.ui.symbolIcon
+import surf.melon.mobile.core.tr
 
 /** The empty state of the fresh search screen: the wordmark, favorites, and the agents and tabs to jump back into. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -139,7 +140,7 @@ private fun FavoritesGrid(favorites: List<FavoriteTile>) {
 private fun JumpBackIn(state: AddressState) {
     Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            "JUMP BACK IN", Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.labelSmall,
+            tr("JUMP BACK IN"), Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         state.agents.forEach { agent ->

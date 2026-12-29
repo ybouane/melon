@@ -91,6 +91,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.core.tr
+import surf.melon.mobile.ui.LeftToRight
 
 // A Markdown file read as a document (iOS's MarkdownPreview). Swift parses it, as for the iPhone; this draws the blocks.
 
@@ -159,11 +161,11 @@ fun MarkdownPreview(key: String, path: String, contentID: Int, source: String?) 
     }
     val shown = blocks ?: return
     SelectionContainer {
-        Box(Modifier.fillMaxSize().semantics { contentDescription = "Markdown preview" }, contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize().semantics { contentDescription = tr("Markdown preview") }, contentAlignment = Alignment.TopCenter) {
             LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 40.dp)) {
                 if (shown.isEmpty()) item {
                     Text(
-                        "This file is empty.", Modifier.fillMaxWidth().padding(top = 40.dp),
+                        tr("This file is empty."), Modifier.fillMaxWidth().padding(top = 40.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                     )
                 }
@@ -194,7 +196,7 @@ private fun Block(block: DocBlock, key: String, path: String, modifier: Modifier
         "item" -> Row(modifier.padding(start = (block.level * 20).dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (block.marker) {
                 "task" -> Icon(
-                    if (block.done) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, if (block.done) "Done" else "To do",
+                    if (block.done) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, if (block.done) tr("Done") else tr("To do"),
                     Modifier.padding(top = 2.dp).size(19.dp), tint = if (block.done) scheme.primary else scheme.onSurfaceVariant,
                 )
                 "ordered" -> Text(block.language, Modifier.widthIn(min = 18.dp), style = body, color = scheme.onSurfaceVariant, textAlign = TextAlign.End)
@@ -222,39 +224,41 @@ private fun Block(block: DocBlock, key: String, path: String, modifier: Modifier
 
 @Composable
 private fun CodeBlock(block: DocBlock, modifier: Modifier) {
-    val context = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
-    val colors = editorColors()
-    val text = remember(block, colors) {
-        AnnotatedString.Builder(block.text).apply {
-            val tokens = block.tokens.orEmpty()
-            var i = 0
-            while (colors != null && i + 2 < tokens.size) {
-                val start = tokens[i]
-                val end = start + tokens[i + 1]
-                val color = colors.syntax.getOrNull(tokens[i + 2])
-                if (color != null && start >= 0 && end <= block.text.length) addStyle(SpanStyle(color = Color(color)), start, end)
-                i += 3
-            }
-        }.toAnnotatedString()
-    }
-    val shape = RoundedCornerShape(12.dp)
-    Column(modifier.fillMaxWidth().clip(shape).background(scheme.onSurface.copy(alpha = 0.05f)).border(0.5.dp, scheme.outlineVariant, shape)) {
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(block.language, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-            IconButton(
-                onClick = {
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Melon", block.text))
-                    copied = true
-                },
-                Modifier.size(36.dp),
-            ) { Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy, if (copied) "Copied" else "Copy code", Modifier.size(16.dp), tint = scheme.onSurfaceVariant) }
+    LeftToRight {
+        val context = LocalContext.current
+        val scheme = MaterialTheme.colorScheme
+        var copied by remember { mutableStateOf(false) }
+        LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
+        val colors = editorColors()
+        val text = remember(block, colors) {
+            AnnotatedString.Builder(block.text).apply {
+                val tokens = block.tokens.orEmpty()
+                var i = 0
+                while (colors != null && i + 2 < tokens.size) {
+                    val start = tokens[i]
+                    val end = start + tokens[i + 1]
+                    val color = colors.syntax.getOrNull(tokens[i + 2])
+                    if (color != null && start >= 0 && end <= block.text.length) addStyle(SpanStyle(color = Color(color)), start, end)
+                    i += 3
+                }
+            }.toAnnotatedString()
         }
-        HorizontalDivider(thickness = 0.5.dp, color = scheme.outlineVariant)
-        Box(Modifier.horizontalScroll(rememberScrollState())) {
-            Text(text, Modifier.padding(horizontal = 12.dp, vertical = 10.dp), style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp), softWrap = false)
+        val shape = RoundedCornerShape(12.dp)
+        Column(modifier.fillMaxWidth().clip(shape).background(scheme.onSurface.copy(alpha = 0.05f)).border(0.5.dp, scheme.outlineVariant, shape)) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(block.language, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                IconButton(
+                    onClick = {
+                        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Melon", block.text))
+                        copied = true
+                    },
+                    Modifier.size(36.dp),
+                ) { Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy, if (copied) tr("Copied") else tr("Copy code"), Modifier.size(16.dp), tint = scheme.onSurfaceVariant) }
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = scheme.outlineVariant)
+            Box(Modifier.horizontalScroll(rememberScrollState())) {
+                Text(text, Modifier.padding(horizontal = 12.dp, vertical = 10.dp), style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp), softWrap = false)
+            }
         }
     }
 }
@@ -342,7 +346,7 @@ private fun Picture(picture: MdPicture, key: String, path: String) {
         bitmap != null -> {
             val own = with(LocalDensity.current) { bitmap.width.toDp() * density }
             Image(
-                bitmap.asImageBitmap(), picture.alt.ifEmpty { "Picture" },
+                bitmap.asImageBitmap(), picture.alt.ifEmpty { tr("Picture") },
                 Modifier.widthIn(max = own).fillMaxWidth().clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.FillWidth,
             )
         }

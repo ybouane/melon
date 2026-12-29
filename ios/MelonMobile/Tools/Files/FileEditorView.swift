@@ -264,7 +264,7 @@ struct FileEditorView: View {
                     }
                     Button(L("Save to Files"), systemImage: "square.and.arrow.down") { actions.exportURL = textFileURL().map { IdentifiedURL(url: $0) } }
                     if model.isMarkdown || model.isHTML {
-                        Button(L(L("Print…")), systemImage: "printer") { printFile() }
+                        Button(L("Print…"), systemImage: "printer") { printFile() }
                     }
                     Button(L("Share"), systemImage: "square.and.arrow.up") { actions.shareURL = textFileURL().map { IdentifiedURL(url: $0) } }
                     if editing, controller.isDirty {
@@ -296,7 +296,7 @@ struct FileEditorView: View {
                     actions.perform(.saveToPhotos, path: shownPath, ctx: ctx, local: url)
                 }
             }
-            Button(L(L("Share…")), systemImage: "square.and.arrow.up") { actions.perform(.share, path: shownPath, ctx: ctx, local: url) }
+            Button(L("Share…"), systemImage: "square.and.arrow.up") { actions.perform(.share, path: shownPath, ctx: ctx, local: url) }
             if model.canShowAsText {
                 Divider()
                 Button(L("Show as Text"), systemImage: "doc.plaintext") { Task { await model.showAsText() } }

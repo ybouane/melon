@@ -31,6 +31,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import kotlin.math.min
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.core.tr
 
 /** The device is a tablet (or an unfolded foldable), whatever size the app's window has now: iOS's idiom. */
 fun isTabletDevice(context: Context): Boolean {
@@ -90,18 +91,18 @@ object AppKeys {
         return KeyboardShortcutGroup(
             "Melon",
             listOf(
-                item("New Tab", KeyEvent.KEYCODE_T),
-                item("Close Tab", KeyEvent.KEYCODE_W),
-                item("Reload", KeyEvent.KEYCODE_R),
-                item("Back", KeyEvent.KEYCODE_LEFT_BRACKET),
-                item("Forward", KeyEvent.KEYCODE_RIGHT_BRACKET),
-                item("Next Tab", KeyEvent.KEYCODE_RIGHT_BRACKET, shift),
-                item("Previous Tab", KeyEvent.KEYCODE_LEFT_BRACKET, shift),
-                item("Spaces", KeyEvent.KEYCODE_S, shift),
-                item("Split View", KeyEvent.KEYCODE_BACKSLASH),
-                item("Sidebar", KeyEvent.KEYCODE_SLASH),
-                item("Tab 1 to 9", KeyEvent.KEYCODE_1),
-                item("Open Location", KeyEvent.KEYCODE_L),
+                item(tr("New Tab"), KeyEvent.KEYCODE_T),
+                item(tr("Close Tab"), KeyEvent.KEYCODE_W),
+                item(tr("Reload"), KeyEvent.KEYCODE_R),
+                item(tr("Back"), KeyEvent.KEYCODE_LEFT_BRACKET),
+                item(tr("Forward"), KeyEvent.KEYCODE_RIGHT_BRACKET),
+                item(tr("Next Tab"), KeyEvent.KEYCODE_RIGHT_BRACKET, shift),
+                item(tr("Previous Tab"), KeyEvent.KEYCODE_LEFT_BRACKET, shift),
+                item(tr("Spaces"), KeyEvent.KEYCODE_S, shift),
+                item(tr("Split View"), KeyEvent.KEYCODE_BACKSLASH),
+                item(tr("Sidebar"), KeyEvent.KEYCODE_SLASH),
+                item(tr("Tab 1 to 9"), KeyEvent.KEYCODE_1),
+                item(tr("Open Location"), KeyEvent.KEYCODE_L),
             ),
         )
     }

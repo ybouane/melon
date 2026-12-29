@@ -28,6 +28,7 @@ import surf.melon.mobile.core.params
 import surf.melon.mobile.drawer.shareLink
 import surf.melon.mobile.ui.AlertButton
 import surf.melon.mobile.ui.AlertDialog
+import surf.melon.mobile.core.tr
 
 /** A long press (or secondary click) on a web page's link or picture: what WebKit offers on the iPhone and iPad on its own. */
 object LinkMenu {
@@ -93,20 +94,20 @@ object LinkMenu {
             text = {
                 Column {
                     link.url?.let { url ->
-                        action("Open Link") {
+                        action(tr("Open Link")) {
                             Melon.now<PageCommand?>("web.version", params("key" to link.page.key, "url" to url))
                                 ?.let { link.page.applyVersion(it.desktop, it.viewport) }
                             link.page.webView.loadUrl(url)
                         }
-                        action("Open in New Tab") { Melon.send("web.openWindow", params("key" to link.page.key, "url" to url)) }
-                        action("Copy Link") { AppHost.dispatch("clipboard.copy", 0, params("text" to url).toString()) }
-                        action("Share…") { shareLink(url) }
+                        action(tr("Open in New Tab")) { Melon.send("web.openWindow", params("key" to link.page.key, "url" to url)) }
+                        action(tr("Copy Link")) { AppHost.dispatch("clipboard.copy", 0, params("text" to url).toString()) }
+                        action(tr("Share…")) { shareLink(url) }
                     }
-                    link.image?.let { image -> action("Save Image") { save(link.page, image) } }
+                    link.image?.let { image -> action(tr("Save Image")) { save(link.page, image) } }
                 }
             },
             confirmButton = {},
-            dismissButton = { AlertButton(onClick = dismiss) { Text("Cancel") } },
+            dismissButton = { AlertButton(onClick = dismiss) { Text(tr("Cancel")) } },
         )
     }
 }

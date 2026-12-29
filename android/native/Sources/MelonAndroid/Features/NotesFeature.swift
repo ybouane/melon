@@ -131,7 +131,7 @@ enum NotesFeature {
         Bridge.action("notes.delete") { (p: Id) in store.delete(id: p.id) }
         Bridge.query("notes.moveTargets") { (p: Id) -> Targets in
             guard let node = store.node(id: p.id) else { return Targets(title: "", top: false, rows: []) }
-            return Targets(title: "Move “\(node.shownTitle)”", top: node.parentId == nil,
+            return Targets(title: L("Move “{shownTitle}”", ["shownTitle": node.shownTitle]), top: node.parentId == nil,
                            rows: store.moveRows(for: node, spaceId: node.spaceId).map {
                                Target(id: $0.node.id, title: $0.node.shownTitle, icon: $0.node.icon, depth: $0.depth, current: node.parentId == $0.node.id)
                            })

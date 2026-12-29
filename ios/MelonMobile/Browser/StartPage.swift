@@ -61,7 +61,7 @@ enum StartPage {
     }
 
     static func terminalChoiceMessage() -> String {
-        (ThisDevice.isPad ? L("This Space already has a terminal open. Pick it up, or start a new one that only this iPad lists.") : L("This Space already has a terminal open. Pick it up, or start a new one that only this phone lists."))
+        (ThisDevice.isPad ? (ThisDevice.isApple ? L("This Space already has a terminal open. Pick it up, or start a new one that only this iPad lists.") : L("This Space already has a terminal open. Pick it up, or start a new one that only this tablet lists.")) : L("This Space already has a terminal open. Pick it up, or start a new one that only this phone lists."))
     }
 
     /// Goes where a page suggestion points. False for the ones that start a tool or an agent, which the field handles.

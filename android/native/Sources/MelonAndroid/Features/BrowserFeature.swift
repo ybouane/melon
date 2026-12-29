@@ -157,7 +157,7 @@ enum BrowserPageFeature {
         let scheme: ColorScheme = AppHost.system.dark ? .dark : .light
         let active = model.theme(for: model.activeSpaceId, system: scheme)
         let tint: SpaceTheme? = ref.isPrivate ? .privateBrowsing : (model.phone.settings.tintBrowserChrome && ref.isSynced ? active : nil)
-        var computer = "your computer"
+        var computer = L("your computer")
         if case .synced(let id) = ref, let tab = model.directory.tab(id: id), let space = model.directory.space(id: tab.spaceId) {
             computer = model.directory.place(of: space).subject
         }
@@ -170,7 +170,7 @@ enum BrowserPageFeature {
             blocked: page.blockedHostLocalURL?.absoluteString, computer: computer, error: page.lastError, zoom: page.zoom,
             desktop: page.desktopSite, isFavorite: page.url.map { model.phone.isFavorite($0.absoluteString) } ?? false,
             hasPrevious: model.neighbor(by: -1) != nil, hasNext: model.neighbor(by: 1) != nil, tint: tint.map(ThemeState.init),
-            accent: ThemeState(active).accent, tabsLabel: "Spaces and tabs, \(count) \(count == 1 ? "tab" : "tabs")",
+            accent: ThemeState(active).accent, tabsLabel: LN(count, "Spaces and tabs, {count} tab", "Spaces and tabs, {count} tabs"),
             padLayout: model.padLayout)
     }
 

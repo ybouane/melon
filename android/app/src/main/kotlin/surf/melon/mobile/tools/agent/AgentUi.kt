@@ -270,7 +270,7 @@ fun relativeTime(ms: Double): String {
         else -> seconds / (365 * day) to RelativeUnit.YEARS
     }
     val format = RelativeDateTimeFormatter.getInstance(
-        ULocale.getDefault(), null, RelativeDateTimeFormatter.Style.SHORT, DisplayContext.CAPITALIZATION_NONE,
+        ULocale.forLanguageTag(surf.melon.mobile.core.L10n.language), null, RelativeDateTimeFormatter.Style.SHORT, DisplayContext.CAPITALIZATION_NONE,
     )
     return format.format(count.toDouble(), RelativeDateTimeFormatter.Direction.LAST, unit)
 }

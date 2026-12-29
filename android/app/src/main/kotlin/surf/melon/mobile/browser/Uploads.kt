@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.settings.Permissions
 import surf.melon.mobile.ui.ModalBottomSheet
+import surf.melon.mobile.core.tr
 
 /** A page's file field, offered the ways iOS offers it: the photo library, the camera, or a file. */
 object Uploads {
@@ -129,10 +130,10 @@ fun UploadMenu() {
     val request = Uploads.choice ?: return
     ModalBottomSheet(onDismissRequest = Uploads::cancel) {
         Column(Modifier.navigationBarsPadding()) {
-            UploadRow(Icons.Outlined.PhotoLibrary, "Photo Library") { Uploads.photos(request) }
-            if (request.images) UploadRow(Icons.Outlined.PhotoCamera, "Take Photo") { Uploads.camera(video = false) }
-            if (request.videos) UploadRow(Icons.Outlined.Videocam, "Take Video") { Uploads.camera(video = true) }
-            UploadRow(Icons.Outlined.FolderOpen, "Choose File") { Uploads.files(request) }
+            UploadRow(Icons.Outlined.PhotoLibrary, tr("Photo Library")) { Uploads.photos(request) }
+            if (request.images) UploadRow(Icons.Outlined.PhotoCamera, tr("Take Photo")) { Uploads.camera(video = false) }
+            if (request.videos) UploadRow(Icons.Outlined.Videocam, tr("Take Video")) { Uploads.camera(video = true) }
+            UploadRow(Icons.Outlined.FolderOpen, tr("Choose File")) { Uploads.files(request) }
         }
     }
 }

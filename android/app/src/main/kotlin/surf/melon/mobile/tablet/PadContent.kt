@@ -96,6 +96,9 @@ import surf.melon.mobile.ui.accentColor
 import surf.melon.mobile.ui.backdropSource
 import surf.melon.mobile.ui.ink
 import surf.melon.mobile.ui.rememberBackdrop
+import surf.melon.mobile.core.tr
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 
 private val Card = RoundedCornerShape(14.dp)
 
@@ -152,6 +155,8 @@ private fun SplitPanes(app: AppState, theme: ThemeState, fraction: Float, resize
     val share = if (left) fraction else 1 - fraction
     val current by rememberUpdatedState(fraction)
     val focusedLeft by rememberUpdatedState(left)
+    // Right to left, the panes are mirrored and so is what dragging between them does.
+    val direction by rememberUpdatedState(if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1)
     Row(Modifier.fillMaxSize().onSizeChanged { span = maxOf(1, it.width) }) {
         Pane(app, theme, if (left) app.route else app.padOther, focused = left, Modifier.weight(share).fillMaxHeight())
         Box(
@@ -161,17 +166,17 @@ private fun SplitPanes(app: AppState, theme: ThemeState, fraction: Float, resize
                     var moved = 0f
                     detectHorizontalDragGestures(onDragStart = { start = current; moved = 0f }) { change, amount ->
                         change.consume()
-                        moved += amount
+                        moved += amount * direction
                         val usable = maxOf(1f, span - 12.dp.toPx())
                         resize((start + moved / usable * (if (focusedLeft) 1 else -1)).coerceIn(0.25f, 0.75f))
                     }
                 }
                 .pointerInput(Unit) { detectTapGestures(onDoubleTap = { resize(0.5f) }) }
                 .semantics {
-                    contentDescription = "Resize panes"
+                    contentDescription = tr("Resize panes")
                     customActions = listOf(
-                        CustomAccessibilityAction("Grow the focused pane") { resize((current + 0.05f).coerceAtMost(0.75f)); true },
-                        CustomAccessibilityAction("Shrink the focused pane") { resize((current - 0.05f).coerceAtLeast(0.25f)); true },
+                        CustomAccessibilityAction(tr("Grow the focused pane")) { resize((current + 0.05f).coerceAtMost(0.75f)); true },
+                        CustomAccessibilityAction(tr("Shrink the focused pane")) { resize((current - 0.05f).coerceAtLeast(0.25f)); true },
                     )
                 },
             Alignment.Center,
@@ -206,7 +211,7 @@ private fun Pane(app: AppState, theme: ThemeState, route: RouteState?, focused: 
                     Box(
                         Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { Melon.send("pad.focusOther") } }
                             .semantics {
-                                contentDescription = "Focus this pane"
+                                contentDescription = tr("Focus this pane")
                                 onClick { Melon.send("pad.focusOther"); true }
                             },
                     )
@@ -226,7 +231,7 @@ private fun Pane(app: AppState, theme: ThemeState, route: RouteState?, focused: 
 
 @Composable
 private fun EmptyPane() {
-    StateView("rectangle.dashed", "Empty pane", "Tap this pane, then choose a tab in the sidebar or search.")
+    StateView("rectangle.dashed", tr("Empty pane"), tr("Tap this pane, then choose a tab in the sidebar or search."))
 }
 
 @Composable
@@ -234,9 +239,9 @@ private fun PaneHeader(app: AppState, route: RouteState?, focused: Boolean) {
     var menu by remember(route?.ref, route?.tabId) { mutableStateOf(false) }
     val title = when (route?.kind) {
         "web" -> route.ref?.let { Melon.topic<String>("pad.title", params("kind" to it.kind, "id" to it.id)) }.orEmpty()
-        "tool" -> route.title ?: "Tab"
-        "notes" -> "Notes"
-        else -> "New Tab"
+        "tool" -> route.title ?: tr("Tab")
+        "notes" -> tr("Notes")
+        else -> tr("New Tab")
     }
     val colors = MaterialTheme.colorScheme
     Box {
@@ -252,7 +257,7 @@ private fun PaneHeader(app: AppState, route: RouteState?, focused: Boolean) {
             )
             Box(
                 Modifier.size(28.dp, 24.dp).clip(RoundedCornerShape(8.dp)).clickable { Melon.send("pad.closeSplit") }
-                    .semantics { contentDescription = "Close split view" },
+                    .semantics { contentDescription = tr("Close split view") },
                 Alignment.Center,
             ) { Icon(Icons.Outlined.Close, null, Modifier.size(15.dp), tint = colors.onSurfaceVariant) }
         }
@@ -300,31 +305,31 @@ private fun PadToolbar(app: AppState, theme: ThemeState, options: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (!app.padSidebarVisible) {
-                PadButton(PadIcons.sidebar, "Show sidebar", muted, flip = true) { Melon.send("app.drawer", params("on" to true)) }
+                PadButton(PadIcons.sidebar, tr("Show sidebar"), muted, flip = true) { Melon.send("app.drawer", params("on" to true)) }
             }
             if (page != null) {
-                PadButton(PadIcons.back, "Back", muted, enabled = page.canGoBack) { page.send("web.back") }
-                PadButton(PadIcons.forward, "Forward", muted, enabled = page.canGoForward) { page.send("web.forward") }
-                PadButton(if (page.isLoading) PadIcons.stop else PadIcons.reload, if (page.isLoading) "Stop" else "Reload", muted) {
+                PadButton(PadIcons.back, tr("Back"), muted, enabled = page.canGoBack) { page.send("web.back") }
+                PadButton(PadIcons.forward, tr("Forward"), muted, enabled = page.canGoForward) { page.send("web.forward") }
+                PadButton(if (page.isLoading) PadIcons.stop else PadIcons.reload, if (page.isLoading) tr("Stop") else tr("Reload"), muted) {
                     page.send(if (page.isLoading) "web.stop" else "web.reload")
                 }
             }
             // Only a web page has an address; a tool (terminal, agent, editor…) or Notes shows its name, as on the Mac.
             Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                 when (route?.kind) {
-                    "tool" -> ToolName(route.title ?: "Tool")
+                    "tool" -> ToolName(route.title ?: tr("Tool"))
                     "notes" -> ToolName("Notes")
                     else -> AddressPlate(theme, page) { Melon.send("pad.search", params("newTab" to (page == null))) }
                 }
             }
             if (page != null && page.url != null) {
-                PadButton(PadIcons.share, "Share", muted) { shareLink(context, page) }
-                PadButton(PadIcons.options, "Page options", muted, onClick = options)
+                PadButton(PadIcons.share, tr("Share"), muted) { shareLink(context, page) }
+                PadButton(PadIcons.options, tr("Page options"), muted, onClick = options)
             }
-            PadButton(if (app.padSplitOn) PadIcons.splitOn else PadIcons.split, if (app.padSplitOn) "Close split view" else "Split view", muted) {
+            PadButton(if (app.padSplitOn) PadIcons.splitOn else PadIcons.split, if (app.padSplitOn) tr("Close split view") else tr("Split view"), muted) {
                 Melon.send("pad.split")
             }
-            PadButton(PadIcons.add, "New tab", muted) { Melon.send("app.newTab") }
+            PadButton(PadIcons.add, tr("New tab"), muted) { Melon.send("app.newTab") }
         }
     }
 }
@@ -347,14 +352,14 @@ private fun AddressPlate(theme: ThemeState, page: PageState?, onClick: () -> Uni
     Row(
         Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(10.dp)).background(ink.copy(alpha = 0.10f))
             .drawBehind { if (loading) drawRect(accent.copy(alpha = 0.3f), size = Size(size.width * progress, size.height)) }
-            .clickable(onClickLabel = "Search or enter an address", onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "Address, ${host.ifEmpty { "empty" }}" },
+            .clickable(onClickLabel = tr("Search or enter an address"), onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = tr("Address, {value}", "value" to host.ifEmpty { tr("empty") }) },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         if (page?.isPrivate == true) Icon(Icons.Outlined.VisibilityOff, null, Modifier.size(14.dp))
         else if (page?.secure == true) Icon(Icons.Outlined.Lock, null, Modifier.size(12.dp), tint = LocalMuted.current)
         Text(
-            host.ifEmpty { "Search or enter address" }, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            host.ifEmpty { tr("Search or enter address") }, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1,
             softWrap = false, overflow = addressOverflow(page?.url, whole = page?.blocked != null), color = if (host.isEmpty()) LocalMuted.current else LocalInk.current,
         )
     }

@@ -34,6 +34,7 @@ import okhttp3.Request
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.core.tr
 
 /** The files the app's own providers hand to other apps (downloads on Android 9, camera captures). */
 class BrowserFileProvider : FileProvider()
@@ -77,11 +78,11 @@ object Downloads {
             ?: plain ?: asked?.takeIf { it.isNotBlank() }
         val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
         val name = named ?: if (url.startsWith("data:") || url.startsWith("blob:")) {
-            "Download" + extension?.let { ".$it" }.orEmpty()
+            tr("Download") + extension?.let { ".$it" }.orEmpty()
         } else {
             URLUtil.guessFileName(url, disposition, mime.ifEmpty { null })
         }
-        return name.replace('/', '-').replace('\\', '-').trim().trimStart('.').ifEmpty { "Download" }.take(150)
+        return name.replace('/', '-').replace('\\', '-').trim().trimStart('.').ifEmpty { tr("Download") }.take(150)
     }
 
     fun start(p: JsonObject) {
@@ -105,7 +106,7 @@ object Downloads {
     }
 
     private fun fetchBlob(id: String, url: String, path: String) {
-        val page = blobPages.remove(url)?.let { WebPages.pages[it] } ?: return done(id, IOException("The page is gone."))
+        val page = blobPages.remove(url)?.let { WebPages.pages[it] } ?: return done(id, IOException(tr("The page is gone.")))
         blobTargets[id] = path
         page.webView.evaluateJavascript(
             """
@@ -127,7 +128,7 @@ object Downloads {
     /** A blob's bytes, sent back by the page. */
     fun blob(id: String, data: String?) {
         val path = blobTargets.remove(id) ?: return
-        if (data == null) return done(id, IOException("Couldn’t read the file from the page."))
+        if (data == null) return done(id, IOException(tr("Couldn’t read the file from the page.")))
         Host.scope.launch {
             done(id, runCatching { withContext(Dispatchers.IO) { File(path).writeBytes(decodeData(data)) } }.exceptionOrNull())
         }
@@ -160,7 +161,7 @@ object Downloads {
             val error = runCatching {
                 withContext(Dispatchers.IO) {
                     call.execute().use { response ->
-                        if (!response.isSuccessful) throw IOException("The server answered ${response.code}.")
+                        if (!response.isSuccessful) throw IOException(tr("The server answered {code}.", "code" to response.code))
                         val body = response.body
                         val expected = body.contentLength()
                         var received = 0L
@@ -192,7 +193,7 @@ object Downloads {
     }
 
     private fun done(id: String, error: Throwable?) =
-        Melon.send("download.done", params("id" to id, "error" to error?.let { it.message ?: "Download failed" }, "cancelled" to false))
+        Melon.send("download.done", params("id" to id, "error" to error?.let { it.message ?: tr("Download failed") }, "cancelled" to false))
 
     fun stop(id: String) {
         calls.remove(id)?.cancel()
@@ -203,7 +204,7 @@ object Downloads {
 
     /** Moves a complete file into the Downloads folder: where it is now, and under what name. */
     suspend fun publish(p: JsonObject): JsonElement = withContext(Dispatchers.IO) {
-        val staged = File(p.str("path") ?: throw IOException("No file"))
+        val staged = File(p.str("path") ?: throw IOException(tr("No file")))
         val name = p.str("name") ?: staged.name
         val mime = p.str("mimeType")?.takeIf { it.isNotEmpty() && it != "application/octet-stream" }
             ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
@@ -215,7 +216,7 @@ object Downloads {
                 put(MediaStore.Downloads.MIME_TYPE, mime)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Couldn’t save the file.")
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException(tr("Couldn’t save the file."))
             try {
                 resolver.openOutputStream(uri)!!.use { out -> staged.inputStream().use { it.copyTo(out) } }
                 resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
@@ -231,7 +232,7 @@ object Downloads {
             params("path" to uri.toString(), "name" to kept)
         } else {
             // Android 9 needs a storage permission for the shared folder: the app's own Downloads folder instead.
-            val folder = Host.context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: throw IOException("No storage")
+            val folder = Host.context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: throw IOException(tr("No storage"))
             var target = File(folder, name)
             var n = 2
             while (target.exists()) {
@@ -270,7 +271,7 @@ object Downloads {
         try {
             activity.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
-            PageDialog.alert(name, "No app on this phone opens this kind of file.")
+            PageDialog.alert(name, tr("No app on this phone opens this kind of file."))
         }
     }
 

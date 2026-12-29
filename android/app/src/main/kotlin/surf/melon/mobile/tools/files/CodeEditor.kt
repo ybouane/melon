@@ -42,6 +42,7 @@ import kotlinx.serialization.Serializable
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.core.tr
 
 // The code editor: an EditText with a line-number gutter and the iPhone's syntax colors (Swift tokenizes what is on
 // screen). The view keeps the text; nothing copies a big file on each keystroke.
@@ -129,13 +130,16 @@ class CodeEditText(context: Context, private val state: EditorState) : EditText(
     })
 
     init {
+        // Code reads left to right in every language.
+        layoutDirection = LAYOUT_DIRECTION_LTR
+        textDirection = TEXT_DIRECTION_LTR
         background = null
         gravity = Gravity.TOP or Gravity.START
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         isVerticalScrollBarEnabled = true
         imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
-        contentDescription = "File text"
+        contentDescription = tr("File text")
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
             override fun afterTextChanged(s: Editable) {}

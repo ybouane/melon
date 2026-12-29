@@ -2,6 +2,7 @@ package surf.melon.mobile
 
 import android.content.Intent
 import android.content.res.Configuration
+import android.content.Context
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
@@ -16,6 +17,8 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import surf.melon.mobile.app.Root
 import surf.melon.mobile.browser.WebPages
 import surf.melon.mobile.core.Host
+import surf.melon.mobile.core.L10n
+import surf.melon.mobile.core.Language
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.Native
 import surf.melon.mobile.core.params
@@ -26,8 +29,15 @@ import surf.melon.mobile.ui.MelonTheme
 
 /** The one activity. FragmentActivity because the biometric prompt needs one. */
 class MainActivity : FragmentActivity() {
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(Language.wrap(base))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Before anything shows a word. Swift reads the same catalog, at start or when the language changes.
+        val languageChanged = Language.load(this)
+        if (started && languageChanged) {
+            Melon.send("app.language", params("language" to L10n.language, "catalog" to Language.catalog(this, L10n.language).orEmpty()))
+        }
         enableEdgeToEdge()
         Host.activity = this
         if (!started) {
@@ -49,6 +59,7 @@ class MainActivity : FragmentActivity() {
             params(
                 "filesDir" to filesDir.absolutePath, "cacheDir" to cacheDir.absolutePath, "env" to env,
                 "tablet" to isTabletDevice(this), "dark" to dark(resources.configuration),
+                "language" to L10n.language, "catalog" to Language.catalog(this, L10n.language).orEmpty(),
             ).toString(),
         )
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

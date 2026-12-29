@@ -88,12 +88,12 @@ struct NoteScreen: View {
         Menu {
             Section {
                 Button(L("Change Icon"), systemImage: "face.smiling") { pickingIcon = true }
-                Button(L(L("Move…")), systemImage: "folder") { commitTitle(); moving = true }
+                Button(L("Move…"), systemImage: "folder") { commitTitle(); moving = true }
             }
             Section {
                 Button(L("Copy as Markdown"), systemImage: "doc.on.doc") { UIPasteboard.general.string = model.notes.markdownExport(node, title: title) }
                 ShareLink(item: model.notes.markdownExport(node, title: title), subject: Text(node.shownTitle)) {
-                    Label(L(L("Share…")), systemImage: "square.and.arrow.up")
+                    Label(L("Share…"), systemImage: "square.and.arrow.up")
                 }
             }
             Section {

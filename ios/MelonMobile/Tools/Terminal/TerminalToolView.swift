@@ -82,10 +82,10 @@ struct TerminalToolView: View {
     @ViewBuilder private var overlay: some View {
         switch controller.phase {
         case .attaching:
-            ProgressView(L(L("Attaching…")))
+            ProgressView(L("Attaching…"))
         case .reconnecting:
             VStack {
-                Label(L(L("Reconnecting…")), systemImage: "arrow.triangle.2.circlepath")
+                Label(L("Reconnecting…"), systemImage: "arrow.triangle.2.circlepath")
                     .font(.footnote.weight(.medium))
                     .padding(.horizontal, 14).frame(height: 34)
                     .glassEffect(.regular, in: .capsule)

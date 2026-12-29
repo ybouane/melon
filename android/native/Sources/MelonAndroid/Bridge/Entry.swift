@@ -10,6 +10,9 @@ nonisolated struct StartOptions: Decodable {
     var env: [String: String]
     var tablet: Bool
     var dark: Bool
+    /// The app's language and its catalog (Kotlin reads it from the assets).
+    var language: String
+    var catalog: String
 }
 
 @_cdecl("melon_start") public nonisolated func melonStart(_ json: UnsafePointer<CChar>) {
@@ -21,6 +24,7 @@ nonisolated struct StartOptions: Decodable {
     setenv("TMPDIR", options.cacheDir, 1)
     setenv("MELON_MOBILE_HOME", options.filesDir + "/MelonKit", 1)
     for (key, value) in options.env where key.hasPrefix("MELON_") { setenv(key, value, 1) }
+    L10n.load(language: options.language, data: Data(options.catalog.utf8))
     MelonPlatform.socketOpener = { try await HostSocket.open(url: $0, subprotocols: $1, timeout: $2) }
     melon_install_main_loop()
     DefaultsStore.install()

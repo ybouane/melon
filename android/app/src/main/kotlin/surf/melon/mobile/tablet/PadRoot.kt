@@ -62,6 +62,9 @@ import surf.melon.mobile.ui.LocalBackdrop
 import surf.melon.mobile.ui.SpaceBackground
 import surf.melon.mobile.ui.backdropSource
 import surf.melon.mobile.ui.rememberBackdrop
+import surf.melon.mobile.core.tr
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 
 /** The tablet layout is on: the sidebar is the Spaces list, so tools carry no Spaces button. */
 val LocalPadLayout = staticCompositionLocalOf { false }
@@ -119,13 +122,14 @@ fun PadRoot(app: AppState) {
             val pinned = app.padSidebarVisible && !floating
             val overlay = app.padPeek || (floating && app.padSidebarVisible)
             val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
             // What the floating sidebar looks through to.
             val behind = rememberBackdrop()
             val hidden by rememberUpdatedState(!app.padSidebarVisible && !app.padPeek)
             Box(Modifier.fillMaxSize().backdropSource(behind)) {
             Crossfade(theme, animationSpec = tween(300), label = "space") { SpaceBackground(it, Modifier.fillMaxSize()) }
-            Row(Modifier.fillMaxSize().edgeSwipe { hidden }.windowInsetsPadding(insets)) {
+            Row(Modifier.fillMaxSize().edgeSwipe(rtl) { hidden }.windowInsetsPadding(insets)) {
                 AnimatedVisibility(
                     pinned,
                     enter = if (settled) expandHorizontally(spring(dampingRatio = 0.88f, stiffness = 224f), Alignment.End) + fadeIn() else EnterTransition.None,
@@ -146,15 +150,15 @@ fun PadRoot(app: AppState) {
                     Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.16f))
                         .pointerInput(Unit) { detectTapGestures { Melon.send("pad.dismissSidebar") } }
                         .semantics {
-                            contentDescription = "Close sidebar"
+                            contentDescription = tr("Close sidebar")
                             onClick { Melon.send("pad.dismissSidebar"); true }
                         },
                 )
             }
             AnimatedVisibility(
                 overlay,
-                enter = slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 224f, visibilityThreshold = IntOffset(1, 1))) { -it },
-                exit = slideOutHorizontally(spring(dampingRatio = 0.95f, stiffness = 260f, visibilityThreshold = IntOffset(1, 1))) { -it },
+                enter = slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 224f, visibilityThreshold = IntOffset(1, 1))) { if (rtl) it else -it },
+                exit = slideOutHorizontally(spring(dampingRatio = 0.95f, stiffness = 260f, visibilityThreshold = IntOffset(1, 1))) { if (rtl) it else -it },
             ) {
                 CompositionLocalProvider(LocalBackdrop provides behind) { PadSidebar(
                     app, theme,
@@ -171,10 +175,12 @@ fun PadRoot(app: AppState) {
  * A swipe in from near the left edge brings the sidebar back, as a popover over the page (pin it from its own button to
  * keep it). The system's back gesture keeps the very edge when gesture navigation is on.
  */
-private fun Modifier.edgeSwipe(enabled: () -> Boolean): Modifier = pointerInput(Unit) {
+private fun Modifier.edgeSwipe(rtl: Boolean, enabled: () -> Boolean): Modifier = pointerInput(rtl) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        if (!enabled() || down.position.x > 56.dp.toPx()) return@awaitEachGesture
+        // From the sidebar's side: the left, or the right in a right to left language.
+        val inward = if (rtl) -1 else 1
+        if (!enabled() || (if (rtl) size.width - down.position.x else down.position.x) > 56.dp.toPx()) return@awaitEachGesture
         var taken = false
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -183,7 +189,8 @@ private fun Modifier.edgeSwipe(enabled: () -> Boolean): Modifier = pointerInput(
                 if (taken) change.consume()
                 break
             }
-            val moved = change.position - down.position
+            val delta = change.position - down.position
+            val moved = delta.copy(x = delta.x * inward)
             if (!taken && abs(moved.y) > viewConfiguration.touchSlop && abs(moved.y) > moved.x) break
             if (!taken && moved.x > viewConfiguration.touchSlop && abs(moved.y) < moved.x) taken = true
             if (taken) {

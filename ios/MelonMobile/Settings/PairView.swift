@@ -35,7 +35,7 @@ struct PairView: View {
                 }
                 .padding(.bottom, 24)
             case .connecting:
-                StateView(symbol: "lock.shield", title: L(L("Connecting…")), message: L("Checking {serverName}'s identity.", ["serverName": serverName ?? L("the server")]), progress: true)
+                StateView(symbol: "lock.shield", title: L("Connecting…"), message: L("Checking {serverName}'s identity.", ["serverName": serverName ?? L("the server")]), progress: true)
             case .waiting(let words, let fingerprint, let expiresAt):
                 PairingWaitView(serverName: serverName, words: words, fingerprint: fingerprint, expiresAt: expiresAt) { pairing.cancel() }
             case .paired(let name):
@@ -142,7 +142,7 @@ struct PairingWaitView: View {
             VStack(spacing: 8) {
                 Text(L("Waiting for Approval"))
                     .font(.title2.weight(.semibold))
-                Text(L("Approve this phone in Melon on another device that already has access{value}.", ["value": serverName.map { " to \($0)" } ?? ""]))
+                Text(serverName.map { L("Approve this phone in Melon on another device that already has access to {name}.", ["name": $0]) } ?? L("Approve this phone in Melon on another device that already has access."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

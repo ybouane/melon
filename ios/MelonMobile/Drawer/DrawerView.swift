@@ -503,7 +503,7 @@ struct SpaceMenu: View {
                     Button(L("Space Settings…"), systemImage: "slider.horizontal.3") { model.sheet = .spaceSettings(spaceId) }
                 }
                 signInItem
-                Button(L(L("Settings…")), systemImage: "gearshape") { model.sheet = .settings }
+                Button(L("Settings…"), systemImage: "gearshape") { model.sheet = .settings }
             }
         } label: {
             Image(systemName: "ellipsis")

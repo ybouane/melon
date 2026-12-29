@@ -54,6 +54,7 @@ import kotlinx.coroutines.launch
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.OutlinedTextField
+import surf.melon.mobile.core.tr
 
 /** `RouteText.symbol`'s SF Symbols. */
 private fun routeIcon(symbol: String): ImageVector = when (symbol) {
@@ -74,37 +75,37 @@ internal fun ServerDetailView(serverId: String) {
     val pages = LocalPages.current
     var confirmForget by remember { mutableStateOf(false) }
 
-    FormPage(server?.name ?: "Server") {
+    FormPage(server?.name ?: tr("Server")) {
         if (server == null) return@FormPage
         if (!server.exists) {
             Column(Modifier.fillMaxWidth().padding(top = 80.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Outlined.DesktopWindows, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Server Forgotten", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(tr("Server Forgotten"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             return@FormPage
         }
         if (server.keyChanged) {
             NoticeCard(
-                Icons.Filled.GppMaybe, warningOrange, "Server Identity Changed",
-                "${server.name} answered with a different identity key than the one this phone paired with. The server may have been reinstalled, or something may be impersonating it. Melon stopped connecting to it. Check the server, then pair again with a new code.",
+                Icons.Filled.GppMaybe, warningOrange, tr("Server Identity Changed"),
+                tr("{name} answered with a different identity key than the one this phone paired with. The server may have been reinstalled, or something may be impersonating it. Melon stopped connecting to it. Check the server, then pair again with a new code.", "name" to server.name),
                 Modifier.testTag("key-changed-warning"),
             )
         } else if (server.needsPairing) {
             NoticeCard(
-                Icons.Outlined.QrCodeScanner, MaterialTheme.colorScheme.primary, "Pair Again",
-                "${server.name} was paired by an older version of Melon. Create a new pairing code on it and scan it with this phone.",
+                Icons.Outlined.QrCodeScanner, MaterialTheme.colorScheme.primary, tr("Pair Again"),
+                tr("{name} was paired by an older version of Melon. Create a new pairing code on it and scan it with this phone.", "name" to server.name),
             )
         }
         Section {
-            server.status?.let { status -> FormRow("Status", longTrailing = true, trailing = { ConnectionStatusLabel(status) }) }
+            server.status?.let { status -> FormRow(tr("Status"), longTrailing = true, trailing = { ConnectionStatusLabel(status) }) }
             server.routeSummary?.let { route ->
-                FormRow("Route", tag = "server-active-route", below = {
+                FormRow(tr("Route"), tag = "server-active-route", below = {
                     Text(route, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 })
             }
             server.fingerprint?.let { fingerprint ->
-                FormRow("Identity", below = {
+                FormRow(tr("Identity"), below = {
                     SelectionContainer {
                         Text(fingerprint, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -115,8 +116,8 @@ internal fun ServerDetailView(serverId: String) {
         }
         if (server.routes.isNotEmpty()) {
             Section(
-                "Routes",
-                "The phone uses the best route that answers and moves to a better one when it becomes reachable, such as when you get home. Every route is end-to-end encrypted and checked against the server's identity.",
+                tr("Routes"),
+                tr("The phone uses the best route that answers and moves to a better one when it becomes reachable, such as when you get home. Every route is end-to-end encrypted and checked against the server's identity."),
             ) {
                 for (route in server.routes) Divided {
                     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -141,28 +142,28 @@ internal fun ServerDetailView(serverId: String) {
                 }
             }
         } else if (server.addresses.isNotEmpty()) {
-            Section("Addresses") {
+            Section(tr("Addresses")) {
                 for (address in server.addresses) FormRow(address.url, subtitle = address.source, icon = routeIcon(address.symbol),
                     iconTint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         val pairAgain = server.keyChanged || server.needsPairing
-        Section(footer = if (pairAgain) null else "If the server moved (a new network, a new tunnel), scan its pairing code again or paste its address. This doesn't pair the phone again.") {
+        Section(footer = if (pairAgain) null else tr("If the server moved (a new network, a new tunnel), scan its pairing code again or paste its address. This doesn't pair the phone again.")) {
             if (pairAgain) {
-                ActionRow("Pair Again", icon = Icons.Outlined.QrCodeScanner, chevron = true) { pages.push(Page("pair") { PairView(null, embedded = true) }) }
+                ActionRow(tr("Pair Again"), icon = Icons.Outlined.QrCodeScanner, chevron = true) { pages.push(Page("pair") { PairView(null, embedded = true) }) }
             } else {
-                ActionRow("Update Server Address", icon = Icons.Outlined.Sync, tag = "server-update-address", chevron = true) {
+                ActionRow(tr("Update Server Address"), icon = Icons.Outlined.Sync, tag = "server-update-address", chevron = true) {
                     pages.push(Page("address") { UpdateAddressView(serverId, server.name) })
                 }
-                ActionRow("Reconnect", icon = Icons.Outlined.Refresh, tag = "server-reconnect") { Melon.send("server.reconnect") }
+                ActionRow(tr("Reconnect"), icon = Icons.Outlined.Refresh, tag = "server-reconnect") { Melon.send("server.reconnect") }
             }
         }
-        Section(footer = "This phone stays authorized on the server until it is removed there.") {
-            ActionRow("Forget Server", danger = true, tag = "server-forget") { confirmForget = true }
+        Section(footer = tr("This phone stays authorized on the server until it is removed there.")) {
+            ActionRow(tr("Forget Server"), danger = true, tag = "server-forget") { confirmForget = true }
         }
     }
     if (confirmForget) {
-        ConfirmDialog("Forget ${server?.name ?: "this server"}?", "Its Spaces stop opening on this phone until you pair again.", "Forget",
+        ConfirmDialog(tr("Forget {value}?", "value" to (server?.name ?: tr("this server"))), tr("Its Spaces stop opening on this phone until you pair again."), tr("Forget"),
             { confirmForget = false }) {
             Melon.send("server.forget", params("id" to serverId))
             pages.pop()
@@ -206,12 +207,12 @@ private fun UpdateAddressView(serverId: String, serverName: String) {
         }
     }
 
-    FormPage("Server Address") {
+    FormPage(tr("Server Address")) {
         Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (scanning) {
                 QrScanner(
                     Modifier.padding(horizontal = 4.dp).fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(28.dp)),
-                    denied = { scanning = false; cameraError = "Allow camera access in Settings to scan, or paste the address." },
+                    denied = { scanning = false; cameraError = tr("Allow camera access in Settings to scan, or paste the address.") },
                 ) { code ->
                     scope.launch {
                         if (Melon.call<Boolean>("pair.looksLikeLink", params("text" to code))) {
@@ -223,11 +224,11 @@ private fun UpdateAddressView(serverId: String, serverName: String) {
                 }
             }
             Text(
-                "Paste the server's pairing link or its address (wss://…). The phone keeps its pairing; only the way to reach $serverName changes.",
+                tr("Paste the server's pairing link or its address (wss://…). The phone keeps its pairing; only the way to reach {serverName} changes.", "serverName" to serverName),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
             )
             OutlinedTextField(
-                text, { text = it }, Modifier.fillMaxWidth().testTag("server-address-field"), placeholder = { Text("melon://pair… or wss://…") },
+                text, { text = it }, Modifier.fillMaxWidth().testTag("server-address-field"), placeholder = { Text(tr("melon://pair… or wss://…")) },
                 singleLine = true, keyboardOptions = urlKeyboard, keyboardActions = KeyboardActions(onGo = { save(text) }),
                 shape = RoundedCornerShape(50),
             )
@@ -235,10 +236,10 @@ private fun UpdateAddressView(serverId: String, serverName: String) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilledTonalButton({ cameraError = null; scanning = !scanning }) {
                     Icon(Icons.Outlined.QrCodeScanner, null, Modifier.padding(end = 6.dp).size(18.dp))
-                    Text(if (scanning) "Stop Scanning" else "Scan Code")
+                    Text(if (scanning) tr("Stop Scanning") else tr("Scan Code"))
                 }
                 Button({ save(text) }, enabled = text.isNotBlank() && !work.busy) {
-                    if (work.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Update")
+                    if (work.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Update"))
                 }
             }
         }

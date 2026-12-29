@@ -49,6 +49,7 @@ import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.settings.LocalNetwork
 import surf.melon.mobile.ui.drawnOnce
+import surf.melon.mobile.core.tr
 
 /** What Swift's WebPage sends with a command (Platform/WebPage.swift). */
 @Serializable
@@ -85,7 +86,7 @@ object WebPages {
         // Without separate profiles a private tab would share cookies and history with the rest.
         if (command.profile.startsWith("private-") && !profilesSupported) {
             Host.scope.launch {
-                PageDialog.alert("Private Browsing Isn't Available", "Update Android System WebView to use private tabs.")
+                PageDialog.alert(tr("Private Browsing Isn't Available"), tr("Update Android System WebView to use private tabs."))
             }
             return null
         }
@@ -604,12 +605,12 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
         }
 
         override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-            pageDialog(url, message, cancel = "Cancel", result = result) { result.confirm() }
+            pageDialog(url, message, cancel = tr("Cancel"), result = result) { result.confirm() }
             return true
         }
 
         override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult): Boolean {
-            pageDialog(url, message, cancel = "Cancel", text = defaultValue.orEmpty(), result = result) { result.confirm(it) }
+            pageDialog(url, message, cancel = tr("Cancel"), text = defaultValue.orEmpty(), result = result) { result.confirm(it) }
             return true
         }
 

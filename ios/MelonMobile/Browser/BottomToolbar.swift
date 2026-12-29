@@ -149,7 +149,7 @@ struct BottomToolbar: View {
         .glassEffect(.regular.tint(tint).interactive(), in: .capsule)
         .glassEffectID("address", in: glass)
         .simultaneousGesture(swipe)
-        .accessibilityLabel(L("Address, {value}", ["value": page.displayHost.isEmpty ? "empty" : page.displayHost]))
+        .accessibilityLabel(L("Address, {value}", ["value": page.displayHost.isEmpty ? L("empty") : page.displayHost]))
         .accessibilityHint(L("Double-tap to search or enter an address. Swipe left or right to switch tabs."))
         .accessibilityAction(named: "Next tab") { model.switchTab(by: 1) }
         .accessibilityAction(named: "Previous tab") { model.switchTab(by: -1) }
@@ -300,7 +300,7 @@ struct MiniAddressBar: View {
         .padding(.top, 2)
         .padding(.bottom, 6)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel(L("Address, {value}", ["value": page.displayHost.isEmpty ? "empty" : page.displayHost]))
+        .accessibilityLabel(L("Address, {value}", ["value": page.displayHost.isEmpty ? L("empty") : page.displayHost]))
         .accessibilityHint(L("Shows the toolbar"))
     }
 }

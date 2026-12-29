@@ -67,6 +67,7 @@ import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.core.tr
 
 @Serializable private data class ReaderBlock(val type: String, val text: String, val level: Int? = null, val alt: String? = null)
 @Serializable private data class Article(val title: String, val byline: String? = null, val site: String? = null, val blocks: List<ReaderBlock>)
@@ -98,14 +99,14 @@ fun ReaderSheet(app: AppState) {
         prefs.edit().putFloat("fontScale", scale).apply()
     }
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        SheetTitle(loaded?.article?.site ?: "Reader") {
+        SheetTitle(loaded?.article?.site ?: tr("Reader")) {
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.FormatSize, "Text options") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.FormatSize, tr("Text options")) }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Larger Text") }, leadingIcon = { Icon(Icons.Outlined.TextIncrease, null) }, onClick = { resize(0.1f) })
-                    DropdownMenuItem(text = { Text("Smaller Text") }, leadingIcon = { Icon(Icons.Outlined.TextDecrease, null) }, onClick = { resize(-0.1f) })
+                    DropdownMenuItem(text = { Text(tr("Larger Text")) }, leadingIcon = { Icon(Icons.Outlined.TextIncrease, null) }, onClick = { resize(0.1f) })
+                    DropdownMenuItem(text = { Text(tr("Smaller Text")) }, leadingIcon = { Icon(Icons.Outlined.TextDecrease, null) }, onClick = { resize(-0.1f) })
                     DropdownMenuItem(
-                        text = { Text("Serif") },
+                        text = { Text(tr("Serif")) },
                         leadingIcon = { if (serif) Icon(Icons.Outlined.Check, "On") },
                         onClick = {
                             serif = !serif
@@ -123,8 +124,8 @@ fun ReaderSheet(app: AppState) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Icon(Icons.Outlined.Description, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Reader Unavailable", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("Melon couldn't find an article on this page.", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                Text(tr("Reader Unavailable"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(tr("Melon couldn't find an article on this page."), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }
             else -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
                 ArticleText(article, scale, if (serif) FontFamily.Serif else FontFamily.Default)
@@ -173,7 +174,7 @@ private fun ArticleText(article: Article, scale: Float, family: FontFamily) {
                     ) {
                         Text(block.text, Modifier.padding(12.dp), fontFamily = FontFamily.Monospace, fontSize = (14 * scale).sp)
                     }
-                    "image" -> ArticleImage(block.text, block.alt?.ifEmpty { null } ?: "Image")
+                    "image" -> ArticleImage(block.text, block.alt?.ifEmpty { null } ?: tr("Image"))
                     else -> Text(block.text, style = body)
                 }
             }

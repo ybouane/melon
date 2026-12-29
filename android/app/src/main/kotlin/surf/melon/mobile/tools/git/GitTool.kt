@@ -108,6 +108,8 @@ import surf.melon.mobile.ui.BarText
 import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.ModalBottomSheet
 import surf.melon.mobile.ui.OutlinedTextField
+import surf.melon.mobile.core.tr
+import surf.melon.mobile.ui.LeftToRight
 
 // The Git tool (iOS's GitToolView): the branch, what is staged and what isn't, diffs, commit and switching branches.
 
@@ -188,7 +190,7 @@ fun GitTool(app: AppState, tabId: String, tool: ToolState) {
             Box(Modifier.fillMaxWidth().background(groupedBackground()).navigationBarsPadding().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
                 Button({ committing = true }, enabled = state?.staged?.isNotEmpty() == true) {
                     Icon(Icons.Outlined.CheckCircle, null, Modifier.size(20.dp))
-                    Text(state?.commitTitle ?: "Commit", Modifier.padding(start = 8.dp))
+                    Text(state?.commitTitle ?: tr("Commit"), Modifier.padding(start = 8.dp))
                 }
             }
         },
@@ -203,7 +205,7 @@ fun GitTool(app: AppState, tabId: String, tool: ToolState) {
                     item("branch") { BranchCard(s) { branching = true } }
                     if (s.staged.isNotEmpty()) {
                         item("staged") {
-                            Header("Staged · ${s.staged.size}", "Unstage All") {
+                            Header(tr("Staged · {size}", "size" to s.staged.size), tr("Unstage All")) {
                                 Melon.send("git.unstage", params("tabId" to tabId, "paths" to s.staged.map { it.path }))
                             }
                         }
@@ -214,14 +216,14 @@ fun GitTool(app: AppState, tabId: String, tool: ToolState) {
                         }
                     }
                     item("changes") {
-                        Header("Changes · ${s.unstaged.size}", if (s.unstaged.isEmpty()) null else "Stage All") {
+                        Header(tr("Changes · {size}", "size" to s.unstaged.size), if (s.unstaged.isEmpty()) null else tr("Stage All")) {
                             Melon.send("git.stage", params("tabId" to tabId, "paths" to s.unstaged.map { it.path }))
                         }
                     }
                     if (s.unstaged.isEmpty()) item("clean") {
                         GroupRow(0, 1) {
                             Text(
-                                if (s.dirty) "Everything is staged." else "Working tree clean.",
+                                if (s.dirty) tr("Everything is staged.") else tr("Working tree clean."),
                                 Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -234,12 +236,12 @@ fun GitTool(app: AppState, tabId: String, tool: ToolState) {
                 }
             }
             if (s == null || s.loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            else if (!s.hasStatus) s.error?.let { Message(Icons.Outlined.AccountTree, "No Repository", it, actionTitle = "Try Again") { refresh() } }
+            else if (!s.hasStatus) s.error?.let { Message(Icons.Outlined.AccountTree, tr("No Repository"), it, actionTitle = tr("Try Again")) { refresh() } }
         }
     }
 
     val s = state ?: return
-    s.alert?.let { NoticeDialog("Git", it) { Melon.send("git.dismissError", params("tabId" to tabId)) } }
+    s.alert?.let { NoticeDialog(tr("Git"), it) { Melon.send("git.dismissError", params("tabId" to tabId)) } }
     if (committing) CommitSheet(tabId, s) { committing = false }
     if (branching) BranchSheet(tabId, s) { branching = false }
 }
@@ -251,18 +253,18 @@ private fun BranchCard(s: GitState, change: () -> Unit) {
         GroupRow(0, 1) {
             Row(
                 Modifier.fillMaxWidth().clickable(onClick = change).padding(horizontal = 16.dp, vertical = 14.dp)
-                    .semantics(mergeDescendants = true) { contentDescription = "Branch ${s.branch ?: "detached"}, ${s.ahead} ahead, ${s.behind} behind. Change branch" },
+                    .semantics(mergeDescendants = true) { contentDescription = tr("Branch {value}, {ahead} ahead, {behind} behind. Change branch", "value" to (s.branch ?: tr("detached")), "ahead" to s.ahead, "behind" to s.behind) },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(Icons.Outlined.AccountTree, null, tint = scheme.primary)
-                Text(s.branch ?: "Detached HEAD", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                Text(s.branch ?: tr("Detached HEAD"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 if (s.ahead > 0) Count(true, s.ahead)
                 if (s.behind > 0) Count(false, s.behind)
                 Icon(Icons.Outlined.UnfoldMore, null, Modifier.size(18.dp), tint = scheme.outline)
             }
         }
         s.upstream?.let {
-            Text("Tracking $it", Modifier.padding(start = 32.dp, top = 6.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text(tr("Tracking {it}", "it" to it), Modifier.padding(start = 32.dp, top = 6.dp), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
     }
 }
@@ -306,8 +308,8 @@ private fun FileRow(tabId: String, file: GitFile, staged: Boolean, open: () -> U
     val scheme = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     fun toggle() = Melon.send(if (staged) "git.unstage" else "git.stage", params("tabId" to tabId, "paths" to listOf(file.path)))
-    val swipe = if (staged) SwipeAction("Unstage", Icons.Outlined.RemoveCircleOutline, swipeOrange, ::toggle)
-    else SwipeAction("Stage", Icons.Outlined.AddCircleOutline, swipeGreen, ::toggle)
+    val swipe = if (staged) SwipeAction(tr("Unstage"), Icons.Outlined.RemoveCircleOutline, swipeOrange, ::toggle)
+    else SwipeAction(tr("Stage"), Icons.Outlined.AddCircleOutline, swipeGreen, ::toggle)
     SwipeRow(leading = if (staged) null else swipe, trailing = if (staged) swipe else null) {
         Box(Modifier.background(scheme.surface)) {
             Row(
@@ -327,9 +329,9 @@ private fun FileRow(tabId: String, file: GitFile, staged: Boolean, open: () -> U
             }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text(swipe.label) }, leadingIcon = { Icon(swipe.icon, null) }, onClick = { menu = false; toggle() })
-                DropdownMenuItem({ Text("Copy Path") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
+                DropdownMenuItem({ Text(tr("Copy Path")) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
                     menu = false
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Path", file.path))
+                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr("Path"), file.path))
                 })
             }
         }
@@ -347,7 +349,7 @@ private fun DiffPage(app: AppState, tabId: String, tool: ToolState, target: Targ
         app, tool, title = target.path.substringAfterLast('/'),
         navigation = {
             Row {
-                IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+                IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
                 SpacesButton()
             }
         },
@@ -356,8 +358,8 @@ private fun DiffPage(app: AppState, tabId: String, tool: ToolState, target: Targ
         val diff = result?.getOrNull()
         when {
             result == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            diff == null -> Message(Icons.Outlined.Warning, "Couldn't Load the Diff", result.exceptionOrNull()?.message)
-            diff.hunks.isEmpty() -> Message(Icons.Outlined.Description, if (diff.binary) "Binary File" else "No Changes")
+            diff == null -> Message(Icons.Outlined.Warning, tr("Couldn't Load the Diff"), result.exceptionOrNull()?.message)
+            diff.hunks.isEmpty() -> Message(Icons.Outlined.Description, if (diff.binary) tr("Binary File") else tr("No Changes"))
             else -> DiffLines(diff)
         }
     }
@@ -368,39 +370,41 @@ private class Line(val mark: String, val text: String, val kind: String)
 /** Unified diff lines, monospaced, with +/- colors, scrolling both ways. */
 @Composable
 private fun DiffLines(diff: Diff) {
-    val lines = remember(diff) {
-        diff.hunks.flatMap { hunk ->
-            listOf(Line("", hunk.header, "header")) + hunk.lines.map { (kind, content) ->
-                val text = content.replace("\t", "    ")
-                when (kind) {
-                    "add", "+" -> Line("+", text, "add")
-                    "del", "-" -> Line("-", text, "del")
-                    else -> Line(" ", text, "context")
+    LeftToRight {
+        val lines = remember(diff) {
+            diff.hunks.flatMap { hunk ->
+                listOf(Line("", hunk.header, "header")) + hunk.lines.map { (kind, content) ->
+                    val text = content.replace("\t", "    ")
+                    when (kind) {
+                        "add", "+" -> Line("+", text, "add")
+                        "del", "-" -> Line("-", text, "del")
+                        else -> Line(" ", text, "context")
+                    }
                 }
             }
         }
-    }
-    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val character = remember(density) { with(density) { measurer.measure("0".repeat(100), style).size.width.toDp() / 100 } }
-    val longest = remember(lines) { lines.maxOf { it.text.length }.coerceAtMost(2000) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val width = maxOf(maxWidth, character * longest + 48.dp)
-        SelectionContainer {
-            Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-                LazyColumn(Modifier.width(width).fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
-                    items(lines) { line ->
-                        val (color, fill) = when (line.kind) {
-                            "add" -> swipeGreen to swipeGreen.copy(alpha = 0.13f)
-                            "del" -> swipeRed to swipeRed.copy(alpha = 0.13f)
-                            "header" -> MaterialTheme.colorScheme.onSurfaceVariant to blue.copy(alpha = 0.08f)
-                            else -> MaterialTheme.colorScheme.onSurface to Color.Transparent
-                        }
-                        val header = line.kind == "header"
-                        Row(Modifier.fillMaxWidth().background(fill).padding(horizontal = if (header) 12.dp else 8.dp, vertical = if (header) 6.dp else 1.dp)) {
-                            if (!header) Text(line.mark, Modifier.width(16.dp), style = style, color = color)
-                            Text(line.text.ifEmpty { " " }, style = style, color = color, softWrap = false)
+        val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val character = remember(density) { with(density) { measurer.measure("0".repeat(100), style).size.width.toDp() / 100 } }
+        val longest = remember(lines) { lines.maxOf { it.text.length }.coerceAtMost(2000) }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val width = maxOf(maxWidth, character * longest + 48.dp)
+            SelectionContainer {
+                Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
+                    LazyColumn(Modifier.width(width).fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+                        items(lines) { line ->
+                            val (color, fill) = when (line.kind) {
+                                "add" -> swipeGreen to swipeGreen.copy(alpha = 0.13f)
+                                "del" -> swipeRed to swipeRed.copy(alpha = 0.13f)
+                                "header" -> MaterialTheme.colorScheme.onSurfaceVariant to blue.copy(alpha = 0.08f)
+                                else -> MaterialTheme.colorScheme.onSurface to Color.Transparent
+                            }
+                            val header = line.kind == "header"
+                            Row(Modifier.fillMaxWidth().background(fill).padding(horizontal = if (header) 12.dp else 8.dp, vertical = if (header) 6.dp else 1.dp)) {
+                                if (!header) Text(line.mark, Modifier.width(16.dp), style = style, color = color)
+                                Text(line.text.ifEmpty { " " }, style = style, color = color, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -418,10 +422,10 @@ private fun CommitSheet(tabId: String, state: GitState, dismiss: () -> Unit) {
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        SheetBar("Commit", dismiss) {
+        SheetBar(tr("Commit"), dismiss) {
             if (busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
             else BarText(
-                "Commit", enabled = message.isNotBlank(),
+                tr("Commit"), enabled = message.isNotBlank(),
                 onClick = {
                     busy = true
                     error = null
@@ -441,13 +445,13 @@ private fun CommitSheet(tabId: String, state: GitState, dismiss: () -> Unit) {
             item {
                 OutlinedTextField(
                     message, { message = it }, Modifier.fillMaxWidth().focusRequester(focus),
-                    placeholder = { Text("Commit message") }, minLines = 3, maxLines = 8,
+                    placeholder = { Text(tr("Commit message")) }, minLines = 3, maxLines = 8,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 )
                 LaunchedEffect(Unit) { focus.requestFocus() }
                 Text(state.summary, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 error?.let { Text(it, Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error) }
-                Text("Staged", Modifier.padding(top = 18.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Staged"), Modifier.padding(top = 18.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(state.staged) {
                 Text(it.path, Modifier.padding(vertical = 4.dp), fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.StartEllipsis)
@@ -479,8 +483,8 @@ private fun BranchSheet(tabId: String, state: GitState, dismiss: () -> Unit) {
     }
     // Half height first, then the whole of it below the status bar (iOS's medium and large heights).
     ModalBottomSheet(dismiss, Modifier.statusBarsPadding(), sheetState = rememberModalBottomSheetState()) {
-        SheetBar("Branches", dismiss)
-        SearchField(query, "Branches") { query = it }
+        SheetBar(tr("Branches"), dismiss)
+        SearchField(query, tr("Branches")) { query = it }
         error?.let { Text(it, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error) }
         val branches = state.branches.filter { query.isEmpty() || it.name.contains(query, ignoreCase = true) }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -496,7 +500,7 @@ private fun BranchSheet(tabId: String, state: GitState, dismiss: () -> Unit) {
                         branch.upstream?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                     if (busy == branch.name) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else if (branch.current) Icon(Icons.Outlined.Check, "Current branch", tint = MaterialTheme.colorScheme.primary)
+                    else if (branch.current) Icon(Icons.Outlined.Check, tr("Current branch"), tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }

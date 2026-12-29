@@ -444,7 +444,7 @@ private struct PadToolbar: View {
                 }
         }
         .hoverEffect(.highlight)
-        .accessibilityLabel(L("Address, {value}", ["value": host.isEmpty ? "empty" : host]))
+        .accessibilityLabel(L("Address, {value}", ["value": host.isEmpty ? L("empty") : host]))
         .accessibilityHint(L("Double-tap to search or enter an address"))
     }
 }

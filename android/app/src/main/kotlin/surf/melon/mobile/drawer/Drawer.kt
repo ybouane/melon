@@ -97,6 +97,7 @@ import surf.melon.mobile.ui.accentColor
 import surf.melon.mobile.ui.argb
 import surf.melon.mobile.ui.glass
 import surf.melon.mobile.ui.panelGlass
+import surf.melon.mobile.core.tr
 
 /** Room the grab region takes above the pages (iOS's 46 pt band, partly over the header's own top padding). */
 private val GrabBand = 46.dp
@@ -154,7 +155,7 @@ private fun DrawerPanel(app: AppState) {
                 .clip(shape)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .semantics {
-                    paneTitle = "Spaces"
+                    paneTitle = tr("Spaces")
                     dismiss { close(); true }
                 },
         ) {
@@ -177,7 +178,7 @@ private fun DrawerPanel(app: AppState) {
                         },
                     )
                     .semantics {
-                        contentDescription = "Close Spaces"
+                        contentDescription = tr("Close Spaces")
                         onClick { close(); true }
                     },
                 Alignment.TopCenter,
@@ -282,17 +283,17 @@ private fun UndoToast(app: AppState, closed: UndoState) {
                 SiteIcon(closed.url, 16.dp, network = !closed.isPrivate)
             }
             Column(Modifier.weight(1f)) {
-                Text("Tab Closed", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                Text(tr("Tab Closed"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
                 Text(closed.title, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
             }
             Row(
                 Modifier.heightIn(min = 40.dp).clip(CircleShape).background(accent.copy(alpha = 0.35f))
                     .clickable { Melon.send("drawer.undo") }.padding(horizontal = 14.dp)
-                    .semantics { contentDescription = "Undo Close Tab" },
+                    .semantics { contentDescription = tr("Undo Close Tab") },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(Icons.AutoMirrored.Outlined.Undo, null, Modifier.size(17.dp), tint = colors.onSurface)
-                Text("Undo", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                Text(tr("Undo"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
             }
         }
     }

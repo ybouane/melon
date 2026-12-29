@@ -61,6 +61,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import surf.melon.mobile.core.tr
 
 private fun now() = System.nanoTime() / 1e9
 
@@ -295,7 +296,7 @@ fun MelonHeroLogo(field: MelonHeroField, size: Dp, paused: Boolean) {
             .semantics {
                 contentDescription = "Melon"
                 role = Role.Button
-                onClick("Squishes the watermelon") { tap(); true }
+                onClick(tr("Squishes the watermelon")) { tap(); true }
             }
             .pointerInput(Unit) {
                 awaitEachGesture {

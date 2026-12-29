@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.core.tr
 
 internal val emailKeyboard = KeyboardOptions(
     capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Email, imeAction = ImeAction.Go,
@@ -62,24 +63,24 @@ internal fun AccountView(trailing: (@Composable () -> Unit)? = null) {
         }
     }
 
-    FormPage("Account", trailing = trailing) {
+    FormPage(tr("Account"), trailing = trailing) {
         if (account == null) return@FormPage
         when (account.state) {
             "signedIn" -> {
-                Section(footer = "Spaces you choose to sync on your computer appear in the drawer. Private browsing is never synced.") {
-                    FormRow("Signed in as", value = account.email)
+                Section(footer = tr("Spaces you choose to sync on your computer appear in the drawer. Private browsing is never synced.")) {
+                    FormRow(tr("Signed in as"), value = account.email)
                 }
                 SyncSection()
-                Section { ActionRow("Sign Out", danger = true, tag = "account-sign-out") { Melon.send("account.signOut") } }
-                Section(footer = "Deletes your Melon account and everything synced with it, on every device.") {
-                    FormRow("Delete Account…", titleColor = destructive, chevron = true,
+                Section { ActionRow(tr("Sign Out"), danger = true, tag = "account-sign-out") { Melon.send("account.signOut") } }
+                Section(footer = tr("Deletes your Melon account and everything synced with it, on every device.")) {
+                    FormRow(tr("Delete Account…"), titleColor = destructive, chevron = true,
                         onClick = { pages.push(Page("delete") { DeleteAccountView(account.email) }) })
                 }
             }
             "awaitingCode" -> {
-                Section("Enter the code", "We sent a code to ${account.email}.") {
+                Section(tr("Enter the code"), tr("We sent a code to {email}.", "email" to account.email)) {
                     FieldRow(
-                        code, "6-digit code",
+                        code, tr("6-digit code"),
                         {
                             val digits = it.filter(Char::isDigit).take(6)
                             val complete = digits.length == 6 && digits != code
@@ -92,23 +93,23 @@ internal fun AccountView(trailing: (@Composable () -> Unit)? = null) {
                     )
                 }
                 Section {
-                    ActionRow("Verify", enabled = code.length == 6 && !work.busy, busy = work.busy, tag = "account-verify") { verify(code) }
-                    ActionRow("Use a Different Email") { Melon.send("account.cancel"); code = "" }
+                    ActionRow(tr("Verify"), enabled = code.length == 6 && !work.busy, busy = work.busy, tag = "account-verify") { verify(code) }
+                    ActionRow(tr("Use a Different Email")) { Melon.send("account.cancel"); code = "" }
                 }
             }
             "signedOut" -> {
-                Section("Sign in to Melon", "We'll email you a sign-in code. Your synced Spaces, tabs and tools follow you to this ${deviceNoun()}.") {
-                    FieldRow(email, "Email", { email = it },
+                Section(tr("Sign in to Melon"), if (deviceNoun() == "tablet") tr("We'll email you a sign-in code. Your synced Spaces, tabs and tools follow you to this tablet.") else tr("We'll email you a sign-in code. Your synced Spaces, tabs and tools follow you to this phone.")) {
+                    FieldRow(email, tr("Email"), { email = it },
                         Modifier.focusRequester(focus).testTag("account-email").semantics { contentType = ContentType.EmailAddress },
                         options = emailKeyboard, actions = KeyboardActions(onGo = { start() }))
                 }
                 Section {
-                    ActionRow("Continue", enabled = email.contains("@") && !work.busy, busy = work.busy, tag = "account-continue") { start() }
+                    ActionRow(tr("Continue"), enabled = email.contains("@") && !work.busy, busy = work.busy, tag = "account-continue") { start() }
                 }
             }
             else -> Section {
                 TextRow(
-                    "Melon Cloud isn't configured in this build, so synced Spaces aren't available. You can still pair a computer on your network.",
+                    tr("Melon Cloud isn't configured in this build, so synced Spaces aren't available. You can still pair a computer on your network."),
                     MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -129,21 +130,21 @@ private fun DeleteAccountView(email: String) {
     var confirming by remember { mutableStateOf(false) }
     val matches = typed.trim().lowercase() == email.lowercase()
 
-    FormPage("Delete Account") {
+    FormPage(tr("Delete Account")) {
         Section(
-            "What is deleted",
-            "This can't be undone. Tabs on This ${deviceNoun().replaceFirstChar(Char::uppercase)}, your servers themselves and files on your computers stay as they are.",
+            tr("What is deleted"),
+            if (deviceNoun() == "tablet") tr("This can't be undone. Tabs on this tablet, your servers themselves and files on your computers stay as they are.") else tr("This can't be undone. Tabs on this phone, your servers themselves and files on your computers stay as they are."),
         ) {
-            FormRow("Your account and its sign-ins on every device", icon = Icons.Outlined.PersonRemove)
-            FormRow("Synced Spaces, tabs, history, notes and passwords", icon = Icons.Outlined.Sync)
-            FormRow("Your servers' addresses and device approvals", icon = Icons.Outlined.Dns)
+            FormRow(tr("Your account and its sign-ins on every device"), icon = Icons.Outlined.PersonRemove)
+            FormRow(tr("Synced Spaces, tabs, history, notes and passwords"), icon = Icons.Outlined.Sync)
+            FormRow(tr("Your servers' addresses and device approvals"), icon = Icons.Outlined.Dns)
         }
-        Section("Type your email to confirm") { FieldRow(typed, email, { typed = it }, options = emailKeyboard) }
-        Section { ActionRow("Delete Account", danger = true, enabled = matches && !work.busy, busy = work.busy) { confirming = true } }
+        Section(tr("Type your email to confirm")) { FieldRow(typed, email, { typed = it }, options = emailKeyboard) }
+        Section { ActionRow(tr("Delete Account"), danger = true, enabled = matches && !work.busy, busy = work.busy) { confirming = true } }
         work.error?.let { message -> Section { TextRow(message, destructive) } }
     }
     if (confirming) {
-        ConfirmDialog("Delete your Melon account?", "Everything synced with $email is deleted on every device.", "Delete Account", { confirming = false }) {
+        ConfirmDialog(tr("Delete your Melon account?"), tr("Everything synced with {email} is deleted on every device.", "email" to email), tr("Delete Account"), { confirming = false }) {
             work.run("account.delete", params("email" to typed)) { pages.pop() }
         }
     }

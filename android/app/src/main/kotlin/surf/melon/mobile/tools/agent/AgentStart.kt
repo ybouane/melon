@@ -72,6 +72,7 @@ import surf.melon.mobile.ui.BarText
 import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.ModalBottomSheet
 import surf.melon.mobile.ui.SheetBar
+import surf.melon.mobile.core.tr
 
 /** Starts a session on the Space's computer, or carries an earlier one on; with the composer under it. */
 @Composable
@@ -92,15 +93,15 @@ fun NewAgentScreen(tabId: String, attachments: Attachments) {
             Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.semantics(mergeDescendants = true) { heading() }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(agentIcon("sparkles"), null)
-                    Text("New Agent", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Text(tr("New Agent"), style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold))
                 }
                 Text(s.subtitle, style = MaterialTheme.typography.bodyMedium, color = AgentColors.secondary)
             }
             SettingsCard {
-                SettingRow("Model") {
+                SettingRow(tr("Model")) {
                     var open by remember { mutableStateOf(false) }
                     Box {
-                        TextButton({ open = true }, Modifier.semantics { contentDescription = "Model, ${s.modelTitle}" }) {
+                        TextButton({ open = true }, Modifier.semantics { contentDescription = tr("Model, {modelTitle}", "modelTitle" to s.modelTitle) }) {
                             if (s.finding) Spinner(14.dp, modifier = Modifier.padding(end = 6.dp))
                             Text(s.modelTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Icon(Icons.Outlined.UnfoldMore, null, Modifier.padding(start = 4.dp).size(16.dp))
@@ -111,7 +112,7 @@ fun NewAgentScreen(tabId: String, attachments: Attachments) {
                     }
                 }
                 RowDivider(14)
-                SettingRow("Folder") {
+                SettingRow(tr("Folder")) {
                     TextButton({ choosingFolder = true }, Modifier.semantics { contentDescription = s.folderDescription }) {
                         Text(s.folderTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Icon(Icons.Outlined.ChevronRight, null, Modifier.padding(start = 2.dp).size(16.dp))
@@ -119,7 +120,7 @@ fun NewAgentScreen(tabId: String, attachments: Attachments) {
                 }
                 RowDivider(14)
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Reasoning Effort", style = MaterialTheme.typography.bodyMedium)
+                    Text(tr("Reasoning Effort"), style = MaterialTheme.typography.bodyMedium)
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         s.efforts.forEachIndexed { i, e ->
                             SegmentedButton(
@@ -132,7 +133,7 @@ fun NewAgentScreen(tabId: String, attachments: Attachments) {
                 if (s.thinkingOffered) {
                     RowDivider(14)
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Extended Thinking", Modifier.weight(1f))
+                        Text(tr("Extended Thinking"), Modifier.weight(1f))
                         Switch(s.thinking, { act("agent.thinking", arrayOf("on" to it)) })
                     }
                 }
@@ -145,7 +146,7 @@ fun NewAgentScreen(tabId: String, attachments: Attachments) {
             Column(Modifier.widthIn(max = 760.dp)) {
                 attachments.error?.let { NoteLine(it) }
                 ComposerBar(
-                    draft, attachments, "Ask the agent to…", busy = false, sending = start?.starting == true,
+                    draft, attachments, tr("Ask the agent to…"), busy = false, sending = start?.starting == true,
                     send = { if (start?.starting != true) sendMessage(tabId, draft, attachments, alternate = false, starting = true) },
                     stop = null, focusToken = start?.focus ?: 0,
                 )
@@ -189,7 +190,7 @@ private fun ResumeSections(tabId: String, state: ResumeState) {
     Column(Modifier.widthIn(max = 720.dp).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         if (state.runs.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle("Recent")
+                SectionTitle(tr("Recent"))
                 SettingsCard {
                     state.runs.forEachIndexed { i, r ->
                         if (i > 0) RowDivider(46)
@@ -224,9 +225,9 @@ private fun EarlierSessions(tabId: String, state: ResumeState) {
     var query by remember { mutableStateOf(state.query) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            SectionTitle("Earlier Sessions")
+            SectionTitle(tr("Earlier Sessions"))
             Text(
-                "Claude Code and Codex sessions from this folder on ${state.computer}. Pick one to carry it on here.",
+                tr("Claude Code and Codex sessions from this folder on {computer}. Pick one to carry it on here.", "computer" to state.computer),
                 style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary,
             )
         }
@@ -247,13 +248,13 @@ private fun EarlierSessions(tabId: String, state: ResumeState) {
                 keyboardActions = KeyboardActions.Default,
                 decorationBox = { inner ->
                     Box {
-                        if (query.isEmpty()) Text("Search sessions", color = AgentColors.secondary.copy(alpha = 0.7f))
+                        if (query.isEmpty()) Text(tr("Search sessions"), color = AgentColors.secondary.copy(alpha = 0.7f))
                         inner()
                     }
                 },
             )
             if (query.isNotEmpty()) {
-                Box(Modifier.size(36.dp).clip(CircleShape).clickable { change("") }.semantics { contentDescription = "Clear search" }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(36.dp).clip(CircleShape).clickable { change("") }.semantics { contentDescription = tr("Clear search") }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Close, null, Modifier.size(18.dp), tint = AgentColors.secondary)
                 }
             }
@@ -266,11 +267,11 @@ private fun EarlierSessions(tabId: String, state: ResumeState) {
             if (state.loading && state.earlier.isEmpty()) {
                 Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Spinner(16.dp)
-                    Text("Looking for sessions…", style = MaterialTheme.typography.bodyMedium, color = AgentColors.secondary)
+                    Text(tr("Looking for sessions…"), style = MaterialTheme.typography.bodyMedium, color = AgentColors.secondary)
                 }
             } else if (state.earlier.isEmpty() && state.error == null) {
                 Text(
-                    if (state.query.isEmpty()) "No earlier sessions in this folder." else "No session matches “${state.query}”.",
+                    if (state.query.isEmpty()) tr("No earlier sessions in this folder.") else tr("No session matches “{query}”.", "query" to state.query),
                     Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium, color = AgentColors.secondary,
                 )
             }
@@ -278,7 +279,7 @@ private fun EarlierSessions(tabId: String, state: ResumeState) {
                 RowDivider(0)
                 TextButton({ act("agent.showMore", emptyArray()) }, Modifier.fillMaxWidth().padding(4.dp), enabled = !state.loading) {
                     if (state.loading) Spinner(14.dp, modifier = Modifier.padding(end = 8.dp))
-                    Text("Show More")
+                    Text(tr("Show More"))
                 }
             }
         }
@@ -291,7 +292,7 @@ private fun EarlierRow(s: ResumeState.Earlier, busy: Boolean, act: (String, Arra
     Column {
         Row(
             Modifier.fillMaxWidth()
-                .clickable(enabled = !busy, onClickLabel = if (s.blocked) null else "Carry this session on here") { act("agent.tapEarlier", arrayOf("id" to s.id)) }
+                .clickable(enabled = !busy, onClickLabel = if (s.blocked) null else tr("Carry this session on here")) { act("agent.tapEarlier", arrayOf("id" to s.id)) }
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -316,8 +317,8 @@ private fun EarlierRow(s: ResumeState.Earlier, busy: Boolean, act: (String, Arra
             Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(question, style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button({ act("agent.tapEarlier", arrayOf("id" to s.id, "inSpaceFolder" to true)) }) { Text("Carry On Here") }
-                    OutlinedButton({ act("agent.cancelMove", emptyArray()) }) { Text("Cancel") }
+                    Button({ act("agent.tapEarlier", arrayOf("id" to s.id, "inSpaceFolder" to true)) }) { Text(tr("Carry On Here")) }
+                    OutlinedButton({ act("agent.cancelMove", emptyArray()) }) { Text(tr("Cancel")) }
                 }
             }
         }
@@ -347,15 +348,15 @@ private fun FolderPicker(tabId: String, folder: String, onDone: () -> Unit) {
     // The whole height below the status bar, as the iPhone's sheet.
     ModalBottomSheet(onDone, Modifier.statusBarsPadding(), sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), contentColor = MaterialTheme.colorScheme.onSurface) {
         SheetBar(
-            "Folder", leading = { BarText("Cancel", onClick = onDone) },
-            trailing = { BarText("Use Folder") { Melon.send("agent.folder", params("tabId" to tabId, "dir" to dir)); onDone() } },
+            tr("Folder"), leading = { BarText(tr("Cancel"), onClick = onDone) },
+            trailing = { BarText(tr("Use Folder")) { Melon.send("agent.folder", params("tabId" to tabId, "dir" to dir)); onDone() } },
         )
         LazyColumn(Modifier.fillMaxSize()) {
             item {
-                FolderRow("Up", Icons.Outlined.NorthWest, enabled = listing?.hasUp == true) { goingUp = true }
+                FolderRow(tr("Up"), Icons.Outlined.NorthWest, enabled = listing?.hasUp == true) { goingUp = true }
                 HorizontalDivider(color = AgentColors.separator)
                 Text(
-                    dir.ifEmpty { "This Space's folder" }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                    dir.ifEmpty { tr("This Space's folder") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
                     style = MaterialTheme.typography.labelLarge, color = AgentColors.secondary,
                 )
             }
@@ -367,9 +368,9 @@ private fun FolderPicker(tabId: String, folder: String, onDone: () -> Unit) {
                         l == null -> Spinner(20.dp)
                         l.error != null -> Column {
                             Problem(l.error, AgentColors.red)
-                            TextButton({ tries++ }) { Text("Try Again") }
+                            TextButton({ tries++ }) { Text(tr("Try Again")) }
                         }
-                        l.dirs.isEmpty() -> Text("No folders in here", color = AgentColors.secondary)
+                        l.dirs.isEmpty() -> Text(tr("No folders in here"), color = AgentColors.secondary)
                     }
                 }
             }

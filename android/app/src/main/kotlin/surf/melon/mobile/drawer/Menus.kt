@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.core.tr
 
 /** The long-press menu of a This Phone or private tab (iOS's PhoneTabMenu). */
 @Composable
@@ -28,25 +29,25 @@ fun PhoneTabMenu(tab: CardState, pageKind: String, moveTargets: List<MoveTarget>
     }
     val web = tab.url.startsWith("http")
     if (moving) {
-        MenuItem("Move to Space", Icons.AutoMirrored.Outlined.ArrowForward) { moving = false }
+        MenuItem(tr("Move to Space"), Icons.AutoMirrored.Outlined.ArrowForward) { moving = false }
         HorizontalDivider()
         moveTargets.forEach { space -> MenuItem(space.name, null) { send("move", space.id) } }
         return
     }
     val isPrivate = pageKind == "private"
     if (!isPrivate) {
-        MenuItem(if (tab.pinned) "Unpin" else "Pin", Icons.Outlined.PushPin) { send(if (tab.pinned) "unpin" else "pin") }
+        MenuItem(if (tab.pinned) tr("Unpin") else tr("Pin"), Icons.Outlined.PushPin) { send(if (tab.pinned) "unpin" else "pin") }
         tab.favorite?.let { favorite ->
-            MenuItem(if (favorite) "Remove from Favorites" else "Add to Favorites", if (favorite) Icons.Outlined.Star else Icons.Outlined.StarBorder) { send("favorite") }
+            MenuItem(if (favorite) tr("Remove from Favorites") else tr("Add to Favorites"), if (favorite) Icons.Outlined.Star else Icons.Outlined.StarBorder) { send("favorite") }
         }
-        MenuItem("Share…", Icons.Outlined.Share) { dismiss(); shareLink(tab.url) }
+        MenuItem(tr("Share…"), Icons.Outlined.Share) { dismiss(); shareLink(tab.url) }
     }
-    MenuItem("Copy Link", Icons.Outlined.ContentCopy) { send("copy") }
+    MenuItem(tr("Copy Link"), Icons.Outlined.ContentCopy) { send("copy") }
     if (!isPrivate) {
-        if (web && moveTargets.isNotEmpty()) MenuItem("Move to Space", Icons.AutoMirrored.Outlined.ArrowForward) { moving = true }
-        MenuItem("Archive", Icons.Outlined.Archive) { send("archive") }
+        if (web && moveTargets.isNotEmpty()) MenuItem(tr("Move to Space"), Icons.AutoMirrored.Outlined.ArrowForward) { moving = true }
+        MenuItem(tr("Archive"), Icons.Outlined.Archive) { send("archive") }
     }
-    MenuItem("Close Tab", Icons.Outlined.Close, destructive = true) { dismiss(); close() }
+    MenuItem(tr("Close Tab"), Icons.Outlined.Close, destructive = true) { dismiss(); close() }
 }
 
 /** A synced tab's long-press menu (iOS's SyncedTabMenu). */
@@ -59,14 +60,14 @@ fun SyncedTabMenu(row: RowState, dismiss: () -> Unit) {
     }
     val url = row.url
     if (url != null) {
-        MenuItem("Share…", Icons.Outlined.Share) { dismiss(); shareLink(url) }
-        MenuItem("Copy Link", Icons.Outlined.ContentCopy) { send("copy") }
-        if (row.canUnpin) MenuItem("Unpin", Icons.Outlined.PushPin) { send("today") }
-        if (row.canPin) MenuItem("Pin", Icons.Outlined.PushPin) { send("pinned") }
-        if (row.canFavorite) MenuItem("Add to Favorites", Icons.Outlined.StarBorder) { send("favorite") }
+        MenuItem(tr("Share…"), Icons.Outlined.Share) { dismiss(); shareLink(url) }
+        MenuItem(tr("Copy Link"), Icons.Outlined.ContentCopy) { send("copy") }
+        if (row.canUnpin) MenuItem(tr("Unpin"), Icons.Outlined.PushPin) { send("today") }
+        if (row.canPin) MenuItem(tr("Pin"), Icons.Outlined.PushPin) { send("pinned") }
+        if (row.canFavorite) MenuItem(tr("Add to Favorites"), Icons.Outlined.StarBorder) { send("favorite") }
         EverywhereItem(row, dismiss)
     }
-    MenuItem("Close Tab", Icons.Outlined.Close, destructive = true) {
+    MenuItem(tr("Close Tab"), Icons.Outlined.Close, destructive = true) {
         dismiss()
         Melon.send("drawer.close", params("kind" to "synced", "id" to id))
     }
@@ -77,7 +78,7 @@ fun SyncedTabMenu(row: RowState, dismiss: () -> Unit) {
 fun EverywhereItem(row: RowState, dismiss: () -> Unit) {
     val id = row.tabId ?: return
     MenuItem(
-        if (row.everywhere) "Show in This Space Only" else "Add to Favorites in All Spaces",
+        if (row.everywhere) tr("Show in This Space Only") else tr("Add to Favorites in All Spaces"),
         if (row.everywhere) Icons.Outlined.Star else Icons.Outlined.StarBorder,
     ) {
         dismiss()

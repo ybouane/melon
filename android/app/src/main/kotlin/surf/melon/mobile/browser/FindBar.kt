@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import surf.melon.mobile.ui.Glass
 import surf.melon.mobile.ui.GlassSurface
+import surf.melon.mobile.core.tr
 
 /** Find on Page (iOS uses the system's find bar). */
 object FindBar {
@@ -93,17 +94,17 @@ fun FindOnPageBar() {
             TextField(
                 FindBar.query, FindBar::search,
                 Modifier.weight(1f).focusRequester(focus),
-                placeholder = { Text("Find on Page") },
+                placeholder = { Text(tr("Find on Page")) },
                 singleLine = true,
-                suffix = { if (FindBar.query.isNotEmpty()) Text("${FindBar.current} of ${FindBar.count}") },
+                suffix = { if (FindBar.query.isNotEmpty()) Text(tr("{current} of {count}", "current" to FindBar.current, "count" to FindBar.count)) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { FindBar.step(true) }),
                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent),
                 shape = androidx.compose.foundation.shape.CircleShape,
             )
-            IconButton(onClick = { FindBar.step(false) }, enabled = FindBar.count > 0) { Icon(Icons.Outlined.KeyboardArrowUp, "Previous match") }
-            IconButton(onClick = { FindBar.step(true) }, enabled = FindBar.count > 0) { Icon(Icons.Outlined.KeyboardArrowDown, "Next match") }
-            TextButton(onClick = FindBar::close) { Text("Done") }
+            IconButton(onClick = { FindBar.step(false) }, enabled = FindBar.count > 0) { Icon(Icons.Outlined.KeyboardArrowUp, tr("Previous match")) }
+            IconButton(onClick = { FindBar.step(true) }, enabled = FindBar.count > 0) { Icon(Icons.Outlined.KeyboardArrowDown, tr("Next match")) }
+            TextButton(onClick = FindBar::close) { Text(tr("Done")) }
         }
     }
 }

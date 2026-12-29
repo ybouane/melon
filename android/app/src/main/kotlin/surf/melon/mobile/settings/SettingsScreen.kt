@@ -58,6 +58,7 @@ import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.AlertButton
 import surf.melon.mobile.ui.AlertDialog
 import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.core.tr
 
 @Composable
 internal fun SettingsRoot() {
@@ -66,57 +67,58 @@ internal fun SettingsRoot() {
     val context = LocalContext.current
     var confirmClear by remember { mutableStateOf(false) }
 
-    FormPage("Settings", trailing = { BarButton("Done", ::closeSheet) }) {
+    FormPage(tr("Settings"), trailing = { BarButton(tr("Done"), ::closeSheet) }) {
         if (state == null) return@FormPage
-        Section("Melon Account") {
-            FormRow("Account", icon = Icons.Outlined.AccountCircle, value = state.account, chevron = true, tag = "settings-account",
+        Section(tr("Melon Account")) {
+            FormRow(tr("Account"), icon = Icons.Outlined.AccountCircle, value = state.account, chevron = true, tag = "settings-account",
                 onClick = { pages.push(Page("account") { AccountView() }) })
-            FormRow("Synced Spaces", icon = Icons.Outlined.Sync, value = state.sync)
+            FormRow(tr("Synced Spaces"), icon = Icons.Outlined.Sync, value = state.sync)
             state.passwords?.let {
-                FormRow("Passwords", icon = Icons.Outlined.Key, value = "$it", chevron = true,
+                FormRow(tr("Passwords"), icon = Icons.Outlined.Key, value = "$it", chevron = true,
                     onClick = { pages.push(Page("passwords") { PasswordsView() }) })
             }
         }
         Section(
-            "Servers",
-            "Scan the pairing code Melon shows on your computer or server. The connection is end-to-end encrypted and checked against the server's identity on every route. Paired servers stay when you sign out.",
+            tr("Servers"),
+            tr("Scan the pairing code Melon shows on your computer or server. The connection is end-to-end encrypted and checked against the server's identity on every route. Paired servers stay when you sign out."),
         ) {
             for (server in state.servers) key(server.id) { ServerLink(server, state.demo) }
-            FormRow("Pair a Server", icon = Icons.Outlined.QrCodeScanner, chevron = true, tag = "settings-pair",
+            FormRow(tr("Pair a Server"), icon = Icons.Outlined.QrCodeScanner, chevron = true, tag = "settings-pair",
                 onClick = { pages.push(Page("pair") { PairView(null, embedded = true) }) })
         }
         if (state.accountServers.isNotEmpty()) {
-            Section("Through Your Account", "Servers of Spaces you reach through your Melon account. They're forgotten when you sign out.") {
+            Section(tr("Through Your Account"), tr("Servers of Spaces you reach through your Melon account. They're forgotten when you sign out.")) {
                 for (server in state.accountServers) key(server.id) { ServerLink(server, state.demo) }
             }
         }
-        Section("Browsing") {
+        Section { LanguageRow() }
+        Section(tr("Browsing")) {
             DefaultBrowserRow()
             SearchEngineRow(state)
             // What's typed in the address field goes to the search engine for its suggestions (never in private).
-            ToggleRow("Search Engine Suggestions", state.suggestions, icon = Icons.Outlined.ManageSearch) {
+            ToggleRow(tr("Search Engine Suggestions"), state.suggestions, icon = Icons.Outlined.ManageSearch) {
                 Melon.send("settings.suggestions", params("on" to it))
             }
-            ToggleRow("Tint Toolbar with Space Color", state.tint, icon = Icons.Outlined.Palette) { Melon.send("settings.tint", params("on" to it)) }
-            ToggleRow("Archive Tabs After 12 Hours", state.autoArchive, icon = Icons.Outlined.Archive) {
+            ToggleRow(tr("Tint Toolbar with Space Color"), state.tint, icon = Icons.Outlined.Palette) { Melon.send("settings.tint", params("on" to it)) }
+            ToggleRow(tr("Archive Tabs After 12 Hours"), state.autoArchive, icon = Icons.Outlined.Archive) {
                 Melon.send("settings.autoArchive", params("on" to it))
             }
         }
-        Section("Privacy") {
-            ActionRow("Clear History", danger = true) { Melon.send("settings.clearHistory") }
-            ActionRow("Clear Cookies and Website Data", danger = true) { confirmClear = true }
+        Section(tr("Privacy")) {
+            ActionRow(tr("Clear History"), danger = true) { Melon.send("settings.clearHistory") }
+            ActionRow(tr("Clear Cookies and Website Data"), danger = true) { confirmClear = true }
         }
         Section {
             // "Melon 0.9.0 (902)": the Melon version and the build number.
-            FormRow("Version", value = "Melon ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            FormRow(tr("Version"), value = "Melon ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         }
     }
 
     if (confirmClear && state != null) {
         ConfirmDialog(
-            title = "Clear cookies and website data for ${state.spaceName}?",
-            message = "You'll be signed out of websites on ${state.spaceName}. Synced Spaces keep their own website data.",
-            action = "Clear",
+            title = if (deviceNoun() == "tablet") tr("Clear cookies and website data for this tablet?") else tr("Clear cookies and website data for this phone?"),
+            message = if (deviceNoun() == "tablet") tr("You'll be signed out of websites on this tablet. Synced Spaces keep their own website data.") else tr("You'll be signed out of websites on this phone. Synced Spaces keep their own website data."),
+            action = tr("Clear"),
             dismiss = { confirmClear = false },
         ) { clearWebsiteData(context) }
     }
@@ -130,7 +132,7 @@ internal fun ConfirmDialog(title: String, message: String, action: String, dismi
         title = { Text(title) },
         text = { Text(message) },
         confirmButton = { AlertButton({ dismiss(); confirm() }) { Text(action, color = destructive) } },
-        dismissButton = { AlertButton(dismiss) { Text("Cancel") } },
+        dismissButton = { AlertButton(dismiss) { Text(tr("Cancel")) } },
     )
 }
 
@@ -146,7 +148,7 @@ private fun SectionScope.ServerLink(server: ServerRowState, demo: Boolean) = Div
         onDismiss = { if (it == SwipeToDismissBoxValue.EndToStart) Melon.send("server.forget", params("id" to server.id)) },
         backgroundContent = {
             Box(Modifier.fillMaxSize().background(destructive), contentAlignment = Alignment.CenterEnd) {
-                Text("Forget", Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.surface)
+                Text(tr("Forget"), Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.surface)
             }
         },
     ) {
@@ -165,7 +167,7 @@ private fun SectionScope.ServerLink(server: ServerRowState, demo: Boolean) = Div
                 trailing = if (connected) null else ({
                     // Nothing on the phone is using it: no connection is kept open for it (one opens when a Space needs it).
                     val status = server.status
-                    if (status == null) Text("Not in use", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                    if (status == null) Text(tr("Not in use"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
                     else ConnectionStatusLabel(status)
                 }),
             )
@@ -176,7 +178,7 @@ private fun SectionScope.ServerLink(server: ServerRowState, demo: Boolean) = Div
 @Composable
 private fun SectionScope.SearchEngineRow(state: SettingsState) {
     var open by remember { mutableStateOf(false) }
-    FormRow("Search Engine", icon = Icons.Outlined.Search, onClick = { open = true }, trailing = {
+    FormRow(tr("Search Engine"), icon = Icons.Outlined.Search, onClick = { open = true }, trailing = {
         Box {
             androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(state.engines.firstOrNull { it.id == state.engine }?.title.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -187,7 +189,7 @@ private fun SectionScope.SearchEngineRow(state: SettingsState) {
                     DropdownMenuItem({ Text(engine.title) }, {
                         open = false
                         Melon.send("settings.engine", params("id" to engine.id))
-                    }, leadingIcon = { if (engine.id == state.engine) Icon(Icons.Filled.Check, "Selected") })
+                    }, leadingIcon = { if (engine.id == state.engine) Icon(Icons.Filled.Check, tr("Selected")) })
                 }
             }
         }
@@ -215,14 +217,14 @@ private fun SectionScope.DefaultBrowserRow() {
         if (isDefault == false && SystemClock.elapsedRealtime() - askedAt < 500) openSettings()
     }
     LifecycleResumeEffect(Unit) { check(); onPauseOrDispose {} }
-    FormRow("Default Browser", icon = Icons.Outlined.Explore, onClick = {
+    FormRow(tr("Default Browser"), icon = Icons.Outlined.Explore, onClick = {
         if (Build.VERSION.SDK_INT >= 29 && isDefault == false) {
             askedAt = SystemClock.elapsedRealtime()
             request.launch(context.getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_BROWSER))
         } else openSettings()
     }, trailing = {
         Text(
-            when (isDefault) { true -> "Melon"; false -> "Choose Melon"; null -> "Choose" },
+            when (isDefault) { true -> tr("Melon"); false -> tr("Choose Melon"); null -> tr("Choose") },
             color = if (isDefault == true) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
         )
     })

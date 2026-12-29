@@ -73,7 +73,7 @@ final class FolderModel {
     }
 
     static func searchProgress(_ f: FsSearchState?) -> String {
-        f.map { L("Searching… {value} items", ["value": $0.scanned.formatted()]) } ?? L(L("Searching…"))
+        f.map { L("Searching… {value} items", ["value": $0.scanned.formatted()]) } ?? L("Searching…")
     }
 
     /// Ask for results until the computer has looked everywhere; a new query or leaving the folder ends the asking.

@@ -17,6 +17,8 @@ import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.AlertButton
 import surf.melon.mobile.ui.AlertDialog
 import surf.melon.mobile.ui.StateView
+import surf.melon.mobile.core.tr
+import surf.melon.mobile.core.trn
 
 /** True while the sheet on screen may not be swiped away (a new account's recovery words). */
 object SheetLock {
@@ -34,7 +36,7 @@ fun SettingsSheet(app: AppState) {
 
 @Composable
 fun AccountSheet(app: AppState) {
-    PageStack { AccountView(trailing = { BarButton("Done", ::closeSheet) }) }
+    PageStack { AccountView(trailing = { BarButton(tr("Done"), ::closeSheet) }) }
 }
 
 /** The sheet the app shows when sync needs the person: new recovery key, waiting for approval, or a problem. */
@@ -49,7 +51,7 @@ fun SyncKeySheet(app: AppState) {
         if (state == "ready" && previous != null && previous != "ready") closeSheet()
         previous = state
     }
-    PageStack { SyncKeyFlow(leading = { BarButton("Later", ::closeSheet) }) }
+    PageStack { SyncKeyFlow(leading = { BarButton(tr("Later"), ::closeSheet) }) }
 }
 
 /** "<name> wants to sync with your account": shown when this device holds the key. */
@@ -62,10 +64,10 @@ fun ApproveDeviceSheet(app: AppState) {
         if (vault.approvals.isNotEmpty()) had = true else if (had) closeSheet()
     }
     PageStack {
-        FormPage("New Device", leading = { BarButton("Later", ::closeSheet) }) {
+        FormPage(tr("New Device"), leading = { BarButton(tr("Later"), ::closeSheet) }) {
             val request = vault?.approvals?.firstOrNull()
             if (request != null) DeviceApprovalView(request)
-            else if (vault != null) StateView("", "No Requests")
+            else if (vault != null) StateView("", tr("No Requests"))
         }
     }
 }
@@ -88,12 +90,12 @@ fun VaultPrompts(app: AppState) {
     fun answer(apply: Boolean?) = Melon.send("vault.heldDeletes", params("apply" to apply))
     AlertDialog(
         onDismissRequest = { answer(null) },
-        title = { Text("${prompts.heldDeletes} Items Deleted Elsewhere") },
-        text = { Text("Many synced items were deleted at once. Keeping them puts them back on your other devices.") },
+        title = { Text(trn(prompts.heldDeletes, "{count} Item Deleted Elsewhere", "{count} Items Deleted Elsewhere")) },
+        text = { Text(tr("Many synced items were deleted at once. Keeping them puts them back on your other devices.")) },
         confirmButton = {
-            AlertButton({ answer(true) }) { Text("Delete Them Here Too", color = destructive) }
-            AlertButton({ answer(false) }) { Text("Keep Them") }
+            AlertButton({ answer(true) }) { Text(tr("Delete Them Here Too"), color = destructive) }
+            AlertButton({ answer(false) }) { Text(tr("Keep Them")) }
         },
-        dismissButton = { AlertButton({ answer(null) }) { Text("Later", color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+        dismissButton = { AlertButton({ answer(null) }) { Text(tr("Later"), color = MaterialTheme.colorScheme.onSurfaceVariant) } },
     )
 }

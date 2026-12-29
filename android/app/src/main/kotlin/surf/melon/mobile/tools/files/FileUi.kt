@@ -70,6 +70,7 @@ import surf.melon.mobile.ui.BarText
 import surf.melon.mobile.ui.OutlinedTextField
 import surf.melon.mobile.ui.SheetBar
 import surf.melon.mobile.ui.glassPlate
+import surf.melon.mobile.core.tr
 
 // The pieces the files, git and notes screens share.
 
@@ -198,7 +199,7 @@ fun SearchField(query: String, prompt: String, onChange: (String) -> Unit) {
         }
         if (value.text.isNotEmpty()) {
             IconButton(onClick = { set(TextFieldValue("")) }, Modifier.size(42.dp)) {
-                Icon(Icons.Outlined.Cancel, "Clear search", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Outlined.Cancel, tr("Clear search"), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else Box(Modifier.size(width = 14.dp, height = 42.dp))
     }
@@ -231,7 +232,7 @@ fun InputDialog(
             }
         },
         confirmButton = { AlertButton(::done, enabled = valid(value.text)) { Text(confirm) } },
-        dismissButton = { AlertButton(onDismiss) { Text("Cancel") } },
+        dismissButton = { AlertButton(onDismiss) { Text(tr("Cancel")) } },
     )
 }
 
@@ -243,7 +244,7 @@ fun ConfirmDialog(title: String, message: String?, action: String, onDismiss: ()
         title = { Text(title) },
         text = message?.let { { Text(it) } },
         confirmButton = { AlertButton({ onDismiss(); onConfirm() }) { Text(action, color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { AlertButton(onDismiss) { Text("Cancel") } },
+        dismissButton = { AlertButton(onDismiss) { Text(tr("Cancel")) } },
     )
 }
 
@@ -255,5 +256,5 @@ fun NoticeDialog(title: String, message: String, onDismiss: () -> Unit) {
 /** A sheet's bar: Cancel, the title, and what confirms it. */
 @Composable
 fun SheetBar(title: String, cancel: () -> Unit, confirm: @Composable () -> Unit = {}) {
-    SheetBar(title, leading = { BarText("Cancel", onClick = cancel) }, trailing = { confirm() })
+    SheetBar(title, leading = { BarText(tr("Cancel"), onClick = cancel) }, trailing = { confirm() })
 }

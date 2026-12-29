@@ -57,7 +57,7 @@ enum ServerFeature {
         struct Address: Encodable { var url: String; var symbol: String; var source: String }
 
         var exists: Bool
-        var name = "Server"
+        var name = L("Server")
         var keyChanged = false
         var needsPairing = false
         var status: Status?

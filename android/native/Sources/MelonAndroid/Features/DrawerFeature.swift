@@ -344,8 +344,8 @@ enum DrawerFeature {
         let space = m.directory.space(id: spaceId)
         let kind = spaceId == AppModel.phoneSpaceId ? "phone" : spaceId == AppModel.privateSpaceId ? "private" : "synced"
         let signIn: String? = switch m.services?.account.state {
-        case .awaitingCode(let email): "Enter the code sent to \(email)"
-        case .signedOut: "Sign In to Melon"
+        case .awaitingCode(let email): L("Enter the code sent to {email}", ["email": email])
+        case .signedOut: L("Sign In to Melon")
         default: nil
         }
         var page = Page(id: spaceId, kind: kind, name: m.name(for: spaceId), icon: space?.icon, image: space?.iconImage,

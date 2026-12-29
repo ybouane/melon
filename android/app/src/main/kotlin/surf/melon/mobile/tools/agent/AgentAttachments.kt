@@ -69,6 +69,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.core.tr
 
 /** Shares and camera shots go through this provider (its own class, so it doesn't clash with another feature's). */
 class AgentFileProvider : FileProvider()
@@ -90,7 +91,7 @@ class Attachments {
     var error by mutableStateOf<String?>(null)
 
     fun add(a: Attachment) {
-        if (items.size >= MAX_COUNT) { error = "Up to $MAX_COUNT attachments per message."; return }
+        if (items.size >= MAX_COUNT) { error = tr("Up to {maxCount} attachments per message.", "maxCount" to MAX_COUNT); return }
         items.add(a)
     }
 
@@ -121,7 +122,7 @@ class Attachments {
 
     suspend fun addPhoto(context: Context, uri: Uri, name: String) {
         runCatching { withContext(Dispatchers.IO) { scaled(context, ImageDecoder.createSource(context.contentResolver, uri), name) } }
-            .onSuccess(::add).onFailure { error = "Couldn't read that photo." }
+            .onSuccess(::add).onFailure { error = tr("Couldn't read that photo.") }
     }
 
     suspend fun addFile(context: Context, uri: Uri) {
@@ -142,7 +143,7 @@ class Attachments {
                             val n = input.read(buffer)
                             if (n < 0) break
                             total += n
-                            require(total <= MAX_BYTES) { "$name is larger than ${MAX_BYTES / 1024 / 1024} MB." }
+                            require(total <= MAX_BYTES) { tr("{name} is larger than {value} MB.", "name" to name, "value" to MAX_BYTES / 1024 / 1024) }
                             output.write(buffer, 0, n)
                         }
                     }
@@ -152,7 +153,7 @@ class Attachments {
                 Attachment(name, file.path, isImage, thumb)
             }
         }
-        result.onSuccess(::add).onFailure { error = it.message ?: "Couldn't read that file." }
+        result.onSuccess(::add).onFailure { error = it.message ?: tr("Couldn't read that file.") }
     }
 
     fun clipboardHasImage(context: Context): Boolean {
@@ -165,9 +166,9 @@ class Attachments {
     suspend fun paste(context: Context, clip: ClipData) {
         for (i in 0 until clip.itemCount) {
             val uri = clip.getItemAt(i).uri ?: continue
-            if (items.size >= MAX_COUNT) { error = "Up to $MAX_COUNT attachments per message."; return }
+            if (items.size >= MAX_COUNT) { error = tr("Up to {maxCount} attachments per message.", "maxCount" to MAX_COUNT); return }
             runCatching { withContext(Dispatchers.IO) { scaled(context, ImageDecoder.createSource(context.contentResolver, uri), "pasted-${items.size + 1}") } }
-                .onSuccess(::add).onFailure { error = "Couldn't read the pasted image." }
+                .onSuccess(::add).onFailure { error = tr("Couldn't read the pasted image.") }
         }
     }
 }
@@ -178,7 +179,7 @@ fun AttachmentStrip(attachments: Attachments, modifier: Modifier = Modifier) {
     if (attachments.items.isEmpty()) return
     Row(modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         attachments.items.forEach { a ->
-            Box(Modifier.semantics { contentDescription = if (a.isImage) "Image ${a.name}" else "File ${a.name}" }) {
+            Box(Modifier.semantics { contentDescription = if (a.isImage) tr("Image {name}", "name" to a.name) else tr("File {name}", "name" to a.name) }) {
                 Box(Modifier.padding(top = 6.dp, end = 6.dp).size(64.dp).clip(RoundedCornerShape(12.dp)).background(AgentColors.fill()), contentAlignment = Alignment.Center) {
                     val thumbnail = a.thumbnail
                     if (thumbnail != null) Image(thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -189,7 +190,7 @@ fun AttachmentStrip(attachments: Attachments, modifier: Modifier = Modifier) {
                 }
                 Box(
                     Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f))
-                        .clickable { attachments.items.remove(a) }.semantics { contentDescription = "Remove ${a.name}" },
+                        .clickable { attachments.items.remove(a) }.semantics { contentDescription = tr("Remove {name}", "name" to a.name) },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Outlined.Close, null, Modifier.size(14.dp), tint = Color.White) }
             }
@@ -220,24 +221,24 @@ fun AttachButton(attachments: Attachments) {
         val dir = File(context.cacheDir, "agent-share").apply { mkdirs() }
         val file = File(dir, "shot-${UUID.randomUUID()}.jpg")
         shot = file
-        runCatching { camera.launch(agentFileUri(context, file)) }.onFailure { attachments.error = "No camera app is available." }
+        runCatching { camera.launch(agentFileUri(context, file)) }.onFailure { attachments.error = tr("No camera app is available.") }
         Unit
     }
     // An app that declares the camera permission must hold it to ask the camera app for a picture.
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) takePhoto() else attachments.error = "Melon doesn't have access to the camera."
+        if (granted) takePhoto() else attachments.error = tr("Melon doesn't have access to the camera.")
     }
 
     Box {
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                .clickable { open = true }.semantics { contentDescription = "Attach images or files" },
+                .clickable { open = true }.semantics { contentDescription = tr("Attach images or files") },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Outlined.Add, null, Modifier.size(22.dp)) }
         DropdownMenu(open, { open = false }) {
-            DropdownMenuItem({ Text("Photo Library") }, { open = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) })
+            DropdownMenuItem({ Text(tr("Photo Library")) }, { open = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) })
             if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
-                DropdownMenuItem({ Text("Take Photo") }, {
+                DropdownMenuItem({ Text(tr("Take Photo")) }, {
                     open = false
                     val declared = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
                         .requestedPermissions.orEmpty().contains(Manifest.permission.CAMERA)
@@ -245,9 +246,9 @@ fun AttachButton(attachments: Attachments) {
                     else takePhoto()
                 }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) })
             }
-            DropdownMenuItem({ Text("Choose File") }, { open = false; files.launch(arrayOf("*/*")) }, leadingIcon = { Icon(Icons.Outlined.Folder, null) })
+            DropdownMenuItem({ Text(tr("Choose File")) }, { open = false; files.launch(arrayOf("*/*")) }, leadingIcon = { Icon(Icons.Outlined.Folder, null) })
             if (attachments.clipboardHasImage(context)) {
-                DropdownMenuItem({ Text("Paste Image") }, {
+                DropdownMenuItem({ Text(tr("Paste Image")) }, {
                     open = false
                     context.getSystemService(ClipboardManager::class.java).primaryClip?.let { clip -> scope.launch { attachments.paste(context, clip) } }
                 }, leadingIcon = { Icon(Icons.Outlined.ContentPaste, null) })

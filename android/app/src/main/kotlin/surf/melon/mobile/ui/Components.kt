@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.PI
 import kotlin.math.cos
+import surf.melon.mobile.core.tr
 
 /** A full-screen explanation with one action (iOS's StateView). */
 @Composable
@@ -111,7 +112,7 @@ fun IndeterminateBar(modifier: Modifier = Modifier) {
     val still = stillMotion()
     val track = MaterialTheme.colorScheme.secondaryContainer
     val tint = MaterialTheme.colorScheme.primary
-    Canvas(modifier.fillMaxWidth().height(4.dp).semantics { contentDescription = "Downloading, size unknown" }) {
+    Canvas(modifier.fillMaxWidth().height(4.dp).semantics { contentDescription = tr("Downloading, size unknown") }) {
         val round = CornerRadius(size.height / 2)
         drawRoundRect(track, cornerRadius = round)
         val width = size.width * (if (still) 1f else 0.32f)
@@ -129,7 +130,7 @@ fun IndeterminateArc(modifier: Modifier = Modifier, strokeWidth: Dp = 3.dp) {
     val phase = pendingPhase(if (still) 1800 else 1000)
     val track = MaterialTheme.colorScheme.secondaryContainer
     val tint = MaterialTheme.colorScheme.primary
-    Canvas(modifier.semantics { contentDescription = "Downloading, size unknown" }) {
+    Canvas(modifier.semantics { contentDescription = tr("Downloading, size unknown") }) {
         val inset = strokeWidth.toPx() / 2
         val arc = Size(size.width - inset * 2, size.height - inset * 2)
         val stroke = Stroke(strokeWidth.toPx(), cap = StrokeCap.Round)

@@ -57,6 +57,7 @@ import surf.melon.mobile.ui.AlertDialog
 import surf.melon.mobile.ui.Glass
 import surf.melon.mobile.ui.GlassSurface
 import surf.melon.mobile.ui.IndeterminateArc
+import surf.melon.mobile.core.tr
 
 @Serializable
 data class DownloadState(
@@ -86,8 +87,8 @@ fun DownloadPrompt() {
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
         title = { Text(request.title) },
         text = if (request.message.isEmpty()) null else ({ Text(request.message) }),
-        confirmButton = { AlertButton(onClick = { answer(true) }) { Text("Download") } },
-        dismissButton = { AlertButton(onClick = { answer(false) }) { Text("Cancel") } },
+        confirmButton = { AlertButton(onClick = { answer(true) }) { Text(tr("Download")) } },
+        dismissButton = { AlertButton(onClick = { answer(false) }) { Text(tr("Cancel")) } },
     )
 }
 
@@ -147,12 +148,12 @@ private fun Toast(item: DownloadState) {
                 )
             }
             when (item.state) {
-                "running" -> IconButton(onClick = { send("downloads.cancel") }) { Icon(Icons.Outlined.Close, "Stop Download") }
+                "running" -> IconButton(onClick = { send("downloads.cancel") }) { Icon(Icons.Outlined.Close, tr("Stop Download")) }
                 "finished" -> FilledTonalButton(onClick = {
                     item.path?.let { Downloads.open(it, item.filename) }
                     send("downloads.dismissToast")
                     Melon.send("downloads.seen")
-                }) { Text("Open") }
+                }) { Text(tr("Open")) }
                 else -> {}
             }
         }

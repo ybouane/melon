@@ -97,6 +97,7 @@ import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.drawnOnce
+import surf.melon.mobile.core.tr
 
 // How the phone shows a file that isn't edited: pictures, SVG, PDF, video and audio, and text too big to edit.
 
@@ -107,7 +108,7 @@ private fun Loading() {
 
 @Composable
 private fun NoPreview() {
-    Message(Icons.Outlined.QuestionMark, "No Preview", "The phone can't show this kind of file. Save it to Files or share it to open it in another app.")
+    Message(Icons.Outlined.QuestionMark, tr("No Preview"), tr("The phone can't show this kind of file. Save it to Files or share it to open it in another app."))
 }
 
 /** Pinch and double-tap to zoom, drag to move around while zoomed. */
@@ -159,7 +160,7 @@ fun ImagePreview(path: String) {
     val drawable = result.getOrNull() ?: return NoPreview()
     Zoomable {
         AndroidView(
-            factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.FIT_CENTER; contentDescription = "Image preview" } },
+            factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.FIT_CENTER; contentDescription = tr("Image preview") } },
             modifier = Modifier.fillMaxSize(),
             update = {
                 if (it.drawable !== drawable) {
@@ -256,7 +257,7 @@ fun PdfPreview(path: String) {
                     }
                 } while (event.changes.any { it.pressed })
             }
-        }.semantics { contentDescription = "PDF preview, ${pdf.pages} pages" },
+        }.semantics { contentDescription = tr("PDF preview, {pages} pages", "pages" to pdf.pages) },
     ) {
         val width = maxWidth * zoom
         val pixels = min(2400, constraints.maxWidth * if (zoom > 1.5f) 2 else 1)
@@ -265,7 +266,7 @@ fun PdfPreview(path: String) {
                 items(pdf.pages) { index ->
                     val bitmap by produceState<Bitmap?>(null, index, pixels) { value = withContext(Dispatchers.IO) { runCatching { pdf.render(index, pixels) }.getOrNull() } }
                     Box(Modifier.aspectRatio(pdf.ratios[index]).background(Color.White)) {
-                        bitmap?.let { Image(it.asImageBitmap(), "Page ${index + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.FillWidth) }
+                        bitmap?.let { Image(it.asImageBitmap(), tr("Page {value}", "value" to index + 1), Modifier.fillMaxSize(), contentScale = ContentScale.FillWidth) }
                     }
                 }
             }
@@ -286,7 +287,7 @@ private class RemoteDataSource(private val key: String, private val size: Long) 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         position = dataSpec.position
-        if (position > size) throw IOException("Past the end of the file")
+        if (position > size) throw IOException(tr("Past the end of the file"))
         remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) min(dataSpec.length, size - position) else size - position
         piece = ByteArray(0)
         used = 0
@@ -320,7 +321,7 @@ private class RemoteDataSource(private val key: String, private val size: Long) 
         if (used >= piece.size) {
             piece = fetch()
             used = 0
-            if (piece.isEmpty()) throw IOException("The computer sent nothing")
+            if (piece.isEmpty()) throw IOException(tr("The computer sent nothing"))
         }
         val n = min(min(length, piece.size - used).toLong(), remaining).toInt()
         piece.copyInto(buffer, offset, used, used + n)
@@ -349,7 +350,7 @@ private class FullScreenPlayer(context: Context, private val player: ExoPlayer) 
         setShowNextButton(false)
         setShowPreviousButton(false)
         setBackgroundColor(android.graphics.Color.BLACK)
-        contentDescription = "Full-screen video"
+        contentDescription = tr("Full-screen video")
         setFullscreenButtonClickListener { full -> if (!full) close() }
         setFullscreenButtonState(true)
     }
@@ -424,7 +425,7 @@ fun MediaPreview(key: String, name: String, local: String?, size: Long, audio: B
                 setShowPreviousButton(false)
                 if (audio) { controllerShowTimeoutMs = 0; controllerHideOnTouch = false; showController() }
                 else setFullscreenButtonClickListener { full -> if (full) { fullScreen.open(); setFullscreenButtonState(false) } }
-                contentDescription = if (audio) "Audio player" else "Video player"
+                contentDescription = if (audio) tr("Audio player") else tr("Video player")
             }
         },
         modifier = Modifier.fillMaxSize().background(Color.Black),
@@ -452,7 +453,7 @@ fun TextPreview(path: String) {
                 String(buffer, 0, n)
             }
             val all = bytes.lineSequence().map { it.take(4000) }.toList()
-            if (file.length() > limit) all + "… (the rest isn't shown; save or share the file to see it all)" else all
+            if (file.length() > limit) all + tr("… (the rest isn't shown; save or share the file to see it all)") else all
         }
     }
     val shown = lines ?: return Loading()

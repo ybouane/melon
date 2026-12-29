@@ -20,7 +20,7 @@ public struct AgentThreadCache: Sendable {
 
     static func file(environmentId: String, threadId: String) -> URL {
         let safe = { (s: String) in String(s.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" }.prefix(80)) }
-        return directory.appendingPathComponent(L("{value}-{value2}.json", ["value": safe(environmentId), "value2": safe(threadId)]))
+        return directory.appendingPathComponent("\(safe(environmentId))-\(safe(threadId)).json")
     }
 
     /// What was cached, or nil (none, unreadable, or a shape this build doesn't know).

@@ -239,7 +239,7 @@ private struct NoteRow: View {
             Section {
                 Button(L("Rename"), systemImage: "pencil") { actions.rename(node) }
                 Button(L("Change Icon"), systemImage: "face.smiling") { actions.changeIcon(node) }
-                Button(L(L("Move…")), systemImage: "folder") { actions.move(node) }
+                Button(L("Move…"), systemImage: "folder") { actions.move(node) }
             }
             Button(L("Delete"), systemImage: "trash", role: .destructive) { actions.delete(node) }
         }

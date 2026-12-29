@@ -94,6 +94,8 @@ import surf.melon.mobile.ui.AlertDialog
 import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.OutlinedTextField
 import surf.melon.mobile.ui.glassPlate
+import surf.melon.mobile.core.tr
+import surf.melon.mobile.core.trn
 
 /** The model menu's items: providers as sections, models as choices. */
 @Composable
@@ -116,8 +118,8 @@ fun MenuHeader(title: String) {
 fun CheckedItem(label: String, checked: Boolean, enabled: Boolean = true, icon: ImageVector? = null, onClick: () -> Unit) {
     DropdownMenuItem(
         { Text(label) }, onClick, enabled = enabled,
-        leadingIcon = icon?.let { { Icon(it, null) } } ?: { if (checked) Icon(Icons.Outlined.Check, "Selected") },
-        trailingIcon = if (icon != null && checked) { { Icon(Icons.Outlined.Check, "Selected") } } else null,
+        leadingIcon = icon?.let { { Icon(it, null) } } ?: { if (checked) Icon(Icons.Outlined.Check, tr("Selected")) },
+        trailingIcon = if (icon != null && checked) { { Icon(Icons.Outlined.Check, tr("Selected")) } } else null,
     )
 }
 
@@ -242,12 +244,12 @@ fun ComposerBar(
                 AttachButton(attachments)
                 Box(Modifier.weight(1f)) { chip?.invoke() }
                 when {
-                    stop != null && busy && empty -> SendCircle(Icons.Filled.Stop, "Stop the agent", AgentColors.red, onClick = stop)
+                    stop != null && busy && empty -> SendCircle(Icons.Filled.Stop, tr("Stop the agent"), AgentColors.red, onClick = stop)
                     alternate != null && canSend -> AlternateSend(alternate, send)
                     sending -> Box(Modifier.size(40.dp).clip(CircleShape).background(AgentColors.accent), contentAlignment = Alignment.Center) {
                         Spinner(18.dp, MaterialTheme.colorScheme.onPrimary)
                     }
-                    else -> SendCircle(Icons.Outlined.ArrowUpward, "Send", AgentColors.accent, enabled = canSend, onClick = send)
+                    else -> SendCircle(Icons.Outlined.ArrowUpward, tr("Send"), AgentColors.accent, enabled = canSend, onClick = send)
                 }
             }
         }
@@ -274,18 +276,18 @@ private fun AlternateSend(alternate: ComposerAlternate, send: () -> Unit) {
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(AgentColors.accent)
                 .combinedClickable(onLongClickLabel = alternate.label, onLongClick = { menu = true }, onClick = send)
-                .semantics { contentDescription = if (steers) "Steer" else "Queue" },
+                .semantics { contentDescription = if (steers) tr("Steer") else tr("Queue") },
             contentAlignment = Alignment.Center,
         ) { Icon(if (steers) Icons.Outlined.ArrowOutward else Icons.Outlined.ArrowUpward, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onPrimary) }
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem(
                 { Text(alternate.label) }, { menu = false; alternate.run() },
-                leadingIcon = { Icon(agentIcon(if (alternate.label.startsWith("Steer")) "arrow.up.forward.circle" else "text.append"), null) },
+                leadingIcon = { Icon(agentIcon(if (alternate.label == tr("Steer Now")) "arrow.up.forward.circle" else "text.append"), null) },
             )
             HorizontalDivider()
-            MenuHeader("Send While the Agent Works")
-            CheckedItem("Queues It", !steers, icon = agentIcon("text.append")) { menu = false; alternate.setFollowUp("queue") }
-            CheckedItem("Steers the Turn", steers, icon = agentIcon("arrow.up.forward.circle")) { menu = false; alternate.setFollowUp("steer") }
+            MenuHeader(tr("Send While the Agent Works"))
+            CheckedItem(tr("Queues It"), !steers, icon = agentIcon("text.append")) { menu = false; alternate.setFollowUp("queue") }
+            CheckedItem(tr("Steers the Turn"), steers, icon = agentIcon("arrow.up.forward.circle")) { menu = false; alternate.setFollowUp("steer") }
         }
     }
 }
@@ -357,8 +359,8 @@ private fun ModelChip(tabId: String, chip: StatusState.Chip) {
     Box {
         Row(
             Modifier.height(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                .clickable(onClickLabel = "Change the model from the next turn") { open = true }
-                .padding(horizontal = 14.dp).semantics(mergeDescendants = true) { contentDescription = "Model, ${chip.model}" },
+                .clickable(onClickLabel = tr("Change the model from the next turn")) { open = true }
+                .padding(horizontal = 14.dp).semantics(mergeDescendants = true) { contentDescription = tr("Model, {model}", "model" to chip.model) },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(chip.model, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -368,7 +370,7 @@ private fun ModelChip(tabId: String, chip: StatusState.Chip) {
             ModelMenuItems(chip.menu) { open = false; Melon.send("agent.setModel", params("tabId" to tabId, "id" to it)) }
             if (chip.efforts.isNotEmpty()) {
                 HorizontalDivider()
-                MenuHeader("Reasoning Effort")
+                MenuHeader(tr("Reasoning Effort"))
                 chip.efforts.forEach { e ->
                     CheckedItem(e.title, e.id == chip.effortId) { open = false; Melon.send("agent.setEffort", params("tabId" to tabId, "id" to e.id)) }
                 }
@@ -411,7 +413,7 @@ private fun BannerCard(banner: StatusState.Banner, modifier: Modifier, perform: 
 private fun TaskBar(tasks: List<StatusState.BackgroundTask>, stop: ((String) -> Unit)?) {
     if (tasks.isEmpty()) return
     Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).semantics { contentDescription = "Subagents" },
+        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).semantics { contentDescription = tr("Subagents") },
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         tasks.forEach { t ->
@@ -422,10 +424,10 @@ private fun TaskBar(tasks: List<StatusState.BackgroundTask>, stop: ((String) -> 
                 Spinner(12.dp)
                 Text(t.kind, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
                 t.what?.let { Text(it, Modifier.widthIn(max = 160.dp), style = MaterialTheme.typography.labelMedium, color = AgentColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                t.tools?.let { Text("$it tools", style = MaterialTheme.typography.labelSmall, color = AgentColors.tertiary) }
+                t.tools?.let { Text(trn(it, "{count} tool", "{count} tools"), style = MaterialTheme.typography.labelSmall, color = AgentColors.tertiary) }
                 t.since?.let { ElapsedText(it, style = MaterialTheme.typography.labelSmall, color = AgentColors.tertiary) }
                 if (stop != null) {
-                    Box(Modifier.size(24.dp).clip(CircleShape).clickable { stop(t.id) }.semantics { contentDescription = "Stop ${t.kind}" }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(24.dp).clip(CircleShape).clickable { stop(t.id) }.semantics { contentDescription = tr("Stop {kind}", "kind" to t.kind) }, contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.Stop, null, Modifier.size(16.dp), tint = AgentColors.red)
                     }
                 }
@@ -453,22 +455,22 @@ private fun QueueStrip(queue: List<StatusState.Queued>, act: (op: String, turnId
                 Text(q.text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 var menu by remember { mutableStateOf(false) }
                 Box {
-                    Box(Modifier.size(36.dp).clip(CircleShape).clickable { menu = true }.semantics { contentDescription = "Queued message actions" }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(36.dp).clip(CircleShape).clickable { menu = true }.semantics { contentDescription = tr("Queued message actions") }, contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.MoreHoriz, null, Modifier.size(18.dp))
                     }
                     DropdownMenu(menu, { menu = false }) {
                         val item = @Composable { label: String, icon: ImageVector, enabled: Boolean, run: () -> Unit ->
                             DropdownMenuItem({ Text(label) }, { menu = false; run() }, enabled = enabled, leadingIcon = { Icon(icon, null) })
                         }
-                        if (q.canEdit) item("Edit…", Icons.Outlined.Edit, true) { editText = q.text; editing = q.turnId }
-                        if (q.canSteer) item("Steer Now", agentIcon("arrow.up.forward.circle"), true) { act("steer", q.turnId, null) }
-                        else if (q.canSend) item("Send Now", agentIcon("paperplane"), true) { act("send", q.turnId, null) }
+                        if (q.canEdit) item(tr("Edit…"), Icons.Outlined.Edit, true) { editText = q.text; editing = q.turnId }
+                        if (q.canSteer) item(tr("Steer Now"), agentIcon("arrow.up.forward.circle"), true) { act("steer", q.turnId, null) }
+                        else if (q.canSend) item(tr("Send Now"), agentIcon("paperplane"), true) { act("send", q.turnId, null) }
                         if (q.canMove) {
-                            item("Move Up", Icons.Outlined.ArrowUpward, !q.first) { act("up", q.turnId, null) }
-                            item("Move Down", Icons.Outlined.ArrowDownward, !q.last) { act("down", q.turnId, null) }
+                            item(tr("Move Up"), Icons.Outlined.ArrowUpward, !q.first) { act("up", q.turnId, null) }
+                            item(tr("Move Down"), Icons.Outlined.ArrowDownward, !q.last) { act("down", q.turnId, null) }
                         }
                         DropdownMenuItem(
-                            { Text("Remove", color = AgentColors.red) }, { menu = false; act("cancel", q.turnId, null) },
+                            { Text(tr("Remove"), color = AgentColors.red) }, { menu = false; act("cancel", q.turnId, null) },
                             leadingIcon = { Icon(Icons.Outlined.Close, null, tint = AgentColors.red) },
                         )
                     }
@@ -479,10 +481,10 @@ private fun QueueStrip(queue: List<StatusState.Queued>, act: (op: String, turnId
     editing?.let { id ->
         AlertDialog(
             { editing = null },
-            title = { Text("Edit Queued Message") },
-            text = { OutlinedTextField(editText, { editText = it }, Modifier.fillMaxWidth(), label = { Text("Message") }, maxLines = 8) },
-            confirmButton = { AlertButton({ if (editText.isNotBlank()) act("edit", id, editText); editing = null }) { Text("Save") } },
-            dismissButton = { AlertButton({ editing = null }) { Text("Cancel") } },
+            title = { Text(tr("Edit Queued Message")) },
+            text = { OutlinedTextField(editText, { editText = it }, Modifier.fillMaxWidth(), label = { Text(tr("Message")) }, maxLines = 8) },
+            confirmButton = { AlertButton({ if (editText.isNotBlank()) act("edit", id, editText); editing = null }) { Text(tr("Save")) } },
+            dismissButton = { AlertButton({ editing = null }) { Text(tr("Cancel")) } },
         )
     }
 }
@@ -509,7 +511,7 @@ private fun StatusLineView(line: StatusState.Line, onContinue: () -> Unit) {
                     WorkingDot()
                     val suffix = line.hint?.let { " · $it" }.orEmpty()
                     val since = line.since
-                    if (since != null) ElapsedText(since, prefix = "Working for ", suffix = suffix, style = style) else text("Working$suffix")
+                    if (since != null) ElapsedText(since, prefix = tr("Working for "), suffix = suffix, style = style) else text(tr("Working{suffix}", "suffix" to suffix))
                 }
                 "now" -> {
                     icon(if (line.external) "rectangle.portrait.and.arrow.right" else "gearshape.2", AgentColors.accent)
@@ -519,7 +521,7 @@ private fun StatusLineView(line: StatusState.Line, onContinue: () -> Unit) {
                     icon(if (line.failed) "exclamationmark.triangle.fill" else "stop.circle", if (line.failed) AgentColors.red else AgentColors.secondary)
                     text(line.text.orEmpty())
                     if (line.canContinue) {
-                        Text("Continue", Modifier.clip(CircleShape).clickable(onClick = onContinue).padding(horizontal = 8.dp, vertical = 4.dp), style = style.copy(fontWeight = FontWeight.SemiBold), color = AgentColors.accent)
+                        Text(tr("Continue"), Modifier.clip(CircleShape).clickable(onClick = onContinue).padding(horizontal = 8.dp, vertical = 4.dp), style = style.copy(fontWeight = FontWeight.SemiBold), color = AgentColors.accent)
                     }
                 }
             }

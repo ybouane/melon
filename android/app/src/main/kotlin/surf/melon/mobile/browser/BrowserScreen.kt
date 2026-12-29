@@ -79,6 +79,7 @@ import surf.melon.mobile.ui.LocalBackdrop
 import surf.melon.mobile.ui.MelonTheme
 import surf.melon.mobile.ui.backdropSource
 import surf.melon.mobile.ui.rememberBackdrop
+import surf.melon.mobile.core.tr
 
 /** The `web.page` topic (Features/BrowserFeature.swift). */
 @Serializable
@@ -239,9 +240,9 @@ private fun PageNotice(icon: ImageVector, title: String, content: @Composable ()
 @Composable
 private fun HostLocalView(state: PageState) {
     var copied by remember(state.blocked) { mutableStateOf(false) }
-    PageNotice(Icons.Outlined.DesktopWindows, "Running on ${state.computer}") {
+    PageNotice(Icons.Outlined.DesktopWindows, tr("Running on {computer}", "computer" to state.computer)) {
         Text(
-            "This page is served by ${state.computer} itself. Open it there.",
+            tr("This page is served by {computer} itself. Open it there.", "computer" to state.computer),
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -257,7 +258,7 @@ private fun HostLocalView(state: PageState) {
             copied = true
         }) {
             Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy, null, Modifier.padding(end = 8.dp))
-            Text(if (copied) "Copied" else "Copy Address")
+            Text(if (copied) tr("Copied") else tr("Copy Address"))
         }
     }
 }
@@ -266,7 +267,7 @@ private fun HostLocalView(state: PageState) {
 private fun LoadErrorView(state: PageState) {
     // Covers the WebView's own error page, and takes its touches.
     Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {}) {
-        PageNotice(Icons.Outlined.WifiOff, "Can't open this page") {
+        PageNotice(Icons.Outlined.WifiOff, tr("Can't open this page")) {
             Text(state.error.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             if (state.url != null) {
                 Text(
@@ -276,7 +277,7 @@ private fun LoadErrorView(state: PageState) {
             }
             FilledTonalButton(onClick = { state.send("web.reload") }) {
                 Icon(Icons.Outlined.Refresh, null, Modifier.padding(end = 8.dp))
-                Text("Try Again")
+                Text(tr("Try Again"))
             }
         }
     }

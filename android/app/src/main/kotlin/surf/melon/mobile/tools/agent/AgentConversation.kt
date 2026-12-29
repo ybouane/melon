@@ -64,6 +64,7 @@ import surf.melon.mobile.ui.backdropSource
 import surf.melon.mobile.ui.glassPress
 import surf.melon.mobile.ui.rememberBackdrop
 import surf.melon.mobile.ui.softTop
+import surf.melon.mobile.core.tr
 
 /** One item of the list: a row, or one block of a reply. */
 private class Part(val state: RowState, val part: Int) {
@@ -130,11 +131,11 @@ fun ConversationScreen(
             if (status?.refreshing == true) {
                 GlassSurface(Modifier.padding(top = 8.dp), backdrop = timeline) {
                     Row(
-                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp).semantics(mergeDescendants = true) { contentDescription = "Updating the conversation" },
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp).semantics(mergeDescendants = true) { contentDescription = tr("Updating the conversation") },
                         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Spinner(12.dp)
-                        Text("Updating", style = MaterialTheme.typography.labelMedium, color = AgentColors.secondary)
+                        Text(tr("Updating"), style = MaterialTheme.typography.labelMedium, color = AgentColors.secondary)
                     }
                 }
             }
@@ -144,7 +145,7 @@ fun ConversationScreen(
                         Modifier.size(40.dp).clickable {
                             follow.following = true
                             scope.launch { list.scrollToItem(0) }
-                        }.semantics { contentDescription = "Scroll to the latest message" },
+                        }.semantics { contentDescription = tr("Scroll to the latest message") },
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(20.dp)) }
                 }
@@ -156,9 +157,9 @@ fun ConversationScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Spinner(28.dp)
-                    Text("Loading conversation…", style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
+                    Text(tr("Loading conversation…"), style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
                 }
-                status.empty && error != null -> StateView("sparkles", "Can't Load the Conversation", error, actionTitle = "Try Again") {
+                status.empty && error != null -> StateView("sparkles", tr("Can't Load the Conversation"), error, actionTitle = tr("Try Again")) {
                     Melon.send("agent.retry", params("tabId" to tabId))
                 }
             }
@@ -260,11 +261,11 @@ private fun Timeline(
         if (status?.hasEarlier == true) {
             item(key = "earlier") {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp).semantics(mergeDescendants = true) { contentDescription = "Loading earlier messages" },
+                    Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp).semantics(mergeDescendants = true) { contentDescription = tr("Loading earlier messages") },
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Spinner(14.dp)
-                    Text("Loading earlier messages…", style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary.copy(alpha = if (paging || status.loadingEarlier) 1f else 0.6f))
+                    Text(tr("Loading earlier messages…"), style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary.copy(alpha = if (paging || status.loadingEarlier) 1f else 0.6f))
                 }
             }
         }

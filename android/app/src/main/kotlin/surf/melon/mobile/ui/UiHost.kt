@@ -17,6 +17,7 @@ import android.view.inputmethod.InputMethodManager
 import java.io.ByteArrayOutputStream
 import kotlinx.serialization.json.jsonPrimitive
 import surf.melon.mobile.core.Host
+import surf.melon.mobile.core.tr
 
 /** Haptics, clipboard, keyboard and the demo's drawn pictures. */
 fun installUiHost(context: Context) {
@@ -31,7 +32,7 @@ fun installUiHost(context: Context) {
         )
     }
     Host.on("clipboard.copy") { p ->
-        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Melon", p["text"]?.jsonPrimitive?.content))
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr("Melon"), p["text"]?.jsonPrimitive?.content))
     }
     Host.on("keyboard.dismiss") {
         val activity = Host.activity ?: return@on

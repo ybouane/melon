@@ -73,6 +73,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.core.view.WindowCompat
+import surf.melon.mobile.core.tr
 
 // Material's menus, alerts and sheets, on glass. Same names and parameters: a file uses these by importing them from here.
 
@@ -208,7 +209,7 @@ fun ModalBottomSheet(
                 // Above the keyboard too: the panel reaches behind it, what is on it stays in sight.
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
         ) {
-            Box(Modifier.fillMaxWidth(), Alignment.Center) { Grabber(Modifier.semantics { contentDescription = "Drag handle" }) }
+            Box(Modifier.fillMaxWidth(), Alignment.Center) { Grabber(Modifier.semantics { contentDescription = tr("Drag handle") }) }
             CompositionLocalProvider(LocalWindowBackdrop provides if (glass) under else own, LocalBackdrop provides null) { content() }
         }
     }

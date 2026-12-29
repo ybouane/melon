@@ -231,14 +231,15 @@ enum RelativeTime {
     static func string(_ date: Date) -> String {
         let interval = date.timeIntervalSinceNow
         let s = Int(abs(interval).rounded())
-        let (n, unit): (Int, String) =
-            if s < 60 { (s, "sec.") }
-            else if s < 3600 { (s / 60, "min.") }
-            else if s < 86400 { (s / 3600, "hr.") }
-            else if s < 7 * 86400 { (s / 86400, s / 86400 == 1 ? "day" : "days") }
-            else if s < 30 * 86400 { (s / (7 * 86400), "wk.") }
-            else if s < 365 * 86400 { (s / (30 * 86400), "mo.") }
-            else { (s / (365 * 86400), "yr.") }
-        return interval < 0 ? "\(n) \(unit) ago" : "in \(n) \(unit)"
+        let past = interval < 0
+        if s < 60 { return past ? L("{count} sec. ago", ["count": s]) : L("in {count} sec.", ["count": s]) }
+        if s < 3600 { return past ? L("{count} min. ago", ["count": s / 60]) : L("in {count} min.", ["count": s / 60]) }
+        if s < 86400 { return past ? L("{count} hr. ago", ["count": s / 3600]) : L("in {count} hr.", ["count": s / 3600]) }
+        if s < 7 * 86400 {
+            return past ? LN(s / 86400, "{count} day ago", "{count} days ago") : LN(s / 86400, "in {count} day", "in {count} days")
+        }
+        if s < 30 * 86400 { return past ? L("{count} wk. ago", ["count": s / (7 * 86400)]) : L("in {count} wk.", ["count": s / (7 * 86400)]) }
+        if s < 365 * 86400 { return past ? L("{count} mo. ago", ["count": s / (30 * 86400)]) : L("in {count} mo.", ["count": s / (30 * 86400)]) }
+        return past ? L("{count} yr. ago", ["count": s / (365 * 86400)]) : L("in {count} yr.", ["count": s / (365 * 86400)])
     }
 }

@@ -61,6 +61,7 @@ import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.OutlinedTextField
 import surf.melon.mobile.ui.glassPlate
+import surf.melon.mobile.core.tr
 
 // Searching inside files (iOS's ContentSearchView): the filters and the matching lines, in the folder's list.
 
@@ -91,7 +92,7 @@ data class GrepType(val ext: String, val count: Int, val on: Boolean)
 @Composable
 fun SearchScopes(inFiles: Boolean, pick: (Boolean) -> Unit) {
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        listOf("Names", "In Files").forEachIndexed { i, label ->
+        listOf(tr("Names"), tr("In Files")).forEachIndexed { i, label ->
             SegmentedButton(
                 selected = inFiles == (i == 1), onClick = { pick(i == 1) },
                 shape = SegmentedButtonDefaults.itemShape(i, 2), icon = {},
@@ -114,7 +115,7 @@ fun LazyListScope.contentSearch(
                 Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
             ) {
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant
-                Icon(if (file.closed) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore, if (file.closed) "Show matches" else "Hide matches", Modifier.size(18.dp), tint = muted)
+                Icon(if (file.closed) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore, if (file.closed) tr("Show matches") else tr("Hide matches"), Modifier.size(18.dp), tint = muted)
                 Text(file.name, fontWeight = FontWeight.SemiBold, maxLines = 1, style = MaterialTheme.typography.bodyMedium)
                 Text(file.inside, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.StartEllipsis, style = MaterialTheme.typography.bodySmall, color = muted)
                 Text("${file.count}", style = MaterialTheme.typography.bodySmall, color = muted)
@@ -124,7 +125,7 @@ fun LazyListScope.contentSearch(
             val first = match.line == file.matches.first().line
             val last = match.line == file.matches.last().line
             GroupRow(if (first) 0 else 1, if (last) (if (first) 1 else 2) else 3, dividerInset = 54) {
-                MatchRow(match, { open(file.path, match.line) }, { copy("Line", match.text) }, { copy("Path", file.path) })
+                MatchRow(match, { open(file.path, match.line) }, { copy(tr("Line"), match.text) }, { copy(tr("Path"), file.path) })
             }
         }
     }
@@ -138,39 +139,39 @@ private fun Filters(tabId: String, state: GrepState, folders: Boolean, toggleFol
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
         ) {
-            Chip(state.caseSensitive, "Match case", { set("caseSensitive", !state.caseSensitive) }) { Text("Aa", fontFamily = FontFamily.Monospace) }
-            Chip(state.word, "Whole word", { set("word", !state.word) }) { Text("ab", fontFamily = FontFamily.Monospace) }
-            Chip(state.regex, "Regular expression", { set("regex", !state.regex) }) { Text(".*", fontFamily = FontFamily.Monospace) }
+            Chip(state.caseSensitive, tr("Match case"), { set("caseSensitive", !state.caseSensitive) }) { Text(tr("Aa"), fontFamily = FontFamily.Monospace) }
+            Chip(state.word, tr("Whole word"), { set("word", !state.word) }) { Text("ab", fontFamily = FontFamily.Monospace) }
+            Chip(state.regex, tr("Regular expression"), { set("regex", !state.regex) }) { Text(".*", fontFamily = FontFamily.Monospace) }
             var types by remember { mutableStateOf(false) }
             LaunchedEffect(tabId) { Melon.send("files.grep.types", params("tabId" to tabId)) }
             Box {
                 val picked = state.types.filter { it.on }.joinToString(" ") { ".${it.ext}" }
-                Chip(picked.isNotEmpty(), "File types", { types = true }) {
-                    Text(picked.ifEmpty { "All types" })
+                Chip(picked.isNotEmpty(), tr("File types"), { types = true }) {
+                    Text(picked.ifEmpty { tr("All types") })
                     Icon(Icons.Outlined.UnfoldMore, null, Modifier.size(16.dp))
                 }
                 // Stays open while types are picked.
                 DropdownMenu(types, { types = false }) {
-                    DropdownMenuItem({ Text("All Types") }, onClick = { set("type", ""); types = false })
+                    DropdownMenuItem({ Text(tr("All Types")) }, onClick = { set("type", ""); types = false })
                     state.types.forEach { t ->
                         DropdownMenuItem(
                             { Text(".${t.ext} (${t.count})") }, onClick = { set("type", t.ext) },
-                            trailingIcon = { if (t.on) Icon(Icons.Outlined.Check, "Picked") },
+                            trailingIcon = { if (t.on) Icon(Icons.Outlined.Check, tr("Picked")) },
                         )
                     }
                 }
             }
-            Chip(state.include.isNotEmpty() || state.exclude.isNotEmpty() || state.ignored, "Folders", toggleFolders) {
-                Text("Folders")
+            Chip(state.include.isNotEmpty() || state.exclude.isNotEmpty() || state.ignored, tr("Folders"), toggleFolders) {
+                Text(tr("Folders"))
                 Icon(if (folders) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(16.dp))
             }
         }
         if (folders) {
-            Globs(state.include, "Only in: src, *.test.ts") { set("include", it) }
-            Globs(state.exclude, "Leave out: dist, *.min.js") { set("exclude", it) }
+            Globs(state.include, tr("Only in: src, *.test.ts")) { set("include", it) }
+            Globs(state.exclude, tr("Leave out: dist, *.min.js")) { set("exclude", it) }
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Ignored files", Modifier.weight(1f))
-                Switch(state.ignored, { set("ignored", it) }, Modifier.semantics { contentDescription = "Ignored files" })
+                Text(tr("Ignored files"), Modifier.weight(1f))
+                Switch(state.ignored, { set("ignored", it) }, Modifier.semantics { contentDescription = tr("Ignored files") })
             }
         }
         Text(
@@ -224,8 +225,8 @@ private fun MatchRow(match: GrepMatch, open: () -> Unit, copyLine: () -> Unit, c
         }
         Text(marked, Modifier.weight(1f), style = mono, maxLines = 2, overflow = TextOverflow.Ellipsis)
         DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem({ Text("Copy Line") }, onClick = { menu = false; copyLine() })
-            DropdownMenuItem({ Text("Copy Path") }, onClick = { menu = false; copyPath() })
+            DropdownMenuItem({ Text(tr("Copy Line")) }, onClick = { menu = false; copyLine() })
+            DropdownMenuItem({ Text(tr("Copy Path")) }, onClick = { menu = false; copyPath() })
         }
     }
 }

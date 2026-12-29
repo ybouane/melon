@@ -288,17 +288,17 @@ final class WebPage {
         let host = url.host(percentEncoded: false) ?? url.absoluteString
         lastError = switch () {
         case _ where kind == .certificate:
-            "The certificate for this server is invalid. You might be connecting to a server that is pretending to be “\(host)” which could put your confidential information at risk."
-        case _ where code.contains("INTERNET_DISCONNECTED"): "The Internet connection appears to be offline."
+            L("The certificate for this server is invalid. You might be connecting to a server that is pretending to be “{host}” which could put your confidential information at risk.", ["host": host])
+        case _ where code.contains("INTERNET_DISCONNECTED"): L("The Internet connection appears to be offline.")
         case _ where code.contains("LOCAL_NETWORK_PERMISSION"):
-            "Melon isn't allowed to reach devices on your local network. Allow “Nearby devices” for Melon in Settings, then try again."
-        case _ where code.contains("NAME_NOT_RESOLVED"): "A server with the specified hostname could not be found."
-        case _ where code.contains("TIMED_OUT"): "The request timed out."
-        case _ where code.contains("CONNECTION_REFUSED") || code.contains("ADDRESS_UNREACHABLE"): "Could not connect to the server."
-        case _ where code.contains("SSL"): "A secure connection to the server cannot be made."
-        case _ where code.contains("TOO_MANY_REDIRECTS"): "Too many redirects occurred."
-        case _ where code.contains("CONNECTION") || code.contains("EMPTY_RESPONSE") || code.contains("NETWORK_CHANGED"): "The network connection was lost."
-        default: "The page couldn't be loaded (\(code.replacingOccurrences(of: "net::", with: "")))."
+            L("Melon isn't allowed to reach devices on your local network. Allow “Nearby devices” for Melon in Settings, then try again.")
+        case _ where code.contains("NAME_NOT_RESOLVED"): L("A server with the specified hostname could not be found.")
+        case _ where code.contains("TIMED_OUT"): L("The request timed out.")
+        case _ where code.contains("CONNECTION_REFUSED") || code.contains("ADDRESS_UNREACHABLE"): L("Could not connect to the server.")
+        case _ where code.contains("SSL"): L("A secure connection to the server cannot be made.")
+        case _ where code.contains("TOO_MANY_REDIRECTS"): L("Too many redirects occurred.")
+        case _ where code.contains("CONNECTION") || code.contains("EMPTY_RESPONSE") || code.contains("NETWORK_CHANGED"): L("The network connection was lost.")
+        default: L("The page couldn't be loaded ({value}).", ["value": code.replacingOccurrences(of: "net::", with: "")])
         }
     }
 
@@ -310,7 +310,7 @@ final class WebPage {
         committedOnce = false
         if recentCrashes.count >= 3 {
             recentCrashes = []
-            lastError = "This page keeps crashing."
+            lastError = L("This page keeps crashing.")
         } else if let url {
             load(url)
         }

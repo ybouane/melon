@@ -2,6 +2,7 @@ package surf.melon.mobile.settings
 
 import kotlinx.serialization.Serializable
 import surf.melon.mobile.core.ThemeState
+import surf.melon.mobile.core.tr
 
 // The topics of native/Sources/MelonAndroid/Features: Settings, Server, SpaceSettings, Account and Pair.
 
@@ -40,7 +41,7 @@ internal data class SettingsState(
 @Serializable
 internal data class ServerState(
     val exists: Boolean,
-    val name: String = "Server",
+    val name: String = tr("Server"),
     val keyChanged: Boolean = false,
     val needsPairing: Boolean = false,
     val status: StatusState? = null,

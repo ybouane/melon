@@ -194,7 +194,7 @@ final class SyncService: SyncImpl {
             if let refused = cache.refused?.values, !refused.isEmpty {
                 store?.status = .failed(refused.contains { $0.error == "quota_exceeded" }
                     ? L("Your Melon Cloud storage is full: some changes aren't synced.")
-                    : L("Some changes aren't synced: check this {value}'s date and time.", ["value": MelonPlatform.name == "ios" ? "iPhone" : "device"]))
+                    : MelonPlatform.name == "ios" ? L("Some changes aren't synced: check this iPhone's date and time.") : L("Some changes aren't synced: check this device's date and time."))
             } else {
                 store?.status = .upToDate(at: Date())
             }
@@ -233,7 +233,7 @@ final class SyncService: SyncImpl {
                 ops.append(.object(op))
             }
             if ops.isEmpty { break }
-            let r = try await api.request(L("POST"), "/v1/sync/push", body: ["ops": .array(ops)])
+            let r = try await api.request("POST", "/v1/sync/push", body: ["ops": .array(ops)])
             var incoming: [JSON] = []
             var acknowledged = 0
             for res in r["results"]?.array ?? [] {
@@ -632,7 +632,7 @@ final class SyncService: SyncImpl {
         for p in r["purges"]?.array ?? [] {
             guard let sid = p["spaceId"]?.string else { continue }
             purge(spaceId: sid)
-            _ = try? await api.request(L("POST"), "/v1/purges/\(sid)/ack")
+            _ = try? await api.request("POST", "/v1/purges/\(sid)/ack")
         }
         rebuild()
         save()
@@ -660,7 +660,7 @@ final class SyncService: SyncImpl {
 
     /// Ask the owner for access to a Space's environment (pending until the owner issues it, or the active grant).
     func requestAccess(spaceId: String) async throws -> SpaceGrant {
-        let r = try await api.request(L("POST"), "/v1/shares/\(spaceId)/access", body: [:])
+        let r = try await api.request("POST", "/v1/shares/\(spaceId)/access", body: [:])
         guard let g = SyncMapper.grant(r["grant"] ?? r) else { throw MelonKitError.protocolError("Melon Cloud sent an unexpected grant.") }
         cache.grants.removeAll { $0.id == g.id }
         cache.grants.append(g)

@@ -86,9 +86,9 @@ final class AddressModel {
             clear()
             agentMode = true
         case .agent(let agent, let prompt):
-            start("Starting \(agent.title)…") { try await model.startAgent(agent, prompt: prompt, in: model.selectedSpaceId) }
+            start(L("Starting {title}…", ["title": agent.title])) { try await model.startAgent(agent, prompt: prompt, in: model.selectedSpaceId) }
         case .runCommand(let command):
-            start("Opening a terminal…") { try await model.runInNewTerminal(command, in: model.selectedSpaceId) }
+            start(L("Opening a terminal…")) { try await model.runInNewTerminal(command, in: model.selectedSpaceId) }
         default: break
         }
     }
@@ -226,15 +226,15 @@ enum BrowserAddressFeature {
             } : [],
             favorites: model.isPrivateSelected ? [] : model.phone.favorites.prefix(8).map { Favorite(id: $0.id, title: $0.title, url: $0.url) },
             agents: agents.map {
-                Agent(id: $0.threadId, title: $0.title.isEmpty ? "Agent session" : $0.title, detail: StartPage.agentDetail($0, model: model),
+                Agent(id: $0.threadId, title: $0.title.isEmpty ? L("Agent session") : $0.title, detail: StartPage.agentDetail($0, model: model),
                       label: $0.title, needsYou: $0.status == .needsYou, attention: "\($0.badge.attention)", running: $0.badge.running)
             },
             tabs: StartPage.recentTabs(model, agentRows: agents.count).map { Recent(id: $0.id, title: $0.title.isEmpty ? $0.url : $0.title, url: $0.url) },
             theme: state, mark: state.mark, overPage: overPage, inPanel: inPanel, hasRoute: model.route != nil,
             padLayout: model.padLayout, padCommandBar: model.padCommandBar,
-            terminals: entry.openTerminals.map { Terminal(id: $0.id, title: "Open “\(model.shownTitle($0))”") },
+            terminals: entry.openTerminals.map { Terminal(id: $0.id, title: L("Open “{value}”", ["value": model.shownTitle($0)])) },
             terminalMessage: StartPage.terminalChoiceMessage(),
-            newTerminalTitle: "New Terminal on \(ThisDevice.spaceName)")
+            newTerminalTitle: ThisDevice.isPad ? L("New Terminal on this tablet") : L("New Terminal on this phone"))
     }
 
     private struct Text: Encodable { var text: String? }

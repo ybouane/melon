@@ -400,7 +400,7 @@ private struct StepRow: View {
             Text(p.text ?? "").font(.caption).foregroundStyle(.secondary)
         default:
             if let out = p.output, !out.isEmpty { OutputPreview(text: out) }
-            else { Text(item.isActive ? L(L("Running…")) : L("No output")).font(.caption).foregroundStyle(.secondary) }
+            else { Text(item.isActive ? L("Running…") : L("No output")).font(.caption).foregroundStyle(.secondary) }
         }
     }
 }
@@ -789,7 +789,7 @@ struct QueueStrip: View {
                             .background(.quaternary.opacity(0.6), in: .capsule)
                         Text(q.text).font(.footnote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                         Menu {
-                            if model.canEditQueue { Button(L(L("Edit…")), systemImage: "pencil") { editText = q.text; editing = q } }
+                            if model.canEditQueue { Button(L("Edit…"), systemImage: "pencil") { editText = q.text; editing = q } }
                             if q.gate != "external_free" {
                                 if model.isBusy { Button(L("Steer Now"), systemImage: "arrow.up.forward.circle") { Task { await model.steerNow(q.turnId) } } }
                                 else if model.canEditQueue { Button(L("Send Now"), systemImage: "paperplane") { Task { await model.sendNow(q.turnId) } } }

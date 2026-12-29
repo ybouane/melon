@@ -67,6 +67,8 @@ import surf.melon.mobile.tools.files.FileStack
 import surf.melon.mobile.tools.files.FileStacks
 import surf.melon.mobile.ui.ModalBottomSheet
 import surf.melon.mobile.ui.StateView
+import surf.melon.mobile.core.tr
+import surf.melon.mobile.ui.LeftToRight
 
 /** `text` cut into its lines, styles kept. */
 private fun splitLines(text: AnnotatedString): List<AnnotatedString> {
@@ -83,21 +85,23 @@ private fun splitLines(text: AnnotatedString): List<AnnotatedString> {
 /** Monospaced lines that scroll both ways, drawing only the ones in view (a command can print thousands). */
 @Composable
 private fun CodeLines(text: AnnotatedString, modifier: Modifier = Modifier, followEnd: Boolean = false, style: TextStyle = monoStyle) {
-    val lines = remember(text) { splitLines(text) }
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val charWidth = remember(style, density) { with(density) { measurer.measure("0000000000", style).size.width.toDp() } / 10 }
-    val longest = remember(lines) { lines.maxOfOrNull { it.length } ?: 0 }
-    val list = rememberLazyListState()
-    if (followEnd) LaunchedEffect(text) { if (lines.isNotEmpty()) list.scrollToItem(lines.size - 1) }
-    BoxWithConstraints(modifier) {
-        // Wide enough for the longest line (a tab or a wide character gets the slack), at least the view.
-        val width = maxOf(maxWidth, charWidth * (longest.coerceAtMost(2000) + 4) + 24.dp)
-        Box(Modifier.horizontalScroll(rememberScrollState())) {
-            SelectionContainer {
-                LazyColumn(Modifier.width(width).fillMaxHeight(), state = list) {
-                    items(lines.size) { i ->
-                        Text(lines[i], Modifier.padding(horizontal = 12.dp), style = style, softWrap = false, maxLines = 1)
+    LeftToRight {
+        val lines = remember(text) { splitLines(text) }
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val charWidth = remember(style, density) { with(density) { measurer.measure("0000000000", style).size.width.toDp() } / 10 }
+        val longest = remember(lines) { lines.maxOfOrNull { it.length } ?: 0 }
+        val list = rememberLazyListState()
+        if (followEnd) LaunchedEffect(text) { if (lines.isNotEmpty()) list.scrollToItem(lines.size - 1) }
+        BoxWithConstraints(modifier) {
+            // Wide enough for the longest line (a tab or a wide character gets the slack), at least the view.
+            val width = maxOf(maxWidth, charWidth * (longest.coerceAtMost(2000) + 4) + 24.dp)
+            Box(Modifier.horizontalScroll(rememberScrollState())) {
+                SelectionContainer {
+                    LazyColumn(Modifier.width(width).fillMaxHeight(), state = list) {
+                        items(lines.size) { i ->
+                            Text(lines[i], Modifier.padding(horizontal = 12.dp), style = style, softWrap = false, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -115,12 +119,12 @@ fun CommandOutputSheet(tabId: String, itemId: String, onDone: () -> Unit) {
     }
     ModalBottomSheet(onDone, sheetState = rememberModalBottomSheetState(), contentColor = MaterialTheme.colorScheme.onSurface) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onDone) { Text("Done") }
-            Text("Command", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            TextButton(onDone) { Text(tr("Done")) }
+            Text(tr("Command"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             if (state?.canStop == true) {
-                IconButton({ Melon.send("agent.stopTask", params("tabId" to tabId, "id" to itemId)) }) { Icon(Icons.Filled.Stop, "Stop", tint = AgentColors.red) }
+                IconButton({ Melon.send("agent.stopTask", params("tabId" to tabId, "id" to itemId)) }) { Icon(Icons.Filled.Stop, tr("Stop"), tint = AgentColors.red) }
             }
-            IconButton({ Melon.send("agent.copyOutput", params("tabId" to tabId, "id" to itemId)) }) { Icon(Icons.Outlined.ContentCopy, "Copy Output") }
+            IconButton({ Melon.send("agent.copyOutput", params("tabId" to tabId, "id" to itemId)) }) { Icon(Icons.Outlined.ContentCopy, tr("Copy Output")) }
         }
         val s = state ?: run {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(24.dp) }
@@ -133,13 +137,13 @@ fun CommandOutputSheet(tabId: String, itemId: String, onDone: () -> Unit) {
                 if (s.running) {
                     Spinner(12.dp)
                     val since = s.since
-                    if (since != null) ElapsedText(since, prefix = "Running · ", style = style) else Text("Running", style = style, color = AgentColors.secondary)
+                    if (since != null) ElapsedText(since, prefix = tr("Running · "), style = style) else Text(tr("Running"), style = style, color = AgentColors.secondary)
                 } else {
                     val code = s.exitCode
                     when {
-                        code != null -> Outcome(if (code == 0) "checkmark.circle.fill" else "xmark.circle.fill", "Exit $code", if (code == 0) AgentColors.green else AgentColors.red)
-                        s.failed -> Outcome("xmark.circle.fill", "Failed", AgentColors.red)
-                        s.stopped -> Outcome("stop.circle", "Stopped", AgentColors.secondary)
+                        code != null -> Outcome(if (code == 0) "checkmark.circle.fill" else "xmark.circle.fill", tr("Exit {code}", "code" to code), if (code == 0) AgentColors.green else AgentColors.red)
+                        s.failed -> Outcome("xmark.circle.fill", tr("Failed"), AgentColors.red)
+                        s.stopped -> Outcome("stop.circle", tr("Stopped"), AgentColors.secondary)
                     }
                     s.took?.let { Text(it, style = style.copy(fontFeatureSettings = "tnum"), color = AgentColors.secondary) }
                 }

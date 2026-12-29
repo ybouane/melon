@@ -17,7 +17,7 @@ enum SettingsText {
     static func sync(_ status: SyncStatus) -> String {
         switch status {
         case .off: L("Off")
-        case .syncing: L(L("Syncing…"))
+        case .syncing: L("Syncing…")
         case .upToDate(let at): L("Up to date · {value}", ["value": RelativeTime.string(at)])
         case .offline: L("Offline")
         case .failed(let why): why
@@ -37,7 +37,7 @@ enum SettingsText {
         case .waitingForApproval(_, _, let declined): declined ? L("Declined") : L("Waiting for approval")
         case .failed: L("Problem")
         case .changed: L("Reset elsewhere")
-        case .checking, .off: L(L("Checking…"))
+        case .checking, .off: L("Checking…")
         case .ready: L("On")
         }
     }

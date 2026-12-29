@@ -120,6 +120,7 @@ enum AppFeature {
     }
 
     struct Flag: Decodable { var on: Bool }
+    struct Language: Decodable { var language: String; var catalog: String }
     struct Link: Decodable { var url: String }
     struct Sheet: Decodable { var kind: String; var arg: String? }
 
@@ -127,6 +128,7 @@ enum AppFeature {
         let model = { AppHost.model! }
         Bridge.topic("app") { state() }
         Bridge.action("app.system") { (p: Flag) in AppHost.system.dark = p.on }
+        Bridge.action("app.language") { (p: Language) in L10n.load(language: p.language, data: Data(p.catalog.utf8)) }
         Bridge.action("app.background") { model().didEnterBackground(); DefaultsStore.save() }
         Bridge.action("app.foreground") { model().didBecomeActive() }
         Bridge.action("app.openURL") { (p: Link) in if let url = URL(string: p.url) { model().handle(url: url) } }

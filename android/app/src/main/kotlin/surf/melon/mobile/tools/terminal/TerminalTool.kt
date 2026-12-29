@@ -72,6 +72,7 @@ import surf.melon.mobile.tools.ToolState
 import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.GlassSurface
 import surf.melon.mobile.ui.StateView
+import surf.melon.mobile.core.tr
 
 @Serializable
 data class TerminalState(
@@ -196,8 +197,8 @@ private fun KeyboardButton(shown: Boolean, state: TerminalState?, toggle: () -> 
     Box {
         Box(
             Modifier.size(44.dp).clip(CircleShape)
-                .combinedClickable(onLongClickLabel = "Choose the letters or the terminal keyboard", onLongClick = { menu = true }, onClick = toggle)
-                .semantics { contentDescription = if (shown) "Hide keyboard" else "Show keyboard" },
+                .combinedClickable(onLongClickLabel = tr("Choose the letters or the terminal keyboard"), onLongClick = { menu = true }, onClick = toggle)
+                .semantics { contentDescription = if (shown) tr("Hide keyboard") else tr("Show keyboard") },
             contentAlignment = Alignment.Center,
         ) { Icon(if (shown) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard, null, tint = MaterialTheme.colorScheme.onSurface) }
         // Not focusable, so that the system keyboard stays up under the menu.
@@ -207,20 +208,20 @@ private fun KeyboardButton(shown: Boolean, state: TerminalState?, toggle: () -> 
             fun item(title: String, selected: Boolean, icon: @Composable (() -> Unit)? = null, pick: () -> Unit) = DropdownMenuItem(
                 text = { Text(title) },
                 leadingIcon = icon,
-                trailingIcon = { if (selected) Icon(Icons.Outlined.Check, "Selected") },
+                trailingIcon = { if (selected) Icon(Icons.Outlined.Check, tr("Selected")) },
                 onClick = { menu = false; pick() },
             )
             val mode = state?.keyboardMode ?: "system"
-            item("Letters Keyboard", mode == "system", { Icon(Icons.Outlined.Keyboard, null) }) { choose("terminal.keyboardMode", "system") }
-            item("Terminal Keyboard", mode == "terminal", { Icon(Icons.Outlined.KeyboardCommandKey, null) }) { choose("terminal.keyboardMode", "terminal") }
+            item(tr("Letters Keyboard"), mode == "system", { Icon(Icons.Outlined.Keyboard, null) }) { choose("terminal.keyboardMode", "system") }
+            item(tr("Terminal Keyboard"), mode == "terminal", { Icon(Icons.Outlined.KeyboardCommandKey, null) }) { choose("terminal.keyboardMode", "terminal") }
             HorizontalDivider()
             val caps = state?.capsAction ?: "caps"
-            for ((value, title) in listOf("caps" to "Caps Lock", "ctrl" to "Control", "esc" to "Escape")) {
+            for ((value, title) in listOf("caps" to tr("Caps Lock"), "ctrl" to tr("Control"), "esc" to tr("Escape"))) {
                 item(title, caps == value) { choose("terminal.capsAction", value) }
             }
             if (shown) {
                 HorizontalDivider()
-                item("Hide Keyboard", false, { Icon(Icons.Outlined.KeyboardHide, null) }, hide)
+                item(tr("Hide Keyboard"), false, { Icon(Icons.Outlined.KeyboardHide, null) }, hide)
             }
         }
     }
@@ -232,24 +233,24 @@ private fun Overlay(state: TerminalState, fit: () -> Unit, reattach: () -> Unit)
         when (state.phase) {
             "attaching" -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CircularProgressIndicator(Modifier.size(28.dp))
-                Text("Attaching…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Attaching…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             "reconnecting" -> Capsule(Modifier.align(Alignment.TopCenter).padding(top = 6.dp)) {
                 Icon(Icons.Outlined.Sync, null, Modifier.size(16.dp))
-                Text("Reconnecting…", style = MaterialTheme.typography.labelLarge)
+                Text(tr("Reconnecting…"), style = MaterialTheme.typography.labelLarge)
             }
             "exited" -> Capsule(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)) {
-                Text(state.code?.let { "Process exited ($it)" } ?: "Process exited", style = MaterialTheme.typography.labelLarge)
-                FilledTonalButton(onClick = reattach) { Text("Reattach") }
+                Text(state.code?.let { tr("Process exited ({it})", "it" to it) } ?: tr("Process exited"), style = MaterialTheme.typography.labelLarge)
+                FilledTonalButton(onClick = reattach) { Text(tr("Reattach")) }
             }
             "failed" -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                StateView("apple.terminal", "Can't Attach", state.message, actionTitle = "Try Again", onAction = reattach)
+                StateView("apple.terminal", tr("Can't Attach"), state.message, actionTitle = tr("Try Again"), onAction = reattach)
             }
             // The computer is using it at its own width: a tap gives it back this device's.
             "live" -> if (state.foreignSized) {
                 Capsule(Modifier.align(Alignment.TopCenter).padding(top = 6.dp), onClick = fit) {
                     Icon(Icons.Outlined.CloseFullscreen, null, Modifier.size(16.dp))
-                    Text("Sized for ${state.computer} · Fit to Phone", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text(tr("Sized for {computer} · Fit to Phone", "computer" to state.computer), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 1)
                 }
             }
         }

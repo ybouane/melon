@@ -49,6 +49,7 @@ import kotlinx.serialization.Serializable
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.drawnOnce
+import surf.melon.mobile.core.tr
 
 /** The page Swift built: with web content or without, and whether that is allowed for good in this Space. */
 @Serializable
@@ -74,7 +75,7 @@ fun HtmlPreview(key: String, contentID: Int, onOpen: (String) -> Unit) {
     }
     var crashed by remember(key, contentID) { mutableStateOf(false) }
     val shown = page ?: return Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-    if (crashed) return Message(Icons.Outlined.QuestionMark, "No Preview", "The page stopped working. Show the source to read it.")
+    if (crashed) return Message(Icons.Outlined.QuestionMark, tr("No Preview"), tr("The page stopped working. Show the source to read it."))
     val scope = rememberCoroutineScope()
     val links = LocalUriHandler.current
     val open by rememberUpdatedState(onOpen)
@@ -90,8 +91,8 @@ fun HtmlPreview(key: String, contentID: Int, onOpen: (String) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         if (shown.web || blocked) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
             Text(
-                if (!shown.web) "This page tried to load content from the web."
-                else if (shown.always) "Web content is allowed in this Space." else "Web content is allowed.",
+                if (!shown.web) tr("This page tried to load content from the web.")
+                else if (shown.always) tr("Web content is allowed in this Space.") else tr("Web content is allowed."),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row {
@@ -100,13 +101,13 @@ fun HtmlPreview(key: String, contentID: Int, onOpen: (String) -> Unit) {
                     once = false
                     blocked = false
                     changed++
-                }) { Text("Stop Allowing") }
+                }) { Text(tr("Stop Allowing")) }
                 else {
-                    TextButton({ once = true }) { Text("Allow Once") }
+                    TextButton({ once = true }) { Text(tr("Allow Once")) }
                     TextButton({
                         Melon.send("files.file.htmlAlways", params("key" to key))
                         changed++
-                    }) { Text("Always in This Space") }
+                    }) { Text(tr("Always in This Space")) }
                 }
             }
         }
@@ -158,7 +159,7 @@ private fun PageView(html: String, modifier: Modifier, heard: (String) -> Unit, 
                 }
             }
         },
-        modifier = modifier.semantics { contentDescription = "HTML preview" },
+        modifier = modifier.semantics { contentDescription = tr("HTML preview") },
         update = { if (it.tag != html) { it.tag = html; it.loadDataWithBaseURL(null, html, "text/html", "utf-8", null) } },
         onRelease = { it.destroy() },
     )

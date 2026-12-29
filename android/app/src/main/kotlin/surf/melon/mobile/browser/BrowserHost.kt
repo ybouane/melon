@@ -39,6 +39,7 @@ import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.settings.Permissions
+import surf.melon.mobile.core.tr
 
 private fun JsonObject.str(name: String) = this[name]?.jsonPrimitive?.contentOrNull
 private fun command(p: JsonObject): PageCommand = Melon.json.decodeFromJsonElement(p)
@@ -93,7 +94,7 @@ fun installBrowserHost(context: Context) {
     }
     Host.onAsk("web.dialog") { p ->
         val choice = PageDialog.choose(
-            p.str("title").orEmpty(), p.str("message").orEmpty(), p.str("cancel") ?: "Cancel",
+            p.str("title").orEmpty(), p.str("message").orEmpty(), p.str("cancel") ?: tr("Cancel"),
             p["actions"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(), p.str("preferred"),
         )
         params("choice" to choice)
@@ -211,7 +212,7 @@ private fun notify(context: Context, title: String, body: String, tag: String, h
     val manager = context.getSystemService(NotificationManager::class.java)
     if (!manager.areNotificationsEnabled()) return
     // High, for a banner even with Melon in front (as on the iPhone).
-    manager.createNotificationChannel(NotificationChannel("websites", "Websites", NotificationManager.IMPORTANCE_HIGH))
+    manager.createNotificationChannel(NotificationChannel("websites", tr("Websites"), NotificationManager.IMPORTANCE_HIGH))
     val open = PendingIntent.getActivity(
         context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
     )

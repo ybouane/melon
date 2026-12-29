@@ -92,6 +92,7 @@ import surf.melon.mobile.ui.AlertButton
 import surf.melon.mobile.ui.AlertDialog
 import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.IndeterminateBar
+import surf.melon.mobile.core.tr
 
 // One file of a Space (iOS's FileEditorView): code and text in a highlighted editor, rendered Markdown and HTML,
 // previews of pictures, PDF, video and audio, and a way to save or share anything.
@@ -245,12 +246,12 @@ fun FileViewer(
         app, tool, title = state?.name ?: entry.path.substringAfterLast('/'), background = background,
         navigation = {
             Row {
-                if (onBack != null) IconButton({ leave(onBack) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+                if (onBack != null) IconButton({ leave(onBack) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
                 if (done == null) SpacesButton()
             }
         },
         actions = {
-            if (done != null) TextButton({ leave(done) }) { Text("Done", fontWeight = FontWeight.SemiBold) }
+            if (done != null) TextButton({ leave(done) }) { Text(tr("Done"), fontWeight = FontWeight.SemiBold) }
             val s = state ?: return@ToolScaffold
             if (s.phase == "text") {
                 if (s.isMarkdown) IconButton({
@@ -258,17 +259,17 @@ fun FileViewer(
                         if (!editor.markdownEditPreview) editor.view?.hideKeyboard()
                         editor.markdownEditPreview = !editor.markdownEditPreview
                     } else editor.markdownSource = !editor.markdownSource
-                }) { Icon(if (markdownPreview) Icons.Outlined.Description else Icons.AutoMirrored.Outlined.Article, if (markdownPreview) "Show Source" else "Show Preview") }
+                }) { Icon(if (markdownPreview) Icons.Outlined.Description else Icons.AutoMirrored.Outlined.Article, if (markdownPreview) tr("Show Source") else tr("Show Preview")) }
                 if (s.isHTML && !editor.editing) IconButton({ editor.htmlPreview = !editor.htmlPreview }) {
-                    Icon(if (htmlPreview) Icons.Outlined.Description else Icons.Outlined.Language, if (htmlPreview) "Show Source" else "Show Preview")
+                    Icon(if (htmlPreview) Icons.Outlined.Description else Icons.Outlined.Language, if (htmlPreview) tr("Show Source") else tr("Show Preview"))
                 }
                 when {
                     s.saving -> CircularProgressIndicator(Modifier.padding(horizontal = 12.dp).size(20.dp), strokeWidth = 2.dp)
                     s.lossy -> Text(
-                        "Read-only", Modifier.padding(horizontal = 6.dp).semantics { contentDescription = "Read-only: this file isn't UTF-8 text" },
+                        tr("Read-only"), Modifier.padding(horizontal = 6.dp).semantics { contentDescription = tr("Read-only: this file isn't UTF-8 text") },
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    editor.editing -> TextButton({ save(false) }, enabled = editor.dirty) { Text("Save", fontWeight = FontWeight.SemiBold) }
+                    editor.editing -> TextButton({ save(false) }, enabled = editor.dirty) { Text(tr("Save"), fontWeight = FontWeight.SemiBold) }
                     else -> TextButton({
                         editor.markdownEditPreview = false
                         editor.editing = true
@@ -277,7 +278,7 @@ fun FileViewer(
                             kotlinx.coroutines.delay(120)
                             editor.view?.beginEditing()
                         }
-                    }) { Text("Edit") }
+                    }) { Text(tr("Edit")) }
                 }
                 TextMenu(entry, editor, s, markdownPreview)
             } else if (s.canSave) {
@@ -289,7 +290,7 @@ fun FileViewer(
         Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.navigationBars).imePadding()) {
             when (s?.phase) {
                 null, "loading" -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                "failed" -> Message(Icons.Outlined.HelpOutline, "Can't Open File", s.why, actionTitle = "Try Again") {
+                "failed" -> Message(Icons.Outlined.HelpOutline, tr("Can't Open File"), s.why, actionTitle = tr("Try Again")) {
                     Melon.send("files.file.reload", params("key" to entry.key))
                 }
                 "text" -> Column(Modifier.fillMaxSize()) {
@@ -304,7 +305,7 @@ fun FileViewer(
                     if (editor.editing && !markdownPreview && WindowInsets.isImeVisible) KeyboardBar(editor)
                 }
                 "confirm" -> Message(
-                    fileIcon(s.symbol), s.name, "${s.size}. Melon copies it from ${s.computer} to show it on this phone.", actionTitle = "Preview",
+                    fileIcon(s.symbol), s.name, tr("{size}. Melon copies it from {computer} to show it on this phone.", "size" to s.size, "computer" to s.computer), actionTitle = tr("Preview"),
                 ) { Melon.send("files.file.download", params("key" to entry.key)) }
                 "downloading" -> Downloading(s) { Melon.send("files.file.cancelDownload", params("key" to entry.key)) }
                 "preview" -> s.local?.let { local ->
@@ -322,11 +323,11 @@ fun FileViewer(
                     val context = androidx.compose.ui.platform.LocalContext.current
                     Box(Modifier.weight(1f, fill = false)) {
                         Message(
-                            fileIcon(s.symbol), "No Preview", "The phone can't show this kind of file. Save it to Files or share it to open it in another app.",
-                            actionTitle = "Save to Files",
+                            fileIcon(s.symbol), tr("No Preview"), tr("The phone can't show this kind of file. Save it to Files or share it to open it in another app."),
+                            actionTitle = tr("Save to Files"),
                         ) { perform(owner, "save", s.path, s.local) }
                     }
-                    s.local?.let { local -> OutlinedButton({ openWith(context, local) }, Modifier.padding(bottom = 32.dp)) { Text("Open With…") } }
+                    s.local?.let { local -> OutlinedButton({ openWith(context, local) }, Modifier.padding(bottom = 32.dp)) { Text(tr("Open With…")) } }
                 }
             }
         }
@@ -337,19 +338,19 @@ fun FileViewer(
         fun choose(choice: String) = Melon.send("files.file.conflict", params("key" to entry.key, "choice" to choice))
         AlertDialog(
             onDismissRequest = { choose("cancel") },
-            title = { Text("This file changed on ${state.computer} since you opened it.", style = MaterialTheme.typography.titleMedium) },
+            title = { Text(tr("This file changed on {computer} since you opened it.", "computer" to state.computer), style = MaterialTheme.typography.titleMedium) },
             confirmButton = {
                 AlertButton({ editor.editing = false; editor.dirty = false; choose("reload"); editor.view?.hideKeyboard() }) {
-                    Text("Reload Their Version", color = MaterialTheme.colorScheme.error)
+                    Text(tr("Reload Their Version"), color = MaterialTheme.colorScheme.error)
                 }
-                AlertButton({ choose("overwrite"); save(true) }) { Text("Overwrite With Mine") }
+                AlertButton({ choose("overwrite"); save(true) }) { Text(tr("Overwrite With Mine")) }
             },
-            dismissButton = { AlertButton({ choose("cancel") }) { Text("Cancel") } },
+            dismissButton = { AlertButton({ choose("cancel") }) { Text(tr("Cancel")) } },
         )
     }
     discarding?.let { to ->
         ConfirmDialog(
-            "Discard Changes?", "Your changes to ${state?.name ?: "this file"} haven't been saved.", "Discard",
+            tr("Discard Changes?"), tr("Your changes to {value} haven't been saved.", "value" to (state?.name ?: tr("this file"))), tr("Discard"),
             onDismiss = { discarding = null },
         ) {
             editor.dirty = false
@@ -368,12 +369,12 @@ private fun TextMenu(entry: FileEntry, editor: EditorState, s: FileState, markdo
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     Box {
-        IconButton({ open = true }) { Icon(Icons.Outlined.MoreVert, "More") }
+        IconButton({ open = true }) { Icon(Icons.Outlined.MoreVert, tr("More")) }
         DropdownMenu(open, { open = false }) {
             if (!markdownPreview) {
-                DropdownMenuItem({ Text("Find") }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, onClick = { open = false; editor.htmlPreview = false; editor.findOpen = true })
-                Toggle("Wrap Lines", Icons.AutoMirrored.Outlined.WrapText, s.wraps) { open = false; Melon.send("files.option", params("name" to "wraps", "on" to !s.wraps)) }
-                Toggle("Line Numbers", Icons.Outlined.FormatListNumbered, s.lineNumbers) { open = false; Melon.send("files.option", params("name" to "lineNumbers", "on" to !s.lineNumbers)) }
+                DropdownMenuItem({ Text(tr("Find")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, onClick = { open = false; editor.htmlPreview = false; editor.findOpen = true })
+                Toggle(tr("Wrap Lines"), Icons.AutoMirrored.Outlined.WrapText, s.wraps) { open = false; Melon.send("files.option", params("name" to "wraps", "on" to !s.wraps)) }
+                Toggle(tr("Line Numbers"), Icons.Outlined.FormatListNumbered, s.lineNumbers) { open = false; Melon.send("files.option", params("name" to "lineNumbers", "on" to !s.lineNumbers)) }
                 HorizontalDivider()
             }
             // Edits included; reading a rendered Markdown file there is no editor to ask.
@@ -381,7 +382,7 @@ private fun TextMenu(entry: FileEntry, editor: EditorState, s: FileState, markdo
                 open = false
                 Melon.send("files.file.export", params("key" to entry.key, "text" to if (editor.editing) editor.text else null, "share" to share))
             }
-            if (s.isMarkdown || s.isHTML) DropdownMenuItem({ Text("Print…") }, leadingIcon = { Icon(Icons.Outlined.Print, null) }, onClick = {
+            if (s.isMarkdown || s.isHTML) DropdownMenuItem({ Text(tr("Print…")) }, leadingIcon = { Icon(Icons.Outlined.Print, null) }, onClick = {
                 open = false
                 // The file as its preview shows it, edits included.
                 scope.launch {
@@ -390,12 +391,12 @@ private fun TextMenu(entry: FileEntry, editor: EditorState, s: FileState, markdo
                     }.getOrNull()?.let { printPage(context, it) }
                 }
             })
-            DropdownMenuItem({ Text("Save to Files") }, leadingIcon = { Icon(Icons.Outlined.SaveAlt, null) }, onClick = { export(false) })
-            DropdownMenuItem({ Text("Share") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { export(true) })
+            DropdownMenuItem({ Text(tr("Save to Files")) }, leadingIcon = { Icon(Icons.Outlined.SaveAlt, null) }, onClick = { export(false) })
+            DropdownMenuItem({ Text(tr("Share")) }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { export(true) })
             if (editor.editing && editor.dirty) {
                 HorizontalDivider()
                 val revert = MaterialTheme.colorScheme.error
-                DropdownMenuItem({ Text("Revert Changes", color = revert) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, null, tint = revert) }, onClick = {
+                DropdownMenuItem({ Text(tr("Revert Changes"), color = revert) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, null, tint = revert) }, onClick = {
                     open = false
                     editor.editing = false
                     editor.dirty = false
@@ -410,7 +411,7 @@ private fun TextMenu(entry: FileEntry, editor: EditorState, s: FileState, markdo
 private fun Toggle(label: String, icon: ImageVector, on: Boolean, action: () -> Unit) {
     DropdownMenuItem(
         { Text(label) }, onClick = action, leadingIcon = { Icon(icon, null) },
-        trailingIcon = if (on) ({ Icon(Icons.Outlined.Check, "On") }) else null,
+        trailingIcon = if (on) ({ Icon(Icons.Outlined.Check, tr("On")) }) else null,
     )
 }
 
@@ -421,21 +422,21 @@ private fun SaveMenu(entry: FileEntry, s: FileState) {
     val owner = "file:${entry.key}"
     val context = androidx.compose.ui.platform.LocalContext.current
     Box {
-        IconButton({ open = true }, enabled = s.actions.transfer == null) { Icon(Icons.Outlined.MoreVert, "Save or Share") }
+        IconButton({ open = true }, enabled = s.actions.transfer == null) { Icon(Icons.Outlined.MoreVert, tr("Save or Share")) }
         DropdownMenu(open, { open = false }) {
             fun run(action: String) { open = false; perform(owner, action, s.path, s.local) }
-            DropdownMenuItem({ Text("Save to Files") }, leadingIcon = { Icon(Icons.Outlined.SaveAlt, null) }, onClick = { run("save") })
+            DropdownMenuItem({ Text(tr("Save to Files")) }, leadingIcon = { Icon(Icons.Outlined.SaveAlt, null) }, onClick = { run("save") })
             if (s.savesToPhotos) DropdownMenuItem(
-                { Text(if (s.isVideo) "Save to Photos" else "Save Image to Photos") },
+                { Text(if (s.isVideo) tr("Save to Photos") else tr("Save Image to Photos")) },
                 leadingIcon = { Icon(Icons.Outlined.AddPhotoAlternate, null) }, onClick = { run("photos") },
             )
-            DropdownMenuItem({ Text("Share…") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { run("share") })
+            DropdownMenuItem({ Text(tr("Share…")) }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { run("share") })
             s.local?.let { local ->
-                DropdownMenuItem({ Text("Open With…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) }, onClick = { open = false; openWith(context, local) })
+                DropdownMenuItem({ Text(tr("Open With…")) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) }, onClick = { open = false; openWith(context, local) })
             }
             if (s.canShowAsText) {
                 HorizontalDivider()
-                DropdownMenuItem({ Text("Show as Text") }, leadingIcon = { Icon(Icons.Outlined.Description, null) }, onClick = { open = false; Melon.send("files.file.showAsText", params("key" to entry.key)) })
+                DropdownMenuItem({ Text(tr("Show as Text")) }, leadingIcon = { Icon(Icons.Outlined.Description, null) }, onClick = { open = false; Melon.send("files.file.showAsText", params("key" to entry.key)) })
             }
         }
     }
@@ -448,11 +449,11 @@ private fun Downloading(s: FileState, cancel: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(Icons.Outlined.ArrowCircleDown, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Downloading ${s.name}", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 2)
+        Text(tr("Downloading {name}", "name" to s.name), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 2)
         if (s.bytes > 0) LinearProgressIndicator({ (s.received / s.bytes).toFloat() }, Modifier.width(260.dp))
         else IndeterminateBar(Modifier.width(260.dp))
         Text(s.progress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedButton(cancel) { Text("Cancel") }
+        OutlinedButton(cancel) { Text(tr("Cancel")) }
     }
 }
 
@@ -464,10 +465,10 @@ private fun Missing(s: FileState, open: (String) -> Unit) {
         item {
             Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Outlined.HelpOutline, null, Modifier.size(44.dp), tint = scheme.onSurfaceVariant)
-                Text("File Not Found", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(tr("File Not Found"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 androidx.compose.foundation.text.selection.SelectionContainer {
                     Text(
-                        "${s.path} isn't on ${s.computer}. It may have moved or been deleted.",
+                        tr("{path} isn't on {computer}. It may have moved or been deleted.", "path" to s.path, "computer" to s.computer),
                         style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center,
                     )
                 }
@@ -477,10 +478,10 @@ private fun Missing(s: FileState, open: (String) -> Unit) {
         if (suggestions == null) item {
             Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text("Looking for files with this name…", color = scheme.onSurfaceVariant)
+                Text(tr("Looking for files with this name…"), color = scheme.onSurfaceVariant)
             }
         } else if (suggestions.isNotEmpty()) {
-            item { Text("Did You Mean", Modifier.padding(start = 32.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall, color = scheme.onSurfaceVariant) }
+            item { Text(tr("Did You Mean"), Modifier.padding(start = 32.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall, color = scheme.onSurfaceVariant) }
             itemsIndexed(suggestions) { i, p ->
                 GroupRow(i, suggestions.size, dividerInset = 50) {
                     Row(
@@ -518,9 +519,9 @@ private fun FindBar(editor: EditorState) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                if (query.isEmpty()) Text("Find", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (query.isEmpty()) Text(tr("Find"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 BasicTextField(
-                    query, { query = it; current = 0 }, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Find in file" },
+                    query, { query = it; current = 0 }, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = tr("Find in file") },
                     singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
@@ -528,12 +529,12 @@ private fun FindBar(editor: EditorState) {
                 )
             }
             if (query.isNotEmpty()) Text(
-                if (found.isEmpty()) "No matches" else "${current + 1} of ${found.size}",
+                if (found.isEmpty()) tr("No matches") else "${current + 1} of ${found.size}",
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            IconButton({ step(-1) }, enabled = found.isNotEmpty()) { Icon(Icons.Outlined.KeyboardArrowUp, "Previous match") }
-            IconButton({ step(1) }, enabled = found.isNotEmpty()) { Icon(Icons.Outlined.KeyboardArrowDown, "Next match") }
-            IconButton({ editor.findOpen = false }) { Icon(Icons.Outlined.Close, "Close find") }
+            IconButton({ step(-1) }, enabled = found.isNotEmpty()) { Icon(Icons.Outlined.KeyboardArrowUp, tr("Previous match")) }
+            IconButton({ step(1) }, enabled = found.isNotEmpty()) { Icon(Icons.Outlined.KeyboardArrowDown, tr("Next match")) }
+            IconButton({ editor.findOpen = false }) { Icon(Icons.Outlined.Close, tr("Close find")) }
         }
     }
 }
@@ -544,9 +545,9 @@ private fun KeyboardBar(editor: EditorState) {
     val scope = rememberCoroutineScope()
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-            TextButton({ scope.launch { editor.view?.insertIndent() } }, Modifier.semantics { contentDescription = "Insert indent" }) { Text("Tab") }
+            TextButton({ scope.launch { editor.view?.insertIndent() } }, Modifier.semantics { contentDescription = tr("Insert indent") }) { Text(tr("Tab")) }
             Box(Modifier.weight(1f))
-            TextButton({ editor.view?.hideKeyboard() }) { Text("Done", fontWeight = FontWeight.SemiBold) }
+            TextButton({ editor.view?.hideKeyboard() }) { Text(tr("Done"), fontWeight = FontWeight.SemiBold) }
         }
     }
 }

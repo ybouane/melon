@@ -35,6 +35,7 @@ import kotlinx.serialization.Serializable
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.Native
 import surf.melon.mobile.core.params
+import surf.melon.mobile.core.tr
 
 @Serializable
 data class Handled(val handled: Boolean)
@@ -87,7 +88,7 @@ class TerminalView(context: Context, private val tabId: String) : View(context) 
         setWillNotDraw(false)
         // It holds the focus all the time; the system would grey it as soon as a hardware key is pressed.
         defaultFocusHighlightEnabled = false
-        contentDescription = "Terminal"
+        contentDescription = tr("Terminal")
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
@@ -472,9 +473,9 @@ class TerminalView(context: Context, private val tabId: String) : View(context) 
         actionMode?.finish()
         actionMode = startActionMode(object : ActionMode.Callback2() {
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-                menu.add(Menu.NONE, 1, 1, "Copy")
-                menu.add(Menu.NONE, 2, 2, "Select All")
-                if (hasClipboardText()) menu.add(Menu.NONE, 3, 3, "Paste")
+                menu.add(Menu.NONE, 1, 1, tr("Copy"))
+                menu.add(Menu.NONE, 2, 2, tr("Select All"))
+                if (hasClipboardText()) menu.add(Menu.NONE, 3, 3, tr("Paste"))
                 return true
             }
 

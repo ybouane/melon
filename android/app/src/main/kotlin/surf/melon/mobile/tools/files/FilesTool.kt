@@ -101,6 +101,7 @@ import surf.melon.mobile.tools.SpacesButton
 import surf.melon.mobile.tools.ToolScaffold
 import surf.melon.mobile.tools.ToolState
 import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.core.tr
 
 // The Files tool (iOS's FilesToolView): the Space's folders on its computer, search, upload, and each file's actions.
 
@@ -222,28 +223,28 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
             {
                 TitleMenu(s, goTo = { asking = Ask.GO_TO }) {
                     context.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("Path", s.dir.ifEmpty { "." }))
+                        .setPrimaryClip(ClipData.newPlainText(tr("Path"), s.dir.ifEmpty { "." }))
                 }
             }
         },
         navigation = {
             Row {
                 SpacesButton()
-                if (state?.canUp == true) IconButton(::up) { Icon(Icons.Outlined.ArrowUpward, "Up one folder") }
+                if (state?.canUp == true) IconButton(::up) { Icon(Icons.Outlined.ArrowUpward, tr("Up one folder")) }
             }
         },
         actions = {
             var adding by remember { mutableStateOf(false) }
             Box {
-                IconButton({ adding = true }, enabled = state?.canAdd == true) { Icon(Icons.Outlined.Add, "Add") }
+                IconButton({ adding = true }, enabled = state?.canAdd == true) { Icon(Icons.Outlined.Add, tr("Add")) }
                 DropdownMenu(adding, { adding = false }) {
-                    Item("Upload from Files", Icons.Outlined.Folder) { adding = false; documents.launch(arrayOf("*/*")) }
-                    Item("Upload Photos or Videos", Icons.Outlined.PhotoLibrary) {
+                    Item(tr("Upload from Files"), Icons.Outlined.Folder) { adding = false; documents.launch(arrayOf("*/*")) }
+                    Item(tr("Upload Photos or Videos"), Icons.Outlined.PhotoLibrary) {
                         adding = false
                         media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                     }
                     HorizontalDivider()
-                    Item("New Folder", Icons.Outlined.CreateNewFolder) { adding = false; asking = Ask.NEW_FOLDER }
+                    Item(tr("New Folder"), Icons.Outlined.CreateNewFolder) { adding = false; asking = Ask.NEW_FOLDER }
                 }
             }
         },
@@ -251,7 +252,7 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
         val s = state ?: return@ToolScaffold
         // Above the keyboard: a search with no match says so in what is left of the screen.
         Column(Modifier.fillMaxSize().background(groupedBackground()).consumeWindowInsets(WindowInsets.navigationBars).imePadding()) {
-            SearchField(s.query, "Search ${s.title}") { Melon.send("files.search", params("tabId" to tabId, "query" to it)) }
+            SearchField(s.query, tr("Search {title}", "title" to s.title)) { Melon.send("files.search", params("tabId" to tabId, "query" to it)) }
             if (s.searching || s.inFiles) SearchScopes(s.inFiles) { Melon.send("files.inFiles", params("tabId" to tabId, "on" to it)) }
             PullToRefreshBox(
                 refreshing,
@@ -288,7 +289,7 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
                                 Row(Modifier.padding(start = 16.dp, end = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                                     Icon(Icons.Outlined.Warning, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(s.error, Modifier.weight(1f).padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    TextButton({ scope.launch { runCatching { Melon.call<Boolean>("files.refresh", params("tabId" to tabId)) } } }) { Text("Try Again") }
+                                    TextButton({ scope.launch { runCatching { Melon.call<Boolean>("files.refresh", params("tabId" to tabId)) } } }) { Text(tr("Try Again")) }
                                 }
                             }
                         }
@@ -305,7 +306,7 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
                                 onOpen = { if (row.isDirectory) show(row.path) else open(row.path, null) },
                                 perform = { Melon.send("files.perform", params("owner" to "folder:$tabId", "action" to it, "path" to row.path)) },
                                 copyPath = {
-                                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Path", row.path))
+                                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr("Path"), row.path))
                                 },
                                 rename = { renaming = row },
                                 delete = { deleting = row },
@@ -317,14 +318,14 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
                     s.grep != null -> {}
                     s.searching -> when {
                         s.searchProgress != null -> Message(null, s.searchProgress, progress = true)
-                        s.searchError != null -> Message(Icons.Outlined.SearchOff, "Couldn't Search", s.searchError)
-                        s.noMatch -> Message(Icons.Outlined.SearchOff, "No Results for “${s.query}”", "Check the spelling or try a new search.")
+                        s.searchError != null -> Message(Icons.Outlined.SearchOff, tr("Couldn't Search"), s.searchError)
+                        s.noMatch -> Message(Icons.Outlined.SearchOff, tr("No Results for “{query}”", "query" to s.query), tr("Check the spelling or try a new search."))
                     }
-                    s.error != null && !s.keepsListing -> Message(Icons.Outlined.FolderOff, "Can't Open Folder", s.error, actionTitle = "Try Again") {
+                    s.error != null && !s.keepsListing -> Message(Icons.Outlined.FolderOff, tr("Can't Open Folder"), s.error, actionTitle = tr("Try Again")) {
                         scope.launch { runCatching { Melon.call<Boolean>("files.refresh", params("tabId" to tabId)) } }
                     }
                     s.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                    s.empty && s.error == null -> Message(Icons.Outlined.FolderOpen, "Empty Folder")
+                    s.empty && s.error == null -> Message(Icons.Outlined.FolderOpen, tr("Empty Folder"))
                 }
               } }
             }
@@ -333,22 +334,22 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
 
     state?.let { ActionsLayer("folder:$tabId", it.actions) }
     when (asking) {
-        Ask.NEW_FOLDER -> InputDialog("New Folder", "", "Name", "Create", valid = ::validName, onDismiss = { asking = null }) {
+        Ask.NEW_FOLDER -> InputDialog(tr("New Folder"), "", tr("Name"), tr("Create"), valid = ::validName, onDismiss = { asking = null }) {
             Melon.send("files.mkdir", params("tabId" to tabId, "name" to it.trim()))
         }
         Ask.GO_TO -> InputDialog(
-            "Go to Folder", "", "../docs, src/lib or /full/path", "Go", message = "A full path, or one from this folder.",
+            tr("Go to Folder"), "", tr("../docs, src/lib or /full/path"), tr("Go"), message = tr("A full path, or one from this folder."),
             valid = { it.isNotBlank() }, onDismiss = { asking = null },
         ) { goingUp = false; go("files.go", params("tabId" to tabId, "typed" to it)) }
         null -> {}
     }
     renaming?.let { row ->
-        InputDialog("Rename “${row.name}”", row.name, "Name", "Rename", valid = ::validName, onDismiss = { renaming = null }) {
+        InputDialog(tr("Rename “{name}”", "name" to row.name), row.name, tr("Name"), tr("Rename"), valid = ::validName, onDismiss = { renaming = null }) {
             Melon.send("files.rename", params("tabId" to tabId, "path" to row.path, "name" to it.trim()))
         }
     }
     deleting?.let { row ->
-        ConfirmDialog("Delete “${row.name}”?", row.deleteWarning, "Delete", onDismiss = { deleting = null }) {
+        ConfirmDialog(tr("Delete “{name}”?", "name" to row.name), row.deleteWarning, tr("Delete"), onDismiss = { deleting = null }) {
             Melon.send("files.delete", params("tabId" to tabId, "path" to row.path))
         }
     }
@@ -366,8 +367,8 @@ private fun TitleMenu(state: FolderState, goTo: () -> Unit, copy: () -> Unit) {
             Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(20.dp))
         }
         DropdownMenu(open, { open = false }) {
-            Item("Go to Folder…", Icons.Outlined.SubdirectoryArrowRight) { open = false; goTo() }
-            Item("Copy Path", Icons.Outlined.ContentCopy) { open = false; copy() }
+            Item(tr("Go to Folder…"), Icons.Outlined.SubdirectoryArrowRight) { open = false; goTo() }
+            Item(tr("Copy Path"), Icons.Outlined.ContentCopy) { open = false; copy() }
         }
     }
 }
@@ -379,7 +380,7 @@ private fun FileRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
-    SwipeRow(trailing = if (row.removing) null else SwipeAction("Delete", Icons.Outlined.Delete, swipeRed, delete), fullSwipe = false) {
+    SwipeRow(trailing = if (row.removing) null else SwipeAction(tr("Delete"), Icons.Outlined.Delete, swipeRed, delete), fullSwipe = false) {
         Box(Modifier.background(scheme.surface)) {
             Row(
                 Modifier.fillMaxWidth().combinedClickable(enabled = !row.removing, onClick = onOpen, onLongClick = { menu = true })
@@ -389,7 +390,7 @@ private fun FileRow(
                 Icon(fileIcon(row.symbol), null, Modifier.size(24.dp), tint = if (row.isDirectory) scheme.primary else scheme.onSurfaceVariant)
                 Column(Modifier.weight(1f)) {
                     Text(row.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, color = if (row.removing) scheme.onSurfaceVariant else scheme.onSurface)
-                    val below = listOfNotNull(row.inside?.ifEmpty { null }, if (row.removing) "Deleting…" else row.size).joinToString(" · ")
+                    val below = listOfNotNull(row.inside?.ifEmpty { null }, if (row.removing) tr("Deleting…") else row.size).joinToString(" · ")
                     if (below.isNotEmpty()) Text(below, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.StartEllipsis)
                 }
                 row.git?.let { git ->
@@ -401,15 +402,15 @@ private fun FileRow(
             }
             DropdownMenu(menu, { menu = false }) {
                 if (!row.isDirectory) {
-                    Item("Save to Files", Icons.Outlined.SaveAlt) { menu = false; perform("save") }
-                    if (row.photos) Item("Save to Photos", Icons.Outlined.AddPhotoAlternate) { menu = false; perform("photos") }
-                    Item("Share…", Icons.Outlined.Share) { menu = false; perform("share") }
+                    Item(tr("Save to Files"), Icons.Outlined.SaveAlt) { menu = false; perform("save") }
+                    if (row.photos) Item(tr("Save to Photos"), Icons.Outlined.AddPhotoAlternate) { menu = false; perform("photos") }
+                    Item(tr("Share…"), Icons.Outlined.Share) { menu = false; perform("share") }
                     HorizontalDivider()
                 }
-                Item("Copy Path", Icons.Outlined.ContentCopy) { menu = false; copyPath() }
-                Item("Rename…", Icons.Outlined.Edit) { menu = false; rename() }
+                Item(tr("Copy Path"), Icons.Outlined.ContentCopy) { menu = false; copyPath() }
+                Item(tr("Rename…"), Icons.Outlined.Edit) { menu = false; rename() }
                 HorizontalDivider()
-                Item("Delete", Icons.Outlined.Delete, scheme.error) { menu = false; delete() }
+                Item(tr("Delete"), Icons.Outlined.Delete, scheme.error) { menu = false; delete() }
             }
         }
     }

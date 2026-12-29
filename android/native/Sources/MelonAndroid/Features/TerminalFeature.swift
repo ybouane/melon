@@ -412,9 +412,9 @@ enum TerminalFeature {
             TerminalAccessoryKey.groups(pad: ThisDevice.isPad).map { $0.map(AccessoryKey.init) }
         }
         Bridge.query("terminal.shortcutMenu") { () -> [ShortcutGroup] in
-            [ShortcutGroup(title: "Clipboard", choices: TerminalKeyboardModel.clipboardChoices),
-             ShortcutGroup(title: "Navigation", choices: TerminalKeyboardModel.navigationChoices),
-             ShortcutGroup(title: "Control Keys", choices: TerminalKeyboardModel.controlChoices)]
+            [ShortcutGroup(title: L("Clipboard"), choices: TerminalKeyboardModel.clipboardChoices),
+             ShortcutGroup(title: L("Navigation"), choices: TerminalKeyboardModel.navigationChoices),
+             ShortcutGroup(title: L("Control Keys"), choices: TerminalKeyboardModel.controlChoices)]
         }
 
         immediate("terminal.layout") { (p: Layout, tab) in tab.layout(width: p.width, height: p.height, ratio: p.ratio, lineRatio: p.lineRatio) }

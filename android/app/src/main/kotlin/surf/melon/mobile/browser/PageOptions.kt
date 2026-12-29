@@ -76,6 +76,7 @@ import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.StateView
 import surf.melon.mobile.ui.symbolIcon
+import surf.melon.mobile.core.tr
 
 @Serializable private data class SitePermissionRow(val id: String, val title: String, val symbol: String, val value: Int)
 
@@ -101,7 +102,7 @@ fun PageOptionsSheet(app: AppState) {
     val state = currentPageState(app)
     var siteSettings by remember { mutableStateOf(false) }
     if (state == null) {
-        Box(Modifier.fillMaxWidth().height(240.dp)) { StateView("globe", "No page") }
+        Box(Modifier.fillMaxWidth().height(240.dp)) { StateView("globe", tr("No page")) }
         return
     }
     val site = Melon.topic<SiteState>("web.site", params("key" to state.key))
@@ -119,30 +120,30 @@ fun PageOptionsSheet(app: AppState) {
             Tiles(state)
             Group {
                 if (site != null) ZoomRow(state, site)
-                ActionRow(if (state.desktop) Icons.Outlined.Smartphone else Icons.Outlined.DesktopWindows, if (state.desktop) "Request Mobile Site" else "Request Desktop Site") {
+                ActionRow(if (state.desktop) Icons.Outlined.Smartphone else Icons.Outlined.DesktopWindows, if (state.desktop) tr("Request Mobile Site") else tr("Request Desktop Site")) {
                     Melon.send("web.desktop", params("key" to state.key, "on" to !state.desktop))
                     dismiss()
                 }
             }
             Group {
-                ActionRow(Icons.Outlined.Settings, "Site Settings", trailing = {
+                ActionRow(Icons.Outlined.Settings, tr("Site Settings"), trailing = {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }) { siteSettings = true }
             }
         }
         Group {
-            ActionRow(Icons.Outlined.Add, "New Tab") {
+            ActionRow(Icons.Outlined.Add, tr("New Tab")) {
                 dismiss()
                 Melon.send("app.newTab")
             }
             if (!state.isPrivate) {
-                ActionRow(Icons.Outlined.VisibilityOff, "New Private Tab") {
+                ActionRow(Icons.Outlined.VisibilityOff, tr("New Private Tab")) {
                     dismiss()
                     Melon.send("web.private")
                 }
             }
-            ActionRow(Icons.Outlined.Download, "Downloads") { Melon.send("web.downloads") }
-            ActionRow(Icons.Outlined.History, "History") { Melon.send("app.sheet", params("kind" to "history")) }
+            ActionRow(Icons.Outlined.Download, tr("Downloads")) { Melon.send("web.downloads") }
+            ActionRow(Icons.Outlined.History, tr("History")) { Melon.send("app.sheet", params("kind" to "history")) }
         }
         Group {
             Row(
@@ -154,7 +155,7 @@ fun PageOptionsSheet(app: AppState) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Outlined.Close, null, tint = MaterialTheme.colorScheme.error)
-                Text("Close Tab", color = MaterialTheme.colorScheme.error)
+                Text(tr("Close Tab"), color = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -185,25 +186,25 @@ private fun AddressRow(state: PageState) {
     var copied by remember(state.url) { mutableStateOf(false) }
     Surface(shape = CircleShape, color = groupColor) {
         Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { state.send("web.back") }, enabled = state.canGoBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
-            IconButton(onClick = { state.send("web.forward") }, enabled = state.canGoForward) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Forward") }
+            IconButton(onClick = { state.send("web.back") }, enabled = state.canGoBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
+            IconButton(onClick = { state.send("web.forward") }, enabled = state.canGoForward) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, tr("Forward")) }
             Text(
-                state.host.ifEmpty { "New Tab" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                state.host.ifEmpty { tr("New Tab") }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                 textAlign = TextAlign.Center,
             )
             if (state.url != null) {
                 IconButton(onClick = {
                     state.send("web.copyLink")
                     copied = true
-                }) { Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.Link, "Copy Link") }
+                }) { Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.Link, tr("Copy Link")) }
             }
             if (state.isLoading) {
-                IconButton(onClick = { state.send("web.stop") }) { Icon(Icons.Outlined.Close, "Stop") }
+                IconButton(onClick = { state.send("web.stop") }) { Icon(Icons.Outlined.Close, tr("Stop")) }
             } else {
                 IconButton(onClick = {
                     state.send("web.reload")
                     dismiss()
-                }) { Icon(Icons.Outlined.Refresh, "Reload") }
+                }) { Icon(Icons.Outlined.Refresh, tr("Reload")) }
             }
         }
     }
@@ -225,18 +226,18 @@ private fun Tiles(state: PageState) {
                 Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        tile(Icons.Outlined.FindInPage, "Find on Page") {
+        tile(Icons.Outlined.FindInPage, tr("Find on Page")) {
             dismiss()
             FindBar.open(state.key)
         }
-        tile(Icons.Outlined.Description, "Reader") { Melon.send("app.sheet", params("kind" to "reader")) }
+        tile(Icons.Outlined.Description, tr("Reader")) { Melon.send("app.sheet", params("kind" to "reader")) }
         if (!state.isPrivate) {
-            tile(if (state.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder, "Favorite") {
+            tile(if (state.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder, tr("Favorite")) {
                 state.send("web.favorite")
                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             }
         }
-        tile(Icons.Outlined.Share, "Share") { shareLink(context, state) }
+        tile(Icons.Outlined.Share, tr("Share")) { shareLink(context, state) }
     }
 }
 
@@ -249,7 +250,7 @@ private fun ZoomRow(state: PageState, site: SiteState) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Outlined.FormatSize, null)
-        Text("Page Zoom", Modifier.weight(1f))
+        Text(tr("Page Zoom"), Modifier.weight(1f))
         ZoomStepper(state, site)
     }
 }
@@ -258,9 +259,9 @@ private fun ZoomRow(state: PageState, site: SiteState) {
 private fun ZoomStepper(state: PageState, site: SiteState) {
     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { zoom(state, -1) }, enabled = site.canZoomOut) { Icon(Icons.Outlined.Remove, "Zoom out") }
+            IconButton(onClick = { zoom(state, -1) }, enabled = site.canZoomOut) { Icon(Icons.Outlined.Remove, tr("Zoom out")) }
             TextButton(onClick = { zoom(state, 0) }) { Text(site.zoomText, color = MaterialTheme.colorScheme.onSurface) }
-            IconButton(onClick = { zoom(state, 1) }, enabled = site.canZoomIn) { Icon(Icons.Outlined.Add, "Zoom in") }
+            IconButton(onClick = { zoom(state, 1) }, enabled = site.canZoomIn) { Icon(Icons.Outlined.Add, tr("Zoom in")) }
         }
     }
 }
@@ -276,31 +277,31 @@ private fun SiteSettingsPage(state: PageState, site: SiteState, back: () -> Unit
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(Modifier.fillMaxWidth()) {
-            IconButton(onClick = back, Modifier.align(Alignment.CenterStart)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+            IconButton(onClick = back, Modifier.align(Alignment.CenterStart)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
             Text(site.host, Modifier.align(Alignment.Center).padding(horizontal = 56.dp), maxLines = 1, style = MaterialTheme.typography.titleMedium)
         }
         Group {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Page Zoom", Modifier.weight(1f))
+                Text(tr("Page Zoom"), Modifier.weight(1f))
                 ZoomStepper(state, site)
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Request Desktop Site", Modifier.weight(1f))
+                Text(tr("Request Desktop Site"), Modifier.weight(1f))
                 Switch(site.desktop, { Melon.send("web.desktop", params("key" to state.key, "on" to it)) })
             }
         }
-        Footer("Melon remembers these for every page of ${site.host}.")
-        Footer("Permissions")
+        Footer(tr("Melon remembers these for every page of {host}.", "host" to site.host))
+        Footer(tr("Permissions"))
         Group { site.permissions.forEach { PermissionRow(state, it) } }
         Footer(
-            "What ${site.host} may use: Melon asks once and remembers. Camera, microphone, location and notifications also go through Android's own permissions for Melon.",
+            tr("What {host} may use: Melon asks once and remembers. Camera, microphone, location and notifications also go through Android's own permissions for Melon.", "host" to site.host),
         )
         Group {
             Box(
                 Modifier.fillMaxWidth().clickable(enabled = !site.isDefault) { Melon.send("web.resetSite", params("key" to state.key)) }
                     .padding(horizontal = 14.dp, vertical = 14.dp),
             ) {
-                Text("Reset to Default", color = if (site.isDefault) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+                Text(tr("Reset to Default"), color = if (site.isDefault) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
             }
             Box(
                 Modifier.fillMaxWidth().clickable(enabled = !clearing && !cleared) {
@@ -312,12 +313,12 @@ private fun SiteSettingsPage(state: PageState, site: SiteState, back: () -> Unit
                 }.padding(horizontal = 14.dp, vertical = 14.dp),
             ) {
                 Text(
-                    if (cleared) "Website Data Cleared" else "Clear Website Data",
+                    if (cleared) tr("Website Data Cleared") else tr("Clear Website Data"),
                     color = if (clearing || cleared) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                 )
             }
         }
-        Footer("Clearing signs you out of ${site.host} on this phone and removes what it stored (cookies, caches, local data).")
+        Footer(tr("Clearing signs you out of {host} on this phone and removes what it stored (cookies, caches, local data).", "host" to site.host))
     }
 }
 
@@ -329,7 +330,7 @@ private fun Footer(text: String) {
 @Composable
 private fun PermissionRow(state: PageState, permission: SitePermissionRow) {
     var menu by remember { mutableStateOf(false) }
-    val choices = listOf(-1 to "Ask", 1 to "Allow", 0 to "Don't Allow")
+    val choices = listOf(-1 to tr("Ask"), 1 to tr("Allow"), 0 to tr("Don't Allow"))
     Box {
         Row(
             Modifier.fillMaxWidth().clickable { menu = true }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
@@ -347,7 +348,7 @@ private fun PermissionRow(state: PageState, permission: SitePermissionRow) {
                     choices.forEach { (value, label) ->
                         DropdownMenuItem(
                             text = { Text(label) },
-                            trailingIcon = { if (value == permission.value) Icon(Icons.Outlined.Check, "Selected") },
+                            trailingIcon = { if (value == permission.value) Icon(Icons.Outlined.Check, tr("Selected")) },
                             onClick = {
                                 menu = false
                                 Melon.send("web.sitePermission", params("key" to state.key, "id" to permission.id, "value" to value))

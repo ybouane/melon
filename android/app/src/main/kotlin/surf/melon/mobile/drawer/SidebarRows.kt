@@ -72,6 +72,8 @@ import surf.melon.mobile.ui.accentColor
 import surf.melon.mobile.ui.glassPlate
 import surf.melon.mobile.ui.glassPress
 import surf.melon.mobile.ui.pill
+import surf.melon.mobile.core.tr
+import surf.melon.mobile.core.trn
 
 /** What the rows of one Space share. */
 class SidebarContext(
@@ -127,7 +129,7 @@ fun RowChrome(
 @Composable
 fun CloseButton(onClick: () -> Unit) {
     Box(
-        Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = "Close tab" },
+        Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = tr("Close tab") },
         Alignment.Center,
     ) { Icon(Icons.Outlined.Close, null, Modifier.size(16.dp), tint = LocalMuted.current) }
 }
@@ -170,8 +172,8 @@ private fun Reorderable(
                 .semantics {
                     if (row.draggable) {
                         customActions = listOf(
-                            CustomAccessibilityAction("Move Up") { step(ref, -1); true },
-                            CustomAccessibilityAction("Move Down") { step(ref, 1); true },
+                            CustomAccessibilityAction(tr("Move Up")) { step(ref, -1); true },
+                            CustomAccessibilityAction(tr("Move Down")) { step(ref, 1); true },
                         )
                     }
                 },
@@ -241,12 +243,12 @@ private fun SyncedTabRow(context: SidebarContext, row: RowState, modifier: Modif
     RowChrome(
         row.title, row.selected, context.compact, context.theme,
         Modifier.clickable { openSynced(id) }.then(modifier)
-            .semantics { if (row.phoneOnly) stateDescription = "Opened on this device, not synced" },
+            .semantics { if (row.phoneOnly) stateDescription = tr("Opened on this device, not synced") },
         subtitle = row.subtitle,
         leading = { TabGlyph(row.symbol, row.url, row.badge, tint = LocalInk.current) },
         trailing = {
             if (row.closable) CloseButton { Melon.send("drawer.close", params("kind" to "synced", "id" to id)) }
-            else Icon(Icons.Outlined.DesktopWindows, "On your computer", Modifier.padding(end = 8.dp).size(16.dp), tint = LocalFaint.current)
+            else Icon(Icons.Outlined.DesktopWindows, tr("On your computer"), Modifier.padding(end = 8.dp).size(16.dp), tint = LocalFaint.current)
         },
     )
 }
@@ -273,7 +275,7 @@ private fun SplitRow(context: SidebarContext, row: RowState, modifier: Modifier)
         RowChrome(
             row.title, row.selected, context.compact, context.theme,
             Modifier.clickable { picking = true }.then(modifier)
-                .semantics { contentDescription = "Split view: ${leaves.joinToString { it.title }}. Choose which view to open" },
+                .semantics { contentDescription = tr("Split view: {value}. Choose which view to open", "value" to leaves.joinToString { it.title }) },
             leading = {
                 SplitGlyph(row.vertical == true, LocalInk.current)
             },
@@ -285,7 +287,7 @@ private fun SplitRow(context: SidebarContext, row: RowState, modifier: Modifier)
         )
         DropdownMenu(picking, { picking = false }, Modifier.widthIn(min = 240.dp, max = 320.dp)) {
             Text(
-                "Select a view", Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                tr("Select a view"), Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             leaves.forEach { leaf ->
@@ -313,8 +315,8 @@ private fun FolderRow(context: SidebarContext, row: RowState) {
         row.title, false, context.compact, context.theme,
         Modifier.clickable { Melon.send("drawer.toggleFolder", params("spaceId" to context.spaceId, "folderId" to row.folderId)) }
             .semantics {
-                contentDescription = "Folder ${row.title}, ${if (row.count == 1) "1 item" else "${row.count} items"}"
-                stateDescription = if (collapsed) "Collapsed" else "Expanded"
+                contentDescription = trn(row.count ?: 0, "Folder {name}, 1 item", "Folder {name}, {count} items", "name" to row.title)
+                stateDescription = if (collapsed) tr("Collapsed") else tr("Expanded")
             },
         leading = { Icon(if (collapsed) Icons.Outlined.Folder else Icons.Filled.Folder, null, Modifier.size(20.dp), tint = LocalMuted.current) },
         trailing = {
@@ -354,7 +356,7 @@ fun FavoritesGrid(context: SidebarContext, favorites: List<RowState>) {
 @Composable
 fun NewTabRow(context: SidebarContext) {
     RowChrome(
-        "New Tab", false, context.compact, context.theme,
+        tr("New Tab"), false, context.compact, context.theme,
         Modifier.clickable { Melon.send("drawer.newTab", params("spaceId" to context.spaceId)) },
         color = LocalMuted.current,
         leading = { Icon(Icons.Outlined.Add, null, Modifier.size(20.dp), tint = LocalMuted.current) },

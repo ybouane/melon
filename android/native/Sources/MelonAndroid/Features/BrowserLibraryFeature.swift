@@ -52,8 +52,8 @@ enum BrowserLibraryFeature {
             switch item.state {
             case .running: item.progressText
             case .finished: DownloadManager.size(item.received)
-            case .failed: item.error ?? "Failed"
-            case .cancelled: "Cancelled"
+            case .failed: item.error ?? L("Failed")
+            case .cancelled: L("Cancelled")
             }
         }
     }
@@ -137,8 +137,8 @@ enum BrowserLibraryFeature {
 
         Bridge.topic("library.archive") {
             Archive(entries: model.phone.archive.map { Entry(id: $0.id, title: $0.title, url: $0.url, at: $0.archivedAt) },
-                    note: "\(ThisDevice.spaceName) tabs you haven't opened for 7 days move here. Tap one to restore it.",
-                    emptyText: "\(ThisDevice.spaceName) tabs you haven't opened for 7 days are archived here, so the tab list stays short.")
+                    note: ThisDevice.isPad ? L("Tabs on this tablet you haven't opened for 7 days move here. Tap one to restore it.") : L("Tabs on this phone you haven't opened for 7 days move here. Tap one to restore it."),
+                    emptyText: ThisDevice.isPad ? L("Tabs on this tablet you haven't opened for 7 days are archived here, so the tab list stays short.") : L("Tabs on this phone you haven't opened for 7 days are archived here, so the tab list stays short."))
         }
         Bridge.action("library.archive.restore") { (p: Restore) in
             guard let a = model.phone.archive.first(where: { $0.id == p.id }) else { return }

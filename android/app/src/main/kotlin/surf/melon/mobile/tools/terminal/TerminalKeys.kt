@@ -99,6 +99,7 @@ import kotlinx.serialization.Serializable
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.core.tr
 
 @Serializable
 data class AccessoryKey(val label: String, val key: String, val text: String? = null, val a11y: String, val repeats: Boolean)
@@ -514,7 +515,7 @@ private fun ShortcutMenu(tabId: String, key: KeyboardKey, close: () -> Unit) {
     fun choice(c: ShortcutGroup.Choice) = DropdownMenuItem(
         text = { Text(c.title) },
         onClick = { pick(c.id) },
-        trailingIcon = { if (c.id == key.shortcutId) Icon(Icons.Outlined.Check, "Selected") },
+        trailingIcon = { if (c.id == key.shortcutId) Icon(Icons.Outlined.Check, tr("Selected")) },
     )
 
     DropdownMenu(expanded = true, onDismissRequest = close) {
@@ -526,9 +527,9 @@ private fun ShortcutMenu(tabId: String, key: KeyboardKey, close: () -> Unit) {
                 group.choices.forEach { choice(it) }
                 HorizontalDivider()
             }
-            DropdownMenuItem(text = { Text("Control Keys") }, onClick = { control = true }, trailingIcon = { Icon(Icons.Outlined.ChevronRight, null) })
+            DropdownMenuItem(text = { Text(tr("Control Keys")) }, onClick = { control = true }, trailingIcon = { Icon(Icons.Outlined.ChevronRight, null) })
             DropdownMenuItem(
-                text = { Text("Reset Shortcuts", color = MaterialTheme.colorScheme.error) },
+                text = { Text(tr("Reset Shortcuts"), color = MaterialTheme.colorScheme.error) },
                 onClick = { pick(null) },
                 trailingIcon = { Icon(Icons.Outlined.RestartAlt, null, tint = MaterialTheme.colorScheme.error) },
             )

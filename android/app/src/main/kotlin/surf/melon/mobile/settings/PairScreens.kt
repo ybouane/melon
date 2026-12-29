@@ -53,6 +53,7 @@ import surf.melon.mobile.app.closeSheet
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.OutlinedTextField
+import surf.melon.mobile.core.tr
 
 /** Which pairing screen is current: a page sliding out mustn't end the pairing of the one that replaced it. */
 private var pairScreens = 0
@@ -88,26 +89,26 @@ internal fun PairView(initialLink: String?, embedded: Boolean) {
         if (embedded) pages.pop() else closeSheet()
     }
 
-    FormPage("Pair a Server", leading = if (embedded) null else ({ BarButton("Cancel") { Melon.send("pair.close"); closeSheet() } })) {
+    FormPage(tr("Pair a Server"), leading = if (embedded) null else ({ BarButton(tr("Cancel")) { Melon.send("pair.close"); closeSheet() } })) {
         when (state?.phase) {
             "scanning" -> ScanPair(::submit)
             "confirm" -> {
                 PairMessage(
-                    Icons.AutoMirrored.Outlined.HelpOutline, "Pair with ${state.serverName ?: "this server"}?",
-                    "Something asked Melon to open this pairing link. Pair only with your own computer, and only if you just asked for the link." +
+                    Icons.AutoMirrored.Outlined.HelpOutline, tr("Pair with {value}?", "value" to (state.serverName ?: tr("this server"))),
+                    tr("Something asked Melon to open this pairing link. Pair only with your own computer, and only if you just asked for the link.") +
                         if (state.addresses.isEmpty()) "" else "\n\n" + state.addresses.joinToString("\n"),
                 ) {
-                    Button({ submit(state.link.orEmpty()) }, Modifier.testTag("pair-accept")) { Text("Pair") }
-                    FilledTonalButton(::close, Modifier.testTag("pair-decline")) { Text("Don’t Pair") }
+                    Button({ submit(state.link.orEmpty()) }, Modifier.testTag("pair-accept")) { Text(tr("Pair")) }
+                    FilledTonalButton(::close, Modifier.testTag("pair-decline")) { Text(tr("Don’t Pair")) }
                 }
             }
-            "connecting" -> PairMessage(null, "Connecting…", "Checking ${state.serverName ?: "the server"}'s identity.") {}
+            "connecting" -> PairMessage(null, tr("Connecting…"), tr("Checking {value}'s identity.", "value" to (state.serverName ?: tr("the server")))) {}
             "waiting" -> PairingWait(state)
-            "paired" -> PairMessage(Icons.Filled.CheckCircle, "Paired", "This phone can now open ${state.serverName}'s Spaces.") {
-                Button(::close, Modifier.testTag("pair-done")) { Text("Done") }
+            "paired" -> PairMessage(Icons.Filled.CheckCircle, tr("Paired"), tr("This phone can now open {serverName}'s Spaces.", "serverName" to state.serverName)) {
+                Button(::close, Modifier.testTag("pair-done")) { Text(tr("Done")) }
             }
-            "failed" -> PairMessage(Icons.Outlined.Warning, "Couldn't Pair", state.message.orEmpty()) {
-                FilledTonalButton({ Melon.send("pair.retry") }, Modifier.testTag("pair-retry")) { Text("Try Again") }
+            "failed" -> PairMessage(Icons.Outlined.Warning, tr("Couldn't Pair"), state.message.orEmpty()) {
+                FilledTonalButton({ Melon.send("pair.retry") }, Modifier.testTag("pair-retry")) { Text(tr("Try Again")) }
             }
         }
     }
@@ -142,8 +143,8 @@ private fun ScanPair(submit: (String) -> Unit) {
         if (cameraDenied) {
             Column(frame.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
                 Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Camera Access Needed", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                Text("Allow camera access in Settings to scan, or paste the link below.", textAlign = TextAlign.Center,
+                Text(tr("Camera Access Needed"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text(tr("Allow camera access in Settings to scan, or paste the link below."), textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
@@ -163,17 +164,17 @@ private fun ScanPair(submit: (String) -> Unit) {
             }
         }
         Text(
-            "In Melon on your computer, open Settings › Devices › Pair a Device and point the camera at the code.",
+            tr("In Melon on your computer, open Settings › Devices › Pair a Device and point the camera at the code."),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 12.dp),
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(
-                link, ::check, Modifier.weight(1f).testTag("pair-link-field"), placeholder = { Text("Or paste a melon://pair link") },
+                link, ::check, Modifier.weight(1f).testTag("pair-link-field"), placeholder = { Text(tr("Or paste a melon://pair link")) },
                 singleLine = true, keyboardOptions = urlKeyboard, keyboardActions = KeyboardActions(onGo = { submit(link) }),
                 shape = RoundedCornerShape(50),
             )
-            Button({ submit(link) }, Modifier.testTag("pair-submit"), enabled = looksLikeLink) { Text("Pair") }
+            Button({ submit(link) }, Modifier.testTag("pair-submit"), enabled = looksLikeLink) { Text(tr("Pair")) }
         }
     }
 }
@@ -185,16 +186,16 @@ private fun PairingWait(state: PairState) {
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
         PulsingBadge(Icons.Outlined.HourglassTop)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Waiting for Approval", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(tr("Waiting for Approval"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                "Approve this phone in Melon on another device that already has access${state.serverName?.let { " to $it" } ?: ""}.",
+                state.serverName?.let { tr("Approve this phone in Melon on another device that already has access to {name}.", "name" to it) } ?: tr("Approve this phone in Melon on another device that already has access."),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
             )
         }
-        CodesCard("Check that it shows", state.words.orEmpty(), "pair-fingerprint-words", extra = state.fingerprint, uppercase = true)
+        CodesCard(tr("Check that it shows"), state.words.orEmpty(), "pair-fingerprint-words", extra = state.fingerprint, uppercase = true)
         state.expiresAt?.let {
-            Text("The code expires in ${countdown(it)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("The code expires in {value}", "value" to countdown(it)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        FilledTonalButton({ Melon.send("pair.cancel") }, Modifier.testTag("pair-cancel")) { Text("Cancel") }
+        FilledTonalButton({ Melon.send("pair.cancel") }, Modifier.testTag("pair-cancel")) { Text(tr("Cancel")) }
     }
 }

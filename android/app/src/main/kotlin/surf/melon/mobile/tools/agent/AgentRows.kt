@@ -78,6 +78,9 @@ import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.OutlinedTextField
+import surf.melon.mobile.core.tr
+import surf.melon.mobile.core.trn
+import surf.melon.mobile.ui.LeftToRight
 
 /** What a row can do; the same object for every row of one conversation, so passing it never redraws them. */
 class RowActions(
@@ -216,7 +219,7 @@ private fun AssistantPart(row: AgentRow, part: Int, actions: RowActions) {
     var menu by remember { mutableStateOf(false) }
     val menuModifier = if (streaming) Modifier else Modifier
         .pointerInput(Unit) { detectTapGestures(onLongPress = { menu = true }) }
-        .semantics { onLongClick("Message actions") { menu = true; true } }
+        .semantics { onLongClick(tr("Message actions")) { menu = true; true } }
     Box(Modifier.fillMaxWidth().then(menuModifier)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             blocks.getOrNull(part)?.let { MarkdownBlockView(it, Modifier.fillMaxWidth()) }
@@ -225,9 +228,9 @@ private fun AssistantPart(row: AgentRow, part: Int, actions: RowActions) {
         }
         if (menu) {
             DropdownMenu(true, { menu = false }) {
-                DropdownMenuItem({ Text("Copy") }, { menu = false; actions.send("agent.copyRow", "id" to row.id) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
+                DropdownMenuItem({ Text(tr("Copy")) }, { menu = false; actions.send("agent.copyRow", "id" to row.id) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
                 if (actions.canFork()) {
-                    DropdownMenuItem({ Text("Fork from Here") }, { menu = false; actions.send("agent.fork", "itemId" to row.itemId) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.CallSplit, null) })
+                    DropdownMenuItem({ Text(tr("Fork from Here")) }, { menu = false; actions.send("agent.fork", "itemId" to row.itemId) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.CallSplit, null) })
                 }
             }
         }
@@ -244,7 +247,7 @@ private fun WorkGroup(row: AgentRow, actions: RowActions) {
     Column(Modifier.rowCard(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier.fillMaxWidth().clickable { actions.expand(row.id, !open) }.semantics {
-                stateDescription = if (open) "Expanded" else "Collapsed"
+                stateDescription = if (open) tr("Expanded") else tr("Collapsed")
             },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -301,9 +304,9 @@ private fun StepRow(step: Step, actions: RowActions) {
                 step.since?.let { ElapsedText(it) }
                 Spinner()
             } else if (step.failed) {
-                Icon(agentIcon("xmark"), "Failed", Modifier.size(14.dp), tint = AgentColors.red)
+                Icon(agentIcon("xmark"), tr("Failed"), Modifier.size(14.dp), tint = AgentColors.red)
             }
-            if (step.output) Icon(Icons.Outlined.ChevronRight, "Shows the command's output", Modifier.size(16.dp), tint = AgentColors.tertiary)
+            if (step.output) Icon(Icons.Outlined.ChevronRight, tr("Shows the command's output"), Modifier.size(16.dp), tint = AgentColors.tertiary)
         }
         if (step.images.isNotEmpty()) PictureStrip(step.images, 120.dp, Modifier.padding(start = 26.dp))
         if (step.open) Column(Modifier.padding(start = 26.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { StepDetail(step, actions) }
@@ -320,7 +323,7 @@ private fun StepDetail(step: Step, actions: RowActions) {
     step.out?.let { OutputPreview(it) }
     step.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary) }
     if (step.canStop == true) {
-        TextButton({ actions.send("agent.stopTask", "id" to step.id) }) { Text("Stop Subagent", color = AgentColors.red) }
+        TextButton({ actions.send("agent.stopTask", "id" to step.id) }) { Text(tr("Stop Subagent"), color = AgentColors.red) }
     }
 }
 
@@ -341,13 +344,13 @@ private fun TodoCard(row: AgentRow) {
     Column(Modifier.rowCard(0.85f, vertical = 12), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(
             Modifier.clickable { open = !open }.semantics(mergeDescendants = true) {
-                contentDescription = "Tasks, $done of $total done" + (row.current?.let { ", now: $it" } ?: "")
+                contentDescription = tr("Tasks, {done} of {total} done", "done" to done, "total" to total) + (row.current?.let { tr(", now: {step}", "step" to it) } ?: "")
             },
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(agentIcon("checklist"), null, Modifier.size(18.dp), tint = AgentColors.secondary)
-                Text("Tasks $done/$total", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
+                Text(tr("Tasks {done}/{total}", "done" to done, "total" to total), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
                 Text(row.current.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = AgentColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Chevron(open)
             }
@@ -361,7 +364,7 @@ private fun TodoCard(row: AgentRow) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(
                         agentIcon(if (complete) "checkmark.circle.fill" else if (now) "circle.dotted.circle" else "circle"),
-                        if (complete) "Done" else if (now) "In progress" else "To do", Modifier.padding(top = 1.dp).size(18.dp),
+                        if (complete) tr("Done") else if (now) tr("In progress") else tr("To do"), Modifier.padding(top = 1.dp).size(18.dp),
                         tint = if (complete) AgentColors.green else if (now) AgentColors.accent else AgentColors.secondary,
                     )
                     Text(
@@ -383,7 +386,7 @@ private fun PlanCard(row: AgentRow, actions: RowActions) {
     AgentCard(tint = if (pending) AgentColors.accent.copy(alpha = 0.12f) else null) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(agentIcon("list.bullet.clipboard"), null, Modifier.size(18.dp), tint = AgentColors.accent)
-            Text("Plan", style = MaterialTheme.typography.titleSmall, color = AgentColors.accent)
+            Text(tr("Plan"), style = MaterialTheme.typography.titleSmall, color = AgentColors.accent)
         }
         MarkdownBlocks(row.blocks.orEmpty(), Modifier.fillMaxWidth())
         if (pending) {
@@ -391,7 +394,7 @@ private fun PlanCard(row: AgentRow, actions: RowActions) {
                 actions.send("agent.plan", "id" to row.requestId, "build" to build, "askFirst" to askFirst, "feedback" to feedback)
             }
             if (revising) {
-                OutlinedTextField(store.feedback[row.id].orEmpty(), { store.feedback[row.id] = it }, Modifier.fillMaxWidth(), placeholder = { Text("What should change?") }, maxLines = 6)
+                OutlinedTextField(store.feedback[row.id].orEmpty(), { store.feedback[row.id] = it }, Modifier.fillMaxWidth(), placeholder = { Text(tr("What should change?")) }, maxLines = 6)
             }
             // Narrower padding than Material's, so the three fit on one row of a phone as they do on the iPhone.
             val padding = PaddingValues(horizontal = 14.dp)
@@ -399,9 +402,9 @@ private fun PlanCard(row: AgentRow, actions: RowActions) {
                 FilledTonalButton({
                     if (revising) decide(false, false, store.feedback[row.id].orEmpty().takeIf { it.isNotBlank() })
                     else store.revising[row.id] = true
-                }, contentPadding = padding) { Text(if (revising) "Send Feedback" else "Keep Planning") }
-                FilledTonalButton({ decide(true, true, null) }, contentPadding = padding) { Text("Build, Ask First") }
-                Button({ decide(true, false, null) }, contentPadding = padding) { Text("Build") }
+                }, contentPadding = padding) { Text(if (revising) tr("Send Feedback") else tr("Keep Planning")) }
+                FilledTonalButton({ decide(true, true, null) }, contentPadding = padding) { Text(tr("Build, Ask First")) }
+                Button({ decide(true, false, null) }, contentPadding = padding) { Text(tr("Build")) }
             }
         }
     }
@@ -413,7 +416,7 @@ private fun ApprovalCard(row: AgentRow, actions: RowActions) {
     AgentCard(tint = if (pending) AgentColors.orange.copy(alpha = 0.14f) else null) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(agentIcon("hand.raised.fill"), null, Modifier.size(18.dp), tint = AgentColors.orange)
-            Text("${row.tool.orEmpty()} needs your permission", style = MaterialTheme.typography.titleSmall, color = AgentColors.orange)
+            Text(tr("{value} needs your permission", "value" to row.tool.orEmpty()), style = MaterialTheme.typography.titleSmall, color = AgentColors.orange)
         }
         row.text?.takeIf { it.isNotEmpty() }?.let {
             SelectionContainer { Text(it, style = monoStyle.copy(fontSize = 14.sp, lineHeight = 19.sp), maxLines = 6, overflow = TextOverflow.Ellipsis) }
@@ -424,11 +427,11 @@ private fun ApprovalCard(row: AgentRow, actions: RowActions) {
                 OutlinedButton(
                     { actions.send("agent.decide", "id" to row.requestId, "allow" to false) }, Modifier.weight(1f).height(48.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                ) { Text("Deny") }
-                Button({ actions.send("agent.decide", "id" to row.requestId, "allow" to true) }, Modifier.weight(1f).height(48.dp)) { Text("Allow") }
+                ) { Text(tr("Deny")) }
+                Button({ actions.send("agent.decide", "id" to row.requestId, "allow" to true) }, Modifier.weight(1f).height(48.dp)) { Text(tr("Allow")) }
             }
         } else {
-            Text("Answered", style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
+            Text(tr("Answered"), style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
         }
     }
 }
@@ -465,7 +468,7 @@ private fun QuestionCard(row: AgentRow, actions: RowActions) {
                                 val set = store.picks[key(q)].orEmpty()
                                 store.picks[key(q)] = if (!q.multi) setOf(o.label) else if (on) set - o.label else set + o.label
                                 if (!q.multi && questions.size == 1) send()
-                            }.padding(vertical = 4.dp).semantics { stateDescription = if (on) "Selected" else "Not selected" },
+                            }.padding(vertical = 4.dp).semantics { stateDescription = if (on) tr("Selected") else tr("Not selected") },
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Icon(
@@ -479,13 +482,13 @@ private fun QuestionCard(row: AgentRow, actions: RowActions) {
                         }
                     }
                     if (q.other) {
-                        OutlinedTextField(store.other[key(q)].orEmpty(), { store.other[key(q)] = it }, Modifier.fillMaxWidth(), placeholder = { Text("Other…") }, singleLine = true)
+                        OutlinedTextField(store.other[key(q)].orEmpty(), { store.other[key(q)] = it }, Modifier.fillMaxWidth(), placeholder = { Text(tr("Other…")) }, singleLine = true)
                     }
                 }
             }
         }
         if (pending && (questions.size > 1 || questions.any { it.multi } || questions.any { !store.other[key(it)].isNullOrEmpty() })) {
-            Button(::send, Modifier.align(Alignment.CenterHorizontally)) { Text("Send Answers") }
+            Button(::send, Modifier.align(Alignment.CenterHorizontally)) { Text(tr("Send Answers")) }
         }
     }
 }
@@ -526,7 +529,7 @@ private fun FilesRow(row: AgentRow, actions: RowActions) {
     Column(Modifier.rowCard(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().clickable { actions.expand(row.id, !open) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("±", Modifier.width(18.dp), color = AgentColors.secondary, textAlign = TextAlign.Center)
-            Text("$count file${if (count == 1) "" else "s"} changed", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+            Text(trn(count, "{count} file changed", "{count} files changed"), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
             val small = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
             Text("+${row.add ?: 0}", color = AgentColors.green, style = small)
             Text("−${row.del ?: 0}", color = AgentColors.red, style = small)
@@ -556,36 +559,38 @@ private fun FilesRow(row: AgentRow, actions: RowActions) {
 /** A diff in its own box: as tall as it is up to 360, scrolling both ways inside. */
 @Composable
 private fun DiffBox(lines: List<DiffLine>, more: Int?) {
-    val longest = remember(lines) { lines.maxOfOrNull { it.t.length } ?: 0 }
-    Box(
-        Modifier.fillMaxWidth().heightIn(max = 360.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.background.copy(alpha = 0.4f))
-            .verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()),
-    ) {
-        SelectionContainer {
-            Column(Modifier.width(IntrinsicSize.Max).widthIn(min = 320.dp).padding(vertical = 2.dp)) {
-                lines.forEach { line ->
-                    val mark = when (line.k) { "add" -> "+"; "del" -> "-"; else -> " " }
-                    val color = when (line.k) {
-                        "add" -> AgentColors.green
-                        "del" -> AgentColors.red
-                        "hunk" -> AgentColors.secondary
-                        else -> Color.Unspecified
+    LeftToRight {
+        val longest = remember(lines) { lines.maxOfOrNull { it.t.length } ?: 0 }
+        Box(
+            Modifier.fillMaxWidth().heightIn(max = 360.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.background.copy(alpha = 0.4f))
+                .verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()),
+        ) {
+            SelectionContainer {
+                Column(Modifier.width(IntrinsicSize.Max).widthIn(min = 320.dp).padding(vertical = 2.dp)) {
+                    lines.forEach { line ->
+                        val mark = when (line.k) { "add" -> "+"; "del" -> "-"; else -> " " }
+                        val color = when (line.k) {
+                            "add" -> AgentColors.green
+                            "del" -> AgentColors.red
+                            "hunk" -> AgentColors.secondary
+                            else -> Color.Unspecified
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().background(
+                                when (line.k) {
+                                    "add" -> AgentColors.green.copy(alpha = 0.16f)
+                                    "del" -> AgentColors.red.copy(alpha = 0.16f)
+                                    "hunk" -> AgentColors.fill()
+                                    else -> Color.Transparent
+                                },
+                            ).padding(horizontal = 8.dp, vertical = 1.dp),
+                        ) {
+                            Text(mark, Modifier.width(16.dp), style = monoStyle, color = color)
+                            Text(line.t.ifEmpty { " " }, style = monoStyle, softWrap = false, color = color)
+                        }
                     }
-                    Row(
-                        Modifier.fillMaxWidth().background(
-                            when (line.k) {
-                                "add" -> AgentColors.green.copy(alpha = 0.16f)
-                                "del" -> AgentColors.red.copy(alpha = 0.16f)
-                                "hunk" -> AgentColors.fill()
-                                else -> Color.Transparent
-                            },
-                        ).padding(horizontal = 8.dp, vertical = 1.dp),
-                    ) {
-                        Text(mark, Modifier.width(16.dp), style = monoStyle, color = color)
-                        Text(line.t.ifEmpty { " " }, style = monoStyle, softWrap = false, color = color)
-                    }
+                    if (more != null) Text(trn(more, "{count} more line", "{count} more lines"), Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
                 }
-                if (more != null) Text("$more more lines", Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
             }
         }
     }
@@ -612,7 +617,7 @@ private fun LiveRow(row: AgentRow, actions: RowActions) {
                 Text(action.label, Modifier.weight(1f), style = if (brush != null) style.copy(brush = brush) else style, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 if (action.elapsed != null) Text(action.elapsed, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = AgentColors.secondary)
                 else action.since?.let { ElapsedText(it) }
-                if (action.command) Icon(agentIcon("text.alignleft"), "Shows the command's output", Modifier.size(16.dp), tint = AgentColors.secondary)
+                if (action.command) Icon(agentIcon("text.alignleft"), tr("Shows the command's output"), Modifier.size(16.dp), tint = AgentColors.secondary)
             }
         }
         row.thought?.let { thought ->
@@ -620,8 +625,8 @@ private fun LiveRow(row: AgentRow, actions: RowActions) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(agentIcon("brain"), null, Modifier.size(14.dp), tint = AgentColors.secondary)
                     val since = thought.since
-                    if (thought.live && since != null) ElapsedText(since, prefix = "Thinking · ")
-                    else Text(if (thought.live) "Thinking" else "Thought", style = MaterialTheme.typography.labelMedium, color = AgentColors.secondary)
+                    if (thought.live && since != null) ElapsedText(since, prefix = tr("Thinking · "))
+                    else Text(if (thought.live) tr("Thinking") else tr("Thought"), style = MaterialTheme.typography.labelMedium, color = AgentColors.secondary)
                 }
                 thought.lines.forEachIndexed { i, line ->
                     Text(
@@ -645,8 +650,8 @@ private fun WorkingRow(row: AgentRow) {
         val brush = shimmer(true, AgentColors.secondary)
         val suffix = row.hint?.let { " · $it" }.orEmpty()
         val since = row.since
-        if (since != null) ElapsedText(since, prefix = "Working for ", suffix = suffix, style = style, brush = brush)
-        else Text("Working$suffix", style = if (brush != null) style.copy(brush = brush) else style, color = if (brush != null) Color.Unspecified else AgentColors.secondary)
+        if (since != null) ElapsedText(since, prefix = tr("Working for "), suffix = suffix, style = style, brush = brush)
+        else Text(tr("Working{suffix}", "suffix" to suffix), style = if (brush != null) style.copy(brush = brush) else style, color = if (brush != null) Color.Unspecified else AgentColors.secondary)
     }
 }
 
@@ -657,7 +662,7 @@ fun WaitingLine(title: String, since: Double?, chips: List<String>, style: andro
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Spinner()
-            if (since != null) ElapsedText(since, prefix = "$title · for ", style = style)
+            if (since != null) ElapsedText(since, prefix = tr("{title} · for ", "title" to title), style = style)
             else Text(title, style = style, color = AgentColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -703,12 +708,12 @@ private fun EarlierAttempt(row: AgentRow, actions: RowActions) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().clickable { actions.expand(row.id, !open) }.semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
+            Modifier.fillMaxWidth().clickable { actions.expand(row.id, !open) }.semantics { stateDescription = if (open) tr("Expanded") else tr("Collapsed") },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(agentIcon("clock.arrow.circlepath"), null, Modifier.size(18.dp), tint = AgentColors.tertiary)
-            Text("Earlier attempt", style = MaterialTheme.typography.bodyMedium, color = AgentColors.secondary)
-            Text("$count step${if (count == 1) "" else "s"}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = AgentColors.tertiary)
+            Text(tr("Earlier attempt"), style = MaterialTheme.typography.bodyMedium, color = AgentColors.secondary)
+            Text(trn(count, "{count} step", "{count} steps"), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = AgentColors.tertiary)
             Chevron(open)
         }
         if (open) {

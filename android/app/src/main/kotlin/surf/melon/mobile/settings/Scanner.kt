@@ -34,6 +34,7 @@ import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.util.concurrent.Executors
+import surf.melon.mobile.core.tr
 
 /** The camera looking for a QR code (CameraX frames read by ZXing). Each new code is reported once. */
 @Composable
@@ -85,7 +86,7 @@ internal fun QrScanner(modifier: Modifier, denied: () -> Unit, found: (String) -
             frames.shutdown()
         }
     }
-    Box(modifier.background(Color.Black).semantics { contentDescription = "Camera viewfinder for the pairing code" }) {
+    Box(modifier.background(Color.Black).semantics { contentDescription = tr("Camera viewfinder for the pairing code") }) {
         if (allowed) AndroidView({ preview }, Modifier.fillMaxSize())
     }
 }

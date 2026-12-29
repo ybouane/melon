@@ -107,6 +107,7 @@ import surf.melon.mobile.ui.field
 import surf.melon.mobile.ui.glassPlate
 import surf.melon.mobile.ui.glassPress
 import surf.melon.mobile.ui.symbolIcon
+import surf.melon.mobile.core.tr
 
 @Serializable
 data class SuggestionRow(val id: String, val title: String, val subtitle: String? = null, val symbol: String, val url: String? = null, val switches: Boolean)
@@ -281,7 +282,7 @@ private fun AddressPanel(app: AppState, state: AddressState, field: Field, focus
                     var total = 0f
                     detectVerticalDragGestures(onDragStart = { total = 0f }, onDragEnd = { if (total > 40.dp.toPx()) cancel() }) { _, d -> total += d }
                 }
-                .clickable(interactionSource = null, indication = null, onClickLabel = "Close the address panel") { cancel() },
+                .clickable(interactionSource = null, indication = null, onClickLabel = tr("Close the address panel")) { cancel() },
         )
         GlassSurface(
             slide
@@ -370,7 +371,7 @@ private fun SuggestionItem(state: AddressState, row: SuggestionRow, highlighted:
             }
         }
         if (row.switches && !large) {
-            Icon(Icons.Outlined.ArrowCircleRight, "Switch to tab", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+            Icon(Icons.Outlined.ArrowCircleRight, tr("Switch to tab"), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
         }
     }
 }
@@ -394,12 +395,12 @@ private fun FieldRow(app: AppState, state: AddressState, field: Field, focus: Fo
                 if (state.agentMode) {
                     Surface(
                         onClick = ::leaveAgentMode, shape = CircleShape, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
-                        modifier = Modifier.semantics { contentDescription = "Agent request. Goes back to search" },
+                        modifier = Modifier.semantics { contentDescription = tr("Agent request. Goes back to search") },
                     ) {
                         Row(Modifier.height(28.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(15.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("Agent", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            Text(tr("Agent"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 } else {
@@ -426,7 +427,7 @@ private fun FieldRow(app: AppState, state: AddressState, field: Field, focus: Fo
                         }
                         true
                     },
-                    textStyle = style, singleLine = true, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    textStyle = style.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr), singleLine = true, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go,
                     ),
@@ -442,7 +443,7 @@ private fun FieldRow(app: AppState, state: AddressState, field: Field, focus: Fo
                 )
                 if (field.value.text.isNotEmpty()) {
                     IconButton(onClick = field::clear, Modifier.size(28.dp)) {
-                        Icon(Icons.Outlined.Cancel, "Clear", Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Outlined.Cancel, tr("Clear"), Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -452,11 +453,11 @@ private fun FieldRow(app: AppState, state: AddressState, field: Field, focus: Fo
                 TextButton(onClick = {
                     focusManager.clearFocus()
                     Melon.send("address.cancel")
-                }) { Text("Cancel") }
+                }) { Text(tr("Cancel")) }
             } else if (!app.drawer) {
                 Box(
                     Modifier.size(52.dp).glassPress(1.12f).glassPlate(CircleShape).clip(CircleShape)
-                        .clickable(role = Role.Button) { Melon.send("app.drawer", params("on" to true)) }.semantics { contentDescription = "Spaces and tabs" },
+                        .clickable(role = Role.Button) { Melon.send("app.drawer", params("on" to true)) }.semantics { contentDescription = tr("Spaces and tabs") },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Outlined.FilterNone, null) }
             }
@@ -514,12 +515,12 @@ private fun TerminalDialog(state: AddressState) {
     fun choose(id: String) = Melon.send("address.terminal", params("id" to id))
     AlertDialog(
         onDismissRequest = { choose("") },
-        title = { Text("Open a Terminal") },
+        title = { Text(tr("Open a Terminal")) },
         text = { Text(state.terminalMessage) },
         confirmButton = {
             state.terminals.forEach { t -> AlertButton(onClick = { choose(t.id) }) { Text(t.title) } }
             AlertButton(onClick = { choose("new") }) { Text(state.newTerminalTitle) }
         },
-        dismissButton = { AlertButton(onClick = { choose("") }) { Text("Cancel") } },
+        dismissButton = { AlertButton(onClick = { choose("") }) { Text(tr("Cancel")) } },
     )
 }

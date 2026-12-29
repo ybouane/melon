@@ -54,6 +54,7 @@ import surf.melon.mobile.core.params
 import surf.melon.mobile.tools.ToolScaffold
 import surf.melon.mobile.tools.ToolState
 import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.core.tr
 
 /**
  * The agent tool (iOS's AgentToolView): a tab without a session starts one (or carries an earlier one on); with one it
@@ -92,14 +93,14 @@ fun installAgentHost(context: Context) {}
 private fun ConversationMenu(tabId: String, status: StatusState) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton({ open = true }) { Icon(Icons.Outlined.MoreVert, "More") }
+        IconButton({ open = true }) { Icon(Icons.Outlined.MoreVert, tr("More")) }
         DropdownMenu(open, { open = false }) {
             val item = @Composable { label: String, symbol: String, enabled: Boolean, action: String ->
                 DropdownMenuItem({ Text(label) }, { open = false; Melon.send(action, params("tabId" to tabId)) }, enabled = enabled, leadingIcon = { Icon(agentIcon(symbol), null) })
             }
-            item("New Session", "square.and.pencil", true, "agent.newSession")
-            if (status.continueShown) item("Continue in Terminal", "terminal", status.continueEnabled, "agent.release")
-            if (status.canFork) item("Fork Session", "arrow.triangle.branch", true, "agent.fork")
+            item(tr("New Session"), "square.and.pencil", true, "agent.newSession")
+            if (status.continueShown) item(tr("Continue in Terminal"), "terminal", status.continueEnabled, "agent.release")
+            if (status.canFork) item(tr("Fork Session"), "arrow.triangle.branch", true, "agent.fork")
         }
     }
 }
@@ -143,7 +144,7 @@ private fun PlanMeter(tabId: String, meter: StatusState.Meter) {
         }
         DropdownMenu(open, { open = false }) {
             Column(Modifier.width(300.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Header("Context window")
+                Header(tr("Context window"))
                 val contextTitle = meter.contextTitle
                 if (contextTitle != null) {
                     UsageRow(contextTitle, meter.contextDetail.orEmpty(), meter.contextUsed ?: 0.0, null)
@@ -153,11 +154,11 @@ private fun PlanMeter(tabId: String, meter: StatusState.Meter) {
                         }
                     }
                 } else {
-                    Text("Shows after the first reply.", style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
+                    Text(tr("Shows after the first reply."), style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
                 }
                 if (meter.session.isNotEmpty()) {
                     HorizontalDivider()
-                    Header("This session")
+                    Header(tr("This session"))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         meter.session.forEach { Pair(it[0], it[1], dim = it.size > 2) }
                     }
@@ -177,8 +178,8 @@ private fun PlanMeter(tabId: String, meter: StatusState.Meter) {
                 DropdownMenuItem(
                     {
                         Column {
-                            Text("Compact the conversation")
-                            Text("Summarise it to free up context", style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
+                            Text(tr("Compact the conversation"))
+                            Text(tr("Summarise it to free up context"), style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
                         }
                     },
                     { open = false; Melon.send("agent.compact", params("tabId" to tabId)) },

@@ -100,6 +100,7 @@ import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.accentColor
 import surf.melon.mobile.ui.field
+import surf.melon.mobile.core.tr
 
 private val Spacing = 20.dp
 /** How far below the carousel's top a snapped card rests: room for the card leaving to glide away above it. */
@@ -225,10 +226,10 @@ private fun EmptyCarousel(isPrivate: Boolean, theme: ThemeState, minHeight: Dp) 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(if (isPrivate) Icons.Outlined.VisibilityOff else Icons.Outlined.Layers, null, Modifier.size(52.dp), tint = LocalMuted.current)
-        Text(if (isPrivate) "No Private Tabs" else "No Open Tabs", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(if (isPrivate) tr("No Private Tabs") else tr("No Open Tabs"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            if (isPrivate) "Pages you open here aren't saved, synced or added to history."
-            else "Pages you open on this ${deviceNoun()} show up here, newest first.",
+            if (isPrivate) tr("Pages you open here aren't saved, synced or added to history.")
+            else if (deviceNoun() == "tablet") tr("Pages you open on this tablet show up here, newest first.") else tr("Pages you open on this phone show up here, newest first."),
             color = LocalMuted.current, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
         )
     }
@@ -374,8 +375,8 @@ private fun TabCard(tab: CardState, page: PageState, theme: ThemeState, height: 
                 )
                 .semantics(mergeDescendants = true) {
                     contentDescription = if (tab.title == tab.address) tab.address else "${tab.title}, ${tab.address}"
-                    stateDescription = if (tab.selected) "Current tab" else ""
-                    customActions = listOf(CustomAccessibilityAction("Close Tab") { close(); true })
+                    stateDescription = if (tab.selected) tr("Current tab") else ""
+                    customActions = listOf(CustomAccessibilityAction(tr("Close Tab")) { close(); true })
                 },
         ) {
             Row(
@@ -395,7 +396,7 @@ private fun TabCard(tab: CardState, page: PageState, theme: ThemeState, height: 
                 }
                 Box(
                     Modifier.size(30.dp).clip(CircleShape).background(colors.onSurface.copy(alpha = 0.07f))
-                        .combinedClickable(onClick = close).semantics { contentDescription = "Close tab" },
+                        .combinedClickable(onClick = close).semantics { contentDescription = tr("Close tab") },
                     Alignment.Center,
                 ) { Icon(Icons.Outlined.Close, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant) }
             }

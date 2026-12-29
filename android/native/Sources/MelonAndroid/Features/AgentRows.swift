@@ -50,7 +50,7 @@ enum AgentMarkdownDTO {
         case .quote(let inner): return MdBlock(k: "quote", blocks: inner.map(block))
         case let .code(language, text, _):
             let known = SyntaxLanguage.fence(language)
-            return MdBlock(k: "code", lang: known?.title ?? language ?? "Code", text: text, tokens: known.map { tokens(text, $0) })
+            return MdBlock(k: "code", lang: known?.title ?? language ?? L("Code"), text: text, tokens: known.map { tokens(text, $0) })
         case .table(let t):
             return MdBlock(k: "table", head: t.header.map(InlineMarkdown.runs),
                            align: t.alignments.map { switch $0 { case .leading: "l"; case .center: "c"; case .trailing: "r" } },
@@ -212,7 +212,7 @@ enum AgentRowBuilder {
             out.label = first ? AgentRowText.steerLabel(status) : nil
             out.images = images
             out.files = files
-            out.a11y = "You steered: \(text)"
+            out.a11y = L("You steered: {text}", ["text": text])
         case let .assistant(item, text, streaming):
             out.kind = "assistant"
             out.itemId = item.itemId
@@ -264,7 +264,7 @@ enum AgentRowBuilder {
                 return AgentQuestionDTO(id: question.id, header: question.header, text: question.text,
                                         options: question.options.map { .init(label: $0.label, description: $0.description) },
                                         multi: question.multiSelect, other: question.allowOther,
-                                        answer: got.isEmpty ? (q.skipped ? "Skipped" : "No answer yet") : got.joined(separator: ", "),
+                                        answer: got.isEmpty ? (q.skipped ? L("Skipped") : L("No answer yet")) : got.joined(separator: ", "),
                                         answered: !got.isEmpty)
             }
         case let .divider(item, text):
@@ -358,12 +358,12 @@ enum AgentRowBuilder {
             if children.isEmpty, let o = p.output, !o.isEmpty { out.out = AgentAnsi.spans(String(o.prefix(8000))) }
             out.canStop = item.isActive
         case "hook":
-            if let o = p.hookOutput, !o.isEmpty { out.out = AgentAnsi.spans(String(o.prefix(8000))) } else { out.note = "No output" }
+            if let o = p.hookOutput, !o.isEmpty { out.out = AgentAnsi.spans(String(o.prefix(8000))) } else { out.note = L("No output") }
         case "system_notice":
             out.note = p.text ?? ""
         default:
             if let o = p.output, !o.isEmpty { out.out = AgentAnsi.spans(String(o.prefix(8000))) }
-            else { out.note = item.isActive ? "Running…" : "No output" }
+            else { out.note = item.isActive ? L("Running…") : L("No output") }
         }
         return out
     }

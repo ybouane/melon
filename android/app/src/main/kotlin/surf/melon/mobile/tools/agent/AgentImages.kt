@@ -82,6 +82,7 @@ import kotlinx.coroutines.withContext
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.core.tr
 
 /** The conversation's pictures: Swift reads each once from the Space's computer; decoded here and kept a while. */
 class AgentPictures(private val tabId: String, private val runId: String) {
@@ -160,7 +161,7 @@ private fun Thumbnail(store: AgentPictures, ref: Picture, height: Dp, open: (Pic
         b != null -> {
             val width = height * (b.width.toFloat() / b.height.coerceAtLeast(1)).coerceIn(0.75f, 1.6f)
             Image(
-                remember(b) { b.asImageBitmap() }, "Image ${ref.label}",
+                remember(b) { b.asImageBitmap() }, tr("Image {label}", "label" to ref.label),
                 Modifier.size(width, height).clip(shape).border(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), shape).clickable { open(ref) },
                 contentScale = ContentScale.Crop,
             )
@@ -190,9 +191,9 @@ fun ImageViewer(items: List<Pair<String, Bitmap>>, start: Int, onDone: () -> Uni
             Column(Modifier.fillMaxSize().background(Color.Black)) {
                 TopAppBar(
                     title = { Text(items[pager.currentPage].first, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, color = Color.White) },
-                    navigationIcon = { TextButton(onDone) { Text("Done") } },
+                    navigationIcon = { TextButton(onDone) { Text(tr("Done")) } },
                     actions = {
-                        IconButton({ scope.launch { share(context, items[pager.currentPage]) } }) { Icon(Icons.Outlined.Share, "Share", tint = Color.White) }
+                        IconButton({ scope.launch { share(context, items[pager.currentPage]) } }) { Icon(Icons.Outlined.Share, tr("Share"), tint = Color.White) }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black),
                 )
@@ -214,7 +215,7 @@ private fun Zoomable(bitmap: Bitmap, zoomed: (Boolean) -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     Image(
-        remember(bitmap) { bitmap.asImageBitmap() }, "Image",
+        remember(bitmap) { bitmap.asImageBitmap() }, tr("Image"),
         Modifier.fillMaxSize()
             .pointerInput(Unit) {
                 detectTapGestures(onDoubleTap = {

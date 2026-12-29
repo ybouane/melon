@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import surf.melon.mobile.ui.BarText
 import surf.melon.mobile.ui.SheetBar
+import surf.melon.mobile.core.tr
 
 /** iOS's grouped form, in Material: a sheet of pages that push and pop, sections of rows on cards. */
 internal class Pages {
@@ -115,7 +116,7 @@ internal fun TopBar(title: String, leading: (@Composable () -> Unit)? = null, tr
     val canPop = remember { pages.stack.size > 0 }
     SheetBar(
         title,
-        leading = { if (canPop) IconButton(onClick = { pages.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } else leading?.invoke() },
+        leading = { if (canPop) IconButton(onClick = { pages.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) } else leading?.invoke() },
         trailing = { trailing?.invoke() },
     )
 }

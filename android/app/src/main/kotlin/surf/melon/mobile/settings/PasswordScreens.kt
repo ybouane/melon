@@ -36,6 +36,7 @@ import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.OutlinedTextField
 import surf.melon.mobile.ui.StateView
+import surf.melon.mobile.core.tr
 
 /** Passwords synced from your other devices (read-only here). */
 @Composable
@@ -46,22 +47,22 @@ internal fun PasswordsView() {
     val q = query.trim().lowercase()
     val shown = all.orEmpty().filter { q.isEmpty() || it.site.lowercase().contains(q) || it.username.lowercase().contains(q) }
 
-    FormPage("Passwords") {
+    FormPage(tr("Passwords")) {
         OutlinedTextField(
-            query, { query = it }, Modifier.fillMaxWidth().padding(top = 4.dp), placeholder = { Text("Search Passwords") },
+            query, { query = it }, Modifier.fillMaxWidth().padding(top = 4.dp), placeholder = { Text(tr("Search Passwords")) },
             leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true, shape = CircleShape,
         )
         when {
             all == null -> {}
             all.isEmpty() -> Box(Modifier.fillMaxWidth().size(360.dp)) {
-                StateView("key", "No Passwords", "Passwords you save in Melon on your computer appear here.")
+                StateView("key", tr("No Passwords"), tr("Passwords you save in Melon on your computer appear here."))
             }
             shown.isEmpty() -> Box(Modifier.fillMaxWidth().size(360.dp)) {
-                StateView("magnifyingglass", "No Results for “$query”", "Check the spelling or try a new search.")
+                StateView("magnifyingglass", tr("No Results for “{query}”", "query" to query), tr("Check the spelling or try a new search."))
             }
             else -> Section {
                 for (p in shown) {
-                    FormRow(p.site, subtitle = p.username.ifEmpty { "No username" }, chevron = true,
+                    FormRow(p.site, subtitle = p.username.ifEmpty { tr("No username") }, chevron = true,
                         onClick = { pages.push(Page("password-${p.id}") { PasswordDetailView(p) }) })
                 }
             }
@@ -81,9 +82,9 @@ private fun PasswordDetailView(entry: PasswordState) {
     /** The password, after the screen lock. */
     suspend fun unlock(): String? {
         error = null
-        return when (val lock = authenticate("See the password for ${entry.site}")) {
+        return when (val lock = authenticate(tr("See the password for {site}", "site" to entry.site))) {
             Unlock.Yes -> Melon.call<SecretState>("vault.password", params("id" to entry.id)).password
-            Unlock.NoLock -> { error = "Set a screen lock on this ${if (context.resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone"} to see saved passwords."; null }
+            Unlock.NoLock -> { error = if (context.resources.configuration.smallestScreenWidthDp >= 600) tr("Set a screen lock on this tablet to see saved passwords.") else tr("Set a screen lock on this phone to see saved passwords."); null }
             Unlock.No -> null
         }
     }
@@ -95,9 +96,9 @@ private fun PasswordDetailView(entry: PasswordState) {
 
     FormPage(entry.site) {
         Section {
-            FormRow("Website", value = entry.site)
-            FormRow("Username", longTrailing = true, trailing = { SelectionContainer { Text(entry.username.ifEmpty { "—" }, color = MaterialTheme.colorScheme.onSurfaceVariant) } })
-            FormRow("Password", longTrailing = true, trailing = {
+            FormRow(tr("Website"), value = entry.site)
+            FormRow(tr("Username"), longTrailing = true, trailing = { SelectionContainer { Text(entry.username.ifEmpty { "—" }, color = MaterialTheme.colorScheme.onSurfaceVariant) } })
+            FormRow(tr("Password"), longTrailing = true, trailing = {
                 SelectionContainer {
                     Text(revealed ?: "••••••••", color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontFamily = if (revealed == null) null else FontFamily.Monospace)
@@ -105,11 +106,11 @@ private fun PasswordDetailView(entry: PasswordState) {
             })
         }
         Section {
-            ActionRow(if (revealed == null) "Show Password" else "Hide Password", tag = "password-show") {
+            ActionRow(if (revealed == null) tr("Show Password") else tr("Hide Password"), tag = "password-show") {
                 if (revealed != null) revealed = null else scope.launch { revealed = unlock() }
             }
-            if (entry.username.isNotEmpty()) ActionRow("Copy Username") { copy(entry.username, "Username") }
-            ActionRow("Copy Password", tag = "password-copy") { scope.launch { unlock()?.let { copy(it, "Password") } } }
+            if (entry.username.isNotEmpty()) ActionRow(tr("Copy Username")) { copy(entry.username, tr("Username")) }
+            ActionRow(tr("Copy Password"), tag = "password-copy") { scope.launch { unlock()?.let { copy(it, tr("Password")) } } }
         }
         copied?.let { Footer("$it copied.") }
         error?.let { Footer(it, destructive) }

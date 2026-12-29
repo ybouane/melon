@@ -67,6 +67,7 @@ import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.Glass
 import surf.melon.mobile.ui.GlassSurface
 import surf.melon.mobile.ui.IndeterminateBar
+import surf.melon.mobile.core.tr
 
 // Saving, sharing and uploading a Space's files, with one progress card while bytes move (iOS's FileActions and its
 // presenter): Swift does the transfers, this shows them and hands files to Android.
@@ -101,7 +102,7 @@ fun openWith(context: Context, path: String) {
     val file = File(path)
     val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uriFor(context, file), mimeOf(file.name))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    runCatching { context.startActivity(Intent.createChooser(intent, "Open With").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    runCatching { context.startActivity(Intent.createChooser(intent, tr("Open With")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
 private class CreateFile : ActivityResultContracts.CreateDocument("application/octet-stream") {
@@ -121,7 +122,7 @@ fun ActionsLayer(owner: String, actions: ActionsState) {
             val error = runCatching {
                 context.contentResolver.openOutputStream(uri, "wt")!!.use { out -> File(source).inputStream().use { it.copyTo(out) } }
             }.exceptionOrNull()
-            if (error != null) withContext(Dispatchers.Main) { Toast.makeText(context, "Couldn't save: ${error.message}", Toast.LENGTH_LONG).show() }
+            if (error != null) withContext(Dispatchers.Main) { Toast.makeText(context, tr("Couldn't save: {message}", "message" to error.message), Toast.LENGTH_LONG).show() }
         }
     }
     actions.export?.let { handoff ->
@@ -137,7 +138,7 @@ fun ActionsLayer(owner: String, actions: ActionsState) {
             send(context, File(handoff.path))
         }
     }
-    actions.message?.let { NoticeDialog("Files", it) { Melon.send("files.dismissMessage", params("owner" to owner)) } }
+    actions.message?.let { NoticeDialog(tr("Files"), it) { Melon.send("files.dismissMessage", params("owner" to owner)) } }
     Box(Modifier.fillMaxSize()) {
         var last by remember { mutableStateOf<TransferState?>(null) }
         actions.transfer?.let { last = it }
@@ -157,7 +158,7 @@ private fun TransferCard(transfer: TransferState, cancel: () -> Unit) {
                 if (transfer.indeterminate) IndeterminateBar() else LinearProgressIndicator({ transfer.fraction.toFloat() }, Modifier.fillMaxWidth())
                 Text(transfer.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(cancel) { Icon(Icons.Outlined.Close, "Stop") }
+            IconButton(cancel) { Icon(Icons.Outlined.Close, tr("Stop")) }
         }
     }
 }
@@ -178,7 +179,7 @@ fun copyPicked(context: Context, uris: List<Uri>, done: (paths: List<String>, er
                     context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
                     target.path
                 } catch (e: Exception) {
-                    failure = e.message ?: "Couldn't read that file."
+                    failure = e.message ?: tr("Couldn't read that file.")
                     null
                 }
             }
@@ -205,9 +206,9 @@ private suspend fun saveMedia(context: Context, file: File, video: Boolean) {
     val folder = if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
     val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     val mime = mimeOf(file.name)
-    if (!mime.startsWith(if (video) "video/" else "image/")) error("Photos can't store this kind of file.")
+    if (!mime.startsWith(if (video) "video/" else "image/")) error(tr("Photos can't store this kind of file."))
     if (Build.VERSION.SDK_INT < 29) {
-        if (!allowStorage()) error("Melon isn't allowed to add to your photo library. You can allow it in Settings ▸ Apps ▸ Melon.")
+        if (!allowStorage()) error(tr("Melon isn't allowed to add to your photo library. You can allow it in Settings ▸ Apps ▸ Melon."))
         withContext(Dispatchers.IO) {
             val album = File(Environment.getExternalStoragePublicDirectory(folder), "Melon").apply { mkdirs() }
             var target = File(album, file.name)
@@ -225,7 +226,7 @@ private suspend fun saveMedia(context: Context, file: File, video: Boolean) {
             put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/Melon")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val uri = context.contentResolver.insert(collection, values) ?: error("Photos can't store this kind of file.")
+        val uri = context.contentResolver.insert(collection, values) ?: error(tr("Photos can't store this kind of file."))
         try {
             context.contentResolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
         } catch (e: Exception) {

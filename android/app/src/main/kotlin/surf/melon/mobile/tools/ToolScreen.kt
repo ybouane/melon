@@ -49,6 +49,7 @@ import surf.melon.mobile.ui.GlassTopBar
 import surf.melon.mobile.ui.StateView
 import surf.melon.mobile.ui.backdropSource
 import surf.melon.mobile.ui.rememberBackdrop
+import surf.melon.mobile.core.tr
 
 @Serializable
 data class ToolState(
@@ -104,7 +105,7 @@ fun SpacesButton() {
     Box(
         Modifier.size(44.dp).clip(CircleShape)
             .combinedClickable(onDoubleClick = { Melon.send("app.quickTab") }, onClick = { Melon.send("app.drawer", params("on" to true)) })
-            .semantics { contentDescription = "Spaces and tabs" },
+            .semantics { contentDescription = tr("Spaces and tabs") },
         contentAlignment = Alignment.Center,
     ) { Icon(Icons.Outlined.FilterNone, null) }
 }

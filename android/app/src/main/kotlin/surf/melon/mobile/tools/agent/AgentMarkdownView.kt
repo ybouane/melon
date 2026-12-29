@@ -66,6 +66,8 @@ import kotlin.math.min
 import kotlinx.coroutines.delay
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.core.tr
+import surf.melon.mobile.ui.LeftToRight
 
 /** Where a tapped link goes (a file opens in the conversation, a web address in the browser). */
 val LocalLinks = compositionLocalOf<(String) -> Unit> { {} }
@@ -154,7 +156,7 @@ private fun ListMarker(marker: String, depth: Int, done: Boolean) {
     when (marker) {
         "bullet" -> Text(if (depth == 0) "•" else if (depth == 1) "◦" else "▪", Modifier.widthIn(min = 12.dp), style = bodyStyle, color = AgentColors.secondary, textAlign = TextAlign.Center)
         "task" -> Icon(
-            if (done) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, if (done) "Done" else "To do",
+            if (done) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, if (done) tr("Done") else tr("To do"),
             Modifier.padding(top = 2.dp).size(18.dp), tint = if (done) AgentColors.accent else AgentColors.secondary,
         )
         else -> Text(marker, Modifier.widthIn(min = 18.dp), style = bodyStyle.copy(fontFeatureSettings = "tnum"), color = AgentColors.secondary, textAlign = TextAlign.End)
@@ -193,27 +195,29 @@ fun highlighted(text: String, tokens: List<Int>?): AnnotatedString {
 /** A fenced code block: the language and a Copy button on top, the code monospaced and scrolling sideways. */
 @Composable
 private fun CodeBlock(block: Block, modifier: Modifier) {
-    val text = block.text.orEmpty()
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
-    val context = LocalContext.current
-    val shape = RoundedCornerShape(12.dp)
-    Column(modifier.fillMaxWidth().clip(shape).background(AgentColors.fill(0.75f)).border(0.5.dp, AgentColors.separator, shape)) {
-        Row(Modifier.fillMaxWidth().height(34.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(block.lang ?: "Code", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = AgentColors.secondary)
-            IconButton(onClick = { copyText(context, text); copied = true }, Modifier.size(34.dp).semantics { contentDescription = if (copied) "Copied" else "Copy code" }) {
-                Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy, null, Modifier.size(16.dp), tint = AgentColors.secondary)
+    LeftToRight {
+        val text = block.text.orEmpty()
+        var copied by remember { mutableStateOf(false) }
+        LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
+        val context = LocalContext.current
+        val shape = RoundedCornerShape(12.dp)
+        Column(modifier.fillMaxWidth().clip(shape).background(AgentColors.fill(0.75f)).border(0.5.dp, AgentColors.separator, shape)) {
+            Row(Modifier.fillMaxWidth().height(34.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(block.lang ?: tr("Code"), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = AgentColors.secondary)
+                IconButton(onClick = { copyText(context, text); copied = true }, Modifier.size(34.dp).semantics { contentDescription = if (copied) tr("Copied") else tr("Copy code") }) {
+                    Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy, null, Modifier.size(16.dp), tint = AgentColors.secondary)
+                }
             }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = AgentColors.separator)
-        Box(Modifier.horizontalScroll(rememberScrollState())) {
-            Text(highlighted(text, block.tokens), Modifier.padding(horizontal = 12.dp, vertical = 10.dp), style = monoStyle.copy(fontSize = 13.sp, lineHeight = 18.sp), softWrap = false)
+            HorizontalDivider(thickness = 0.5.dp, color = AgentColors.separator)
+            Box(Modifier.horizontalScroll(rememberScrollState())) {
+                Text(highlighted(text, block.tokens), Modifier.padding(horizontal = 12.dp, vertical = 10.dp), style = monoStyle.copy(fontSize = 13.sp, lineHeight = 18.sp), softWrap = false)
+            }
         }
     }
 }
 
 fun copyText(context: android.content.Context, text: String) {
-    context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Melon", text))
+    context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText(tr("Melon"), text))
 }
 
 /** A table: a bold header row, hairlines between rows, cells that wrap past a readable width, scrolling sideways. */

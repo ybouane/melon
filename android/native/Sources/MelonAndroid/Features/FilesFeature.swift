@@ -460,7 +460,7 @@ struct MarkdownBlockState: Encodable {
         case .quote(let inner): type = "quote"; blocks = inner.map(MarkdownBlockState.init)
         case let .code(name, code, _):
             type = "code"; text = code
-            language = SyntaxLanguage.fence(name)?.title ?? name ?? "Code"
+            language = SyntaxLanguage.fence(name)?.title ?? name ?? L("Code")
             if let lang = SyntaxLanguage.fence(name), code.utf16.count < 60_000 {
                 tokens = SyntaxHighlighter(language: lang).tokens(in: code).flatMap { [$0.location, $0.length, Int($0.kind.rawValue)] }
             }
@@ -548,7 +548,7 @@ enum FilesFeature {
             isMarkdown: m.isMarkdown, isHTML: m.isHTML, lossy: m.lossy, saving: m.saving, conflict: m.conflict, contentID: m.contentID,
             suggestions: m.suggestions?.map { p in
                 let dir = (p as NSString).deletingLastPathComponent
-                return .init(path: p, name: (p as NSString).lastPathComponent, folder: dir.isEmpty ? "Space folder" : dir,
+                return .init(path: p, name: (p as NSString).lastPathComponent, folder: dir.isEmpty ? L("Space folder") : dir,
                              symbol: FileTypes.symbol(forPath: p, isDirectory: false))
             },
             canSave: m.saveSource != nil, canShowAsText: m.canShowAsText, savesToPhotos: m.kind.savesToPhotos,

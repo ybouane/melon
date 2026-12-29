@@ -826,7 +826,7 @@ struct QuestionCard: View {
                         .disabled(!pending)
                     }
                     if q.allowOther, pending {
-                        TextField(L(L("Other…")), text: Binding(get: { other[q.id] ?? "" }, set: { other[q.id] = $0 }))
+                        TextField(L("Other…"), text: Binding(get: { other[q.id] ?? "" }, set: { other[q.id] = $0 }))
                             .textFieldStyle(.roundedBorder)
                     }
                 }

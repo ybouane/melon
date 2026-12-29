@@ -150,7 +150,7 @@ final class AgentTab {
             opened(run.id)
             return true
         } catch {
-            self.error = "Couldn't start the session: \(error.localizedDescription)"
+            self.error = L("Couldn't start the session: {localizedDescription}", ["localizedDescription": error.localizedDescription])
             return false
         }
     }

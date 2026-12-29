@@ -153,7 +153,7 @@ enum SuggestionEngine {
         // Open tabs: This Phone, then the selected Space.
         for tab in model.phone.sortedTabs where matches(tab.title, tab.url) {
             add(Suggestion(id: "tab-\(tab.id)", kind: .switchTo(.phone(tab.id)), title: tab.title.isEmpty ? tab.url : tab.title,
-                           subtitle: (ThisDevice.isPad ? L("Switch to tab · This iPad") : L("Switch to tab · This Phone")), symbol: "square.on.square", url: URL(string: tab.url)))
+                           subtitle: (ThisDevice.isPad ? (ThisDevice.isApple ? L("Switch to tab · This iPad") : L("Switch to tab · This Tablet")) : L("Switch to tab · This Phone")), symbol: "square.on.square", url: URL(string: tab.url)))
         }
         for space in model.directory.spaces {
             for tab in model.directory.tabs(in: space.id) {
@@ -165,7 +165,7 @@ enum SuggestionEngine {
                           model.shownTitle(tab).lowercased().contains(q) || kind.title.lowercased().hasPrefix(q) {
                     // The Space's open tools: its terminals, agents and files.
                     add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: model.shownTitle(tab),
-                                   subtitle: L("Switch to {title} · {value}", ["title": kind.title, "value": tab.isPhoneOnly ? (ThisDevice.isPad ? L("Opened on this iPad") : L("Opened on this phone")) : space.name]), symbol: kind.symbol))
+                                   subtitle: L("Switch to {title} · {value}", ["title": kind.title, "value": tab.isPhoneOnly ? (ThisDevice.isPad ? (ThisDevice.isApple ? L("Opened on this iPad") : L("Opened on this tablet")) : L("Opened on this phone")) : space.name]), symbol: kind.symbol))
                 }
             }
         }

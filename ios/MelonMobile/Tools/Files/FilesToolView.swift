@@ -107,7 +107,7 @@ private struct FolderView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(e.name).lineLimit(1)
                             if model.removing.contains(e.path) {
-                                Text(L(L("Deleting…"))).font(.caption).foregroundStyle(.secondary)
+                                Text(L("Deleting…")).font(.caption).foregroundStyle(.secondary)
                             } else if !e.isDirectory, let size = e.size {
                                 Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
                                     .font(.caption).foregroundStyle(.secondary)
@@ -270,11 +270,11 @@ private struct FolderView: View {
             if FileTypes.kind(forPath: e.name)?.savesToPhotos == true {
                 Button(L("Save to Photos"), systemImage: "photo.badge.plus") { actions.perform(.saveToPhotos, path: e.path, ctx: ctx) }
             }
-            Button(L(L("Share…")), systemImage: "square.and.arrow.up") { actions.perform(.share, path: e.path, ctx: ctx) }
+            Button(L("Share…"), systemImage: "square.and.arrow.up") { actions.perform(.share, path: e.path, ctx: ctx) }
             Divider()
         }
         Button(L("Copy Path"), systemImage: "doc.on.doc") { UIPasteboard.general.string = e.path }
-        Button(L(L("Rename…")), systemImage: "pencil") { name = e.name; naming = .rename(e) }
+        Button(L("Rename…"), systemImage: "pencil") { name = e.name; naming = .rename(e) }
         Divider()
         Button(L("Delete"), systemImage: "trash", role: .destructive) { deleting = e }
     }

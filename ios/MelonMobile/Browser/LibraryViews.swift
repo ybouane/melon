@@ -44,7 +44,7 @@ struct HistoryView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } }
                 ToolbarItem(placement: .bottomBar) {
-                    Button(L(L("Clear…")), role: .destructive) { confirmClear = true }.disabled(model.phone.history(in: model.historyProfile).isEmpty)
+                    Button(L("Clear…"), role: .destructive) { confirmClear = true }.disabled(model.phone.history(in: model.historyProfile).isEmpty)
                 }
             }
             .confirmationDialog(L("Clear this Space's history"), isPresented: $confirmClear, titleVisibility: .visible) {

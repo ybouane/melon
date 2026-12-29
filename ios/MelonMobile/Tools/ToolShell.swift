@@ -160,7 +160,7 @@ struct ToolShell: View {
             if let error {
                 StateView(symbol: "exclamationmark.triangle", title: L("Couldn't Connect"), message: error, actionTitle: L("Try Again")) { retry() }
             } else {
-                StateView(symbol: "link", title: L(L("Opening…")), progress: true)
+                StateView(symbol: "link", title: L("Opening…"), progress: true)
             }
         }
     }

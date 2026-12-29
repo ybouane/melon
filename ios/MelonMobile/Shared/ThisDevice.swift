@@ -10,6 +10,8 @@ enum Clipboard {
 @MainActor
 enum ThisDevice {
     static let isPad = UIDevice.current.userInterfaceIdiom == .pad
+    /// Android shares these files; its tablets aren't iPads.
+    static let isApple = true
     static var spaceName: String { isPad ? L("This iPad") : L("This Phone") }
     /// "phone" or "iPad", for sentences.
     static var noun: String { isPad ? "iPad" : "phone" }

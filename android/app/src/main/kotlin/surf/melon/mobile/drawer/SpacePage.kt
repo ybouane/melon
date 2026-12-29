@@ -92,6 +92,7 @@ import surf.melon.mobile.ui.ink
 import surf.melon.mobile.ui.muted
 import surf.melon.mobile.ui.pill
 import surf.melon.mobile.ui.text
+import surf.melon.mobile.core.tr
 
 /** Text and controls over a Space's surface: its ink, and a Material scheme to match for menus. */
 @Composable
@@ -135,7 +136,7 @@ private fun SpaceHeader(page: PageState, modifier: Modifier = Modifier) {
         Column(
             Modifier.weight(1f)
                 .then(
-                    if (!page.hasSettings) Modifier else Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Opens Space Settings") {
+                    if (!page.hasSettings) Modifier else Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = tr("Opens Space Settings")) {
                         openSheet("spaceSettings", page.id)
                     },
                 )
@@ -174,40 +175,40 @@ fun SpaceMenu(page: PageState, flat: Boolean = false) {
         Box(
             Modifier.size(if (flat) 36.dp else 48.dp)
                 .then(if (flat) Modifier else Modifier.glassPress(1.12f).glassPlate(CircleShape, LocalInk.current)).clip(CircleShape)
-                .clickable { open = true }.semantics { contentDescription = "${page.name} options" },
+                .clickable { open = true }.semantics { contentDescription = tr("{name} options", "name" to page.name) },
             Alignment.Center,
         ) { Icon(Icons.Outlined.MoreHoriz, null, tint = if (flat) LocalMuted.current else LocalInk.current) }
         DropdownMenu(open, { open = false }, Modifier.widthIn(min = 240.dp)) {
-            MenuItem("New Tab", Icons.Outlined.Add, onClick = item { send("drawer.newTab", "spaceId" to page.id) })
+            MenuItem(tr("New Tab"), Icons.Outlined.Add, onClick = item { send("drawer.newTab", "spaceId" to page.id) })
             if (page.hasTools) {
-                MenuItem("New Terminal", Icons.Outlined.Terminal, onClick = item { send("drawer.newTool", "spaceId" to page.id, "tool" to "terminal") })
-                MenuItem("New Agent Session", Icons.Outlined.AutoAwesome, onClick = item { send("drawer.newTool", "spaceId" to page.id, "tool" to "agents") })
+                MenuItem(tr("New Terminal"), Icons.Outlined.Terminal, onClick = item { send("drawer.newTool", "spaceId" to page.id, "tool" to "terminal") })
+                MenuItem(tr("New Agent Session"), Icons.Outlined.AutoAwesome, onClick = item { send("drawer.newTool", "spaceId" to page.id, "tool" to "agents") })
             }
-            if (page.hasNotes) MenuItem("Notes", Icons.Outlined.EditNote, onClick = item { send("drawer.notes", "spaceId" to page.id) })
+            if (page.hasNotes) MenuItem(tr("Notes"), Icons.Outlined.EditNote, onClick = item { send("drawer.notes", "spaceId" to page.id) })
             page.connectTitle?.let { MenuItem(it, Icons.Outlined.Refresh, onClick = item { send("drawer.reconnect", "spaceId" to page.id) }) }
             HorizontalDivider()
             MenuItem(
-                if (page.privateActive) "Close Private Browsing" else "Private Browsing", Icons.Outlined.VisibilityOff,
+                if (page.privateActive) tr("Close Private Browsing") else tr("Private Browsing"), Icons.Outlined.VisibilityOff,
                 onClick = item { send("drawer.private", "on" to !page.privateActive) },
             )
             HorizontalDivider()
-            MenuItem("History", Icons.Outlined.History, onClick = item { openSheet("history") })
-            MenuItem("Favorites", Icons.Outlined.StarBorder, onClick = item { openSheet("favorites") })
-            MenuItem("Downloads", Icons.Outlined.Download, onClick = item { openSheet("downloads") })
-            MenuItem("Archive", Icons.Outlined.Archive, onClick = item { openSheet("archive") })
+            MenuItem(tr("History"), Icons.Outlined.History, onClick = item { openSheet("history") })
+            MenuItem(tr("Favorites"), Icons.Outlined.StarBorder, onClick = item { openSheet("favorites") })
+            MenuItem(tr("Downloads"), Icons.Outlined.Download, onClick = item { openSheet("downloads") })
+            MenuItem(tr("Archive"), Icons.Outlined.Archive, onClick = item { openSheet("archive") })
             if (page.canCloseAll) {
                 HorizontalDivider()
-                MenuItem("Close All Tabs", Icons.Outlined.DisabledByDefault, destructive = true, onClick = item { send("drawer.closeAll") })
+                MenuItem(tr("Close All Tabs"), Icons.Outlined.DisabledByDefault, destructive = true, onClick = item { send("drawer.closeAll") })
             }
             HorizontalDivider()
-            if (page.hasSettings) MenuItem("Space Settings…", Icons.Outlined.Tune, onClick = item { openSheet("spaceSettings", page.id) })
+            if (page.hasSettings) MenuItem(tr("Space Settings…"), Icons.Outlined.Tune, onClick = item { openSheet("spaceSettings", page.id) })
             page.signIn?.let {
                 MenuItem(
-                    it, if (it.startsWith("Enter")) Icons.Outlined.MarkEmailUnread else Icons.Outlined.AccountCircle,
+                    it, if (it == tr("Sign In to Melon")) Icons.Outlined.AccountCircle else Icons.Outlined.MarkEmailUnread,
                     onClick = item { openSheet("account") },
                 )
             }
-            MenuItem("Settings…", Icons.Outlined.Settings, onClick = item { openSheet("settings") })
+            MenuItem(tr("Settings…"), Icons.Outlined.Settings, onClick = item { openSheet("settings") })
         }
     }
 }
@@ -227,7 +228,7 @@ private fun CarouselPage(page: PageState, theme: ThemeState) {
             SpaceHeader(page)
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (page.tabs.isEmpty()) "TABS" else "TABS · ${page.tabs.size}",
+                    if (page.tabs.isEmpty()) tr("TABS") else tr("TABS · {size}", "size" to page.tabs.size),
                     Modifier.weight(1f).semantics { heading() },
                     fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, color = LocalMuted.current,
                 )
@@ -237,7 +238,7 @@ private fun CarouselPage(page: PageState, theme: ThemeState) {
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(Icons.Outlined.Archive, null, Modifier.size(17.dp), tint = LocalMuted.current)
-                        Text("Archive", fontSize = 15.sp, color = LocalMuted.current)
+                        Text(tr("Archive"), fontSize = 15.sp, color = LocalMuted.current)
                     }
                     Spacer(Modifier.width(6.dp))
                 }
@@ -247,7 +248,7 @@ private fun CarouselPage(page: PageState, theme: ThemeState) {
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
-                    Text("New Tab", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("New Tab"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -266,15 +267,15 @@ private fun CarouselPage(page: PageState, theme: ThemeState) {
 private fun PrivateNote(modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            "Not saved, synced or added to history. Closing Private Browsing clears its cookies and website data.",
+            tr("Not saved, synced or added to history. Closing Private Browsing clears its cookies and website data."),
             Modifier.weight(1f), fontSize = 13.sp, lineHeight = 18.sp, color = LocalMuted.current,
         )
         Box(
             Modifier.heightIn(min = 38.dp).glassPress().glassPlate(CircleShape, LocalInk.current).clip(CircleShape)
                 .clickable { Melon.send("drawer.private", params("on" to false)) }.padding(horizontal = 14.dp)
-                .semantics { contentDescription = "Close Private Browsing" },
+                .semantics { contentDescription = tr("Close Private Browsing") },
             Alignment.Center,
-        ) { Text("Close All", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error) }
+        ) { Text(tr("Close All"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error) }
     }
 }
 
@@ -295,7 +296,7 @@ private fun PinnedChips(page: PageState, theme: ThemeState) {
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Outlined.PushPin, "Pinned", Modifier.size(13.dp), tint = LocalMuted.current)
+                    Icon(Icons.Outlined.PushPin, tr("Pinned"), Modifier.size(13.dp), tint = LocalMuted.current)
                     SiteIcon(tab.url, 18.dp, LocalMuted.current)
                     Text(tab.title, Modifier.widthIn(max = 160.dp), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -321,14 +322,14 @@ private fun LocalRowsPage(page: PageState, theme: ThemeState) {
         SidebarHeader(page)
         if (page.pinned.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SectionTitle("Pinned")
+                SectionTitle(tr("Pinned"))
                 page.pinned.forEach { LocalRow(page, it, theme) }
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            SectionTitle("Tabs")
+            SectionTitle(tr("Tabs"))
             RowChrome(
-                "New Tab", false, true, theme, Modifier.clickable { Melon.send("drawer.newTab", params("spaceId" to page.id)) },
+                tr("New Tab"), false, true, theme, Modifier.clickable { Melon.send("drawer.newTab", params("spaceId" to page.id)) },
                 color = LocalMuted.current, leading = { Icon(Icons.Outlined.Add, null, Modifier.size(20.dp), tint = LocalMuted.current) },
             )
             page.tabs.forEach { LocalRow(page, it, theme) }
@@ -341,7 +342,7 @@ private fun LocalRowsPage(page: PageState, theme: ThemeState) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(Icons.Outlined.Archive, null, Modifier.size(17.dp), tint = LocalMuted.current)
-                Text("Archive", fontSize = 14.sp, color = LocalMuted.current)
+                Text(tr("Archive"), fontSize = 14.sp, color = LocalMuted.current)
             }
         }
     }
@@ -435,12 +436,12 @@ private fun SyncedPage(page: PageState, theme: ThemeState, sidebar: Boolean) {
                 if (page.favorites.isNotEmpty()) FavoritesGrid(context, page.favorites)
                 if (page.pinnedRows.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        SectionTitle("Pinned")
+                        SectionTitle(tr("Pinned"))
                         SyncedRows(context, page.pinnedRows)
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SectionTitle("Tabs")
+                    SectionTitle(tr("Tabs"))
                     SyncedRows(context, page.rows)
                     NewTabRow(context)
                 }

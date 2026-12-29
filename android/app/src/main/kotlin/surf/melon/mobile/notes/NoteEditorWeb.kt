@@ -39,6 +39,7 @@ import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.drawnOnce
+import surf.melon.mobile.core.tr
 
 // The notes editor page (the iPhone's own build of it) in a web view. Swift's `NoteEditorSession` talks to it: what the
 // page posts goes to Swift, and Swift's scripts run in the page.
@@ -213,7 +214,7 @@ fun NoteEditorWeb(noteId: String, spaceId: String, modifier: Modifier = Modifier
                     Melon.send("notes.editor.open", params("key" to page.key, "noteId" to noteId, "spaceId" to spaceId, "dark" to dark))
                 }
             },
-            modifier = modifier.semantics { contentDescription = "Note text" },
+            modifier = modifier.semantics { contentDescription = tr("Note text") },
         )
         // The page takes its theme when it loads.
         LaunchedEffect(page, dark) { Melon.send("notes.editor.theme", params("key" to page.key, "dark" to dark)) }

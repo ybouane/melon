@@ -43,6 +43,7 @@ import surf.melon.mobile.ui.SpaceBackground
 import surf.melon.mobile.ui.SpaceIcon
 import surf.melon.mobile.ui.StateView
 import surf.melon.mobile.ui.text
+import surf.melon.mobile.core.tr
 
 /**
  * One synced Space's settings: what it is, where it runs, how this phone is connected to it, and who may open it.
@@ -52,11 +53,11 @@ import surf.melon.mobile.ui.text
 internal fun SpaceSettingsView(spaceId: String) {
     val space = Melon.topic<SpaceSettingsState>("spaceSettings", params("spaceId" to spaceId))
     val pages = LocalPages.current
-    FormPage("Space Settings", trailing = { BarButton("Done", ::closeSheet) }) {
+    FormPage(tr("Space Settings"), trailing = { BarButton(tr("Done"), ::closeSheet) }) {
         if (space == null) return@FormPage
         if (!space.exists) {
             Box(Modifier.fillMaxWidth().size(420.dp)) {
-                StateView("", "Space Not Synced", "This Space is no longer synced to this phone.")
+                StateView("", tr("Space Not Synced"), tr("This Space is no longer synced to this phone."))
             }
             return@FormPage
         }
@@ -81,14 +82,14 @@ internal fun SpaceSettingsView(spaceId: String) {
                 }
             }
         }
-        Section("Location", space.locationFooter) {
-            FormRow("Kind", value = space.kindTitle, icon = when (space.kindSymbol) {
+        Section(tr("Location"), space.locationFooter) {
+            FormRow(tr("Kind"), value = space.kindTitle, icon = when (space.kindSymbol) {
                 "square.dashed" -> Icons.Outlined.CheckBoxOutlineBlank
                 "server.rack" -> Icons.Outlined.Dns
                 else -> Icons.Outlined.Laptop
             })
             space.runsOn?.let { runsOn ->
-                FormRow("Runs On", icon = if (space.runsOnServer) Icons.Outlined.Dns else Icons.Outlined.DesktopWindows, longTrailing = true, trailing = {
+                FormRow(tr("Runs On"), icon = if (space.runsOnServer) Icons.Outlined.Dns else Icons.Outlined.DesktopWindows, longTrailing = true, trailing = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         space.runsOnDot?.let {
                             Box(Modifier.size(7.dp).background(statusColor(it) ?: MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), CircleShape))
@@ -98,19 +99,19 @@ internal fun SpaceSettingsView(spaceId: String) {
                 })
             }
             space.folder?.let {
-                FormRow("Folder", icon = Icons.Outlined.Folder, longTrailing = true, trailing = {
+                FormRow(tr("Folder"), icon = Icons.Outlined.Folder, longTrailing = true, trailing = {
                     Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, maxLines = 1,
                         overflow = TextOverflow.MiddleEllipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 })
             }
-            space.sshHost?.let { FormRow("SSH Host", value = it, icon = Icons.Outlined.Terminal) }
-            space.setUpFrom?.let { FormRow("Set Up From", value = it, icon = Icons.Outlined.Laptop) }
+            space.sshHost?.let { FormRow(tr("SSH Host"), value = it, icon = Icons.Outlined.Terminal) }
+            space.setUpFrom?.let { FormRow(tr("Set Up From"), value = it, icon = Icons.Outlined.Laptop) }
         }
         space.connection?.let { connection ->
-            Section("Connection", connection.footer) {
-                FormRow("Status", longTrailing = true, trailing = { ConnectionStatusLabel(connection.status) })
+            Section(tr("Connection"), connection.footer) {
+                FormRow(tr("Status"), longTrailing = true, trailing = { ConnectionStatusLabel(connection.status) })
                 connection.routeSummary?.let { route ->
-                    FormRow("Route", below = { Text(route, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) })
+                    FormRow(tr("Route"), below = { Text(route, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) })
                 }
                 connection.offline?.let { TextRow(it, MaterialTheme.colorScheme.onSurfaceVariant) }
                 connection.connectTitle?.let {
@@ -119,21 +120,21 @@ internal fun SpaceSettingsView(spaceId: String) {
                     }
                 }
                 connection.serverId?.let { id ->
-                    ActionRow("Server Details", icon = Icons.Outlined.Info, chevron = true) { pages.push(Page("server-$id") { ServerDetailView(id) }) }
+                    ActionRow(tr("Server Details"), icon = Icons.Outlined.Info, chevron = true) { pages.push(Page("server-$id") { ServerDetailView(id) }) }
                 }
             }
         }
         space.access?.let { access ->
-            Section("Access", access.footer) {
+            Section(tr("Access"), access.footer) {
                 // A computer's folder is shared only by that computer: from here it can be switched off, not on.
-                ToggleRow("Available on All My Devices", access.on, icon = Icons.Outlined.Devices, enabled = access.enabled, tag = "space-available") {
+                ToggleRow(tr("Available on All My Devices"), access.on, icon = Icons.Outlined.Devices, enabled = access.enabled, tag = "space-available") {
                     Melon.send("spaceSettings.available", params("spaceId" to spaceId, "on" to it))
                 }
             }
         }
-        Section("Sync", space.syncFooter) {
-            if (space.detached) FormRow("No longer synced — kept as a copy", icon = Icons.Outlined.AddLink)
-            else FormRow("Synced", value = space.sync, icon = Icons.Outlined.Sync)
+        Section(tr("Sync"), space.syncFooter) {
+            if (space.detached) FormRow(tr("No longer synced — kept as a copy"), icon = Icons.Outlined.AddLink)
+            else FormRow(tr("Synced"), value = space.sync, icon = Icons.Outlined.Sync)
         }
     }
 }

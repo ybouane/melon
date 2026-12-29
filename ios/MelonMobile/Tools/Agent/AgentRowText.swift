@@ -106,11 +106,11 @@ enum AgentRowText {
     }
 
     static func steerLabel(_ status: String) -> String {
-        status == "sent" ? L(L("Steering…")) : status == "unread" ? L("Sent as the next message") : L("Steered")
+        status == "sent" ? L("Steering…") : status == "unread" ? L("Sent as the next message") : L("Steered")
     }
 
     static func steerChipLabel(_ status: String) -> String {
-        status == "delivered" ? L("Steered") : status == "unread" ? L("Delivered as the next message") : L(L("Sending…"))
+        status == "delivered" ? L("Steered") : status == "unread" ? L("Delivered as the next message") : L("Sending…")
     }
 
     static func dividerSymbol(_ kind: String?) -> String {

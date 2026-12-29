@@ -89,6 +89,7 @@ import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.IndeterminateBar
 import surf.melon.mobile.ui.OutlinedTextField
 import surf.melon.mobile.ui.SheetBar
+import surf.melon.mobile.core.tr
 
 @Serializable private data class LibraryEntry(val id: String, val title: String, val url: String, val display: String, val at: Double = 0.0)
 @Serializable private data class HistoryDay(val day: String, val entries: List<LibraryEntry>)
@@ -102,7 +103,7 @@ import surf.melon.mobile.ui.SheetBar
 /** A sheet's title bar, with Done (as iOS's sheets have). */
 @Composable
 internal fun SheetTitle(title: String, leading: @Composable () -> Unit = {}) {
-    SheetBar(title, leading = { leading() }, trailing = { BarText("Done", onClick = ::closeSheet) })
+    SheetBar(title, leading = { leading() }, trailing = { BarText(tr("Done"), onClick = ::closeSheet) })
 }
 
 @Composable
@@ -183,7 +184,7 @@ private fun SwipeRow(
                 contentAlignment = if (start) Alignment.CenterStart else Alignment.CenterEnd,
             ) {
                 Icon(
-                    if (start) startIcon else Icons.Outlined.Delete, if (start) "Restore" else "Delete",
+                    if (start) startIcon else Icons.Outlined.Delete, if (start) tr("Restore") else tr("Delete"),
                     tint = if (start) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onError,
                 )
             }
@@ -225,15 +226,15 @@ private fun LibraryRow(
 @Composable
 private fun LinkMenu(url: String, dismiss: () -> Unit, copy: Boolean = true) {
     val context = LocalContext.current
-    DropdownMenuItem(text = { Text("Share…") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
+    DropdownMenuItem(text = { Text(tr("Share…")) }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
         dismiss()
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
         context.startActivity(Intent.createChooser(send, null))
     })
     if (copy) {
-        DropdownMenuItem(text = { Text("Copy Link") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
+        DropdownMenuItem(text = { Text(tr("Copy Link")) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
             dismiss()
-            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Link", url))
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr("Link"), url))
         })
     }
 }
@@ -249,19 +250,19 @@ fun HistorySheet(app: AppState) {
     // Each query is its own topic: the last answer stays while the next comes.
     if (latest != null) state = latest
     Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
-        SheetTitle("History")
+        SheetTitle(tr("History"))
         TextField(
             query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            placeholder = { Text("Search") }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true, shape = CircleShape,
-            trailingIcon = if (query.isEmpty()) null else ({ IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Cancel, "Clear") } }),
+            placeholder = { Text(tr("Search")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true, shape = CircleShape,
+            trailingIcon = if (query.isEmpty()) null else ({ IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Cancel, tr("Clear")) } }),
             colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
         )
         Box(Modifier.weight(1f)) {
             val days = state?.days.orEmpty()
             if (state != null && days.isEmpty()) {
                 EmptyList(
-                    Icons.Outlined.History, if (query.isEmpty()) "No History" else "No Results",
-                    if (query.isEmpty()) "Pages you visit appear here. Private tabs are never kept." else "Nothing matches “$query”.",
+                    Icons.Outlined.History, if (query.isEmpty()) tr("No History") else tr("No Results"),
+                    if (query.isEmpty()) tr("Pages you visit appear here. Private tabs are never kept.") else tr("Nothing matches “{query}”.", "query" to query),
                 )
             }
             LazyColumn(Modifier.fillMaxSize()) {
@@ -276,13 +277,13 @@ fun HistorySheet(app: AppState) {
             }
         }
         TextButton(onClick = { confirmClear = true }, Modifier.align(Alignment.CenterHorizontally), enabled = state?.hasHistory == true) {
-            Text("Clear…", color = if (state?.hasHistory == true) MaterialTheme.colorScheme.error else Color.Unspecified)
+            Text(tr("Clear…"), color = if (state?.hasHistory == true) MaterialTheme.colorScheme.error else Color.Unspecified)
         }
     }
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("Clear this Space's history") },
+            title = { Text(tr("Clear this Space's history")) },
             confirmButton = {
                 state?.ranges.orEmpty().forEach { range ->
                     AlertButton(onClick = {
@@ -291,7 +292,7 @@ fun HistorySheet(app: AppState) {
                     }) { Text(range.title, color = MaterialTheme.colorScheme.error) }
                 }
             },
-            dismissButton = { AlertButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+            dismissButton = { AlertButton(onClick = { confirmClear = false }) { Text(tr("Cancel")) } },
         )
     }
 }
@@ -308,12 +309,12 @@ fun FavoritesSheet(app: AppState) {
         if (uri != null) Host.scope.launch { imported = importBookmarks(context.applicationContext, uri) }
     }
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        SheetTitle("Favorites") {
-            IconButton(onClick = { picker.launch(arrayOf("*/*")) }) { Icon(Icons.Outlined.SaveAlt, "Import", tint = MaterialTheme.colorScheme.primary) }
+        SheetTitle(tr("Favorites")) {
+            IconButton(onClick = { picker.launch(arrayOf("*/*")) }) { Icon(Icons.Outlined.SaveAlt, tr("Import"), tint = MaterialTheme.colorScheme.primary) }
         }
         val folders = state?.folders.orEmpty()
         if (state != null && folders.isEmpty()) {
-            EmptyList(Icons.Outlined.StarBorder, "No Favorites", "Add a page from its ••• menu, or import a bookmarks file.")
+            EmptyList(Icons.Outlined.StarBorder, tr("No Favorites"), tr("Add a page from its ••• menu, or import a bookmarks file."))
         }
         LazyColumn(Modifier.fillMaxSize()) {
             folders.forEach { folder ->
@@ -321,7 +322,7 @@ fun FavoritesSheet(app: AppState) {
                 items(folder.entries, key = { it.id }) { entry ->
                     SwipeRow(onDelete = { Melon.send("library.favorites.delete", params("id" to entry.id)) }) {
                         LibraryRow(entry.title, entry.display, entry.url, { open(entry.url) }) { dismiss ->
-                            DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = {
+                            DropdownMenuItem(text = { Text(tr("Rename")) }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = {
                                 dismiss()
                                 name = TextFieldValue(entry.title, TextRange(entry.title.length))
                                 renaming = entry
@@ -336,7 +337,7 @@ fun FavoritesSheet(app: AppState) {
     imported?.let { message ->
         AlertDialog(
             onDismissRequest = { imported = null },
-            title = { Text("Bookmarks") },
+            title = { Text(tr("Bookmarks")) },
             text = { Text(message) },
             confirmButton = { AlertButton(onClick = { imported = null }) { Text("OK") } },
         )
@@ -344,20 +345,20 @@ fun FavoritesSheet(app: AppState) {
     renaming?.let { favorite ->
         AlertDialog(
             onDismissRequest = { renaming = null },
-            title = { Text("Rename Favorite") },
+            title = { Text(tr("Rename Favorite")) },
             text = {
                 // The field has the keyboard as it opens, as an iOS alert's does.
                 val focus = remember { FocusRequester() }
                 LaunchedEffect(Unit) { focus.requestFocus() }
-                OutlinedTextField(name, { name = it }, Modifier.focusRequester(focus), singleLine = true, label = { Text("Name") })
+                OutlinedTextField(name, { name = it }, Modifier.focusRequester(focus), singleLine = true, label = { Text(tr("Name")) })
             },
             confirmButton = {
                 AlertButton(onClick = {
                     Melon.send("library.favorites.rename", params("id" to favorite.id, "title" to name.text))
                     renaming = null
-                }) { Text("Save") }
+                }) { Text(tr("Save")) }
             },
-            dismissButton = { AlertButton(onClick = { renaming = null }) { Text("Cancel") } },
+            dismissButton = { AlertButton(onClick = { renaming = null }) { Text(tr("Cancel")) } },
         )
     }
 }
@@ -365,7 +366,7 @@ fun FavoritesSheet(app: AppState) {
 /** "2 wk. ago". */
 private fun relative(at: Double): String {
     val seconds = (System.currentTimeMillis() - at) / 1000
-    val formatter = RelativeDateTimeFormatter.getInstance(ULocale.getDefault(), null, RelativeDateTimeFormatter.Style.SHORT, android.icu.text.DisplayContext.CAPITALIZATION_NONE)
+    val formatter = RelativeDateTimeFormatter.getInstance(ULocale.forLanguageTag(surf.melon.mobile.core.L10n.language), null, RelativeDateTimeFormatter.Style.SHORT, android.icu.text.DisplayContext.CAPITALIZATION_NONE)
     val (value, unit) = when {
         seconds < 60 -> seconds to RelativeDateTimeFormatter.RelativeDateTimeUnit.SECOND
         seconds < 3600 -> seconds / 60 to RelativeDateTimeFormatter.RelativeDateTimeUnit.MINUTE
@@ -382,17 +383,17 @@ private fun relative(at: Double): String {
 fun ArchiveSheet(app: AppState) {
     val state = Melon.topic<ArchiveState>("library.archive")
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        SheetTitle("Archive")
+        SheetTitle(tr("Archive"))
         val entries = state?.entries.orEmpty()
         Box(Modifier.weight(1f)) {
-            if (state != null && entries.isEmpty()) EmptyList(Icons.Outlined.Archive, "Archive Is Empty", state.emptyText)
+            if (state != null && entries.isEmpty()) EmptyList(Icons.Outlined.Archive, tr("Archive Is Empty"), state.emptyText)
             LazyColumn(Modifier.fillMaxSize()) {
                 items(entries, key = { it.id }) { entry ->
                     SwipeRow(
                         onDelete = { Melon.send("library.archive.delete", params("id" to entry.id)) },
                         onStart = { Melon.send("library.archive.restore", params("id" to entry.id, "open" to false)) },
                     ) {
-                        LibraryRow(entry.title, "Archived ${relative(entry.at)}", entry.url, {
+                        LibraryRow(entry.title, tr("Archived {value}", "value" to relative(entry.at)), entry.url, {
                             Melon.send("library.archive.restore", params("id" to entry.id, "open" to true))
                         })
                     }
@@ -408,7 +409,7 @@ fun ArchiveSheet(app: AppState) {
             }
         }
         TextButton(onClick = { Melon.send("library.archive.clear") }, Modifier.align(Alignment.CenterHorizontally), enabled = entries.isNotEmpty()) {
-            Text("Clear Archive", color = if (entries.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified)
+            Text(tr("Clear Archive"), color = if (entries.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified)
         }
     }
 }
@@ -418,11 +419,11 @@ fun DownloadsSheet(app: AppState) {
     val state = Melon.topic<DownloadsState>("downloads")
     LaunchedEffect(Unit) { Melon.send("downloads.seen") }
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        SheetTitle("Downloads")
+        SheetTitle(tr("Downloads"))
         val items = state?.items.orEmpty()
         Box(Modifier.weight(1f)) {
             if (state != null && items.isEmpty()) {
-                EmptyList(Icons.Outlined.ArrowCircleDown, "No Downloads", "Files you download are saved to the Downloads folder on this phone.")
+                EmptyList(Icons.Outlined.ArrowCircleDown, tr("No Downloads"), tr("Files you download are saved to the Downloads folder on this phone."))
             }
             LazyColumn(Modifier.fillMaxSize()) {
                 items(items, key = { it.id }) { item ->
@@ -430,7 +431,7 @@ fun DownloadsSheet(app: AppState) {
                 }
             }
         }
-        TextButton(onClick = { Melon.send("downloads.clear") }, Modifier.align(Alignment.CenterHorizontally), enabled = state?.canClear == true) { Text("Clear") }
+        TextButton(onClick = { Melon.send("downloads.clear") }, Modifier.align(Alignment.CenterHorizontally), enabled = state?.canClear == true) { Text(tr("Clear")) }
     }
 }
 
@@ -467,18 +468,18 @@ private fun DownloadRow(item: DownloadState) {
             }
             if (item.state == "running") {
                 IconButton(onClick = { Melon.send("downloads.cancel", params("id" to item.id)) }) {
-                    Icon(Icons.Outlined.Cancel, "Cancel download", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Outlined.Cancel, tr("Cancel download"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
         DropdownMenu(menu, { menu = false }) {
             if (path != null) {
-                DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
+                DropdownMenuItem(text = { Text(tr("Share")) }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
                     menu = false
                     Downloads.share(path, item.filename)
                 })
             }
-            DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = {
+            DropdownMenuItem(text = { Text(tr("Delete")) }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = {
                 menu = false
                 Melon.send("downloads.remove", params("id" to item.id))
             })

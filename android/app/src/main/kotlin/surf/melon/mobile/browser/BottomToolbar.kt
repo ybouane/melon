@@ -91,6 +91,7 @@ import surf.melon.mobile.ui.argb
 import surf.melon.mobile.ui.controlTint
 import surf.melon.mobile.ui.glass
 import surf.melon.mobile.ui.glassPress
+import surf.melon.mobile.core.tr
 
 /** The Space's tone in the glass of the controls over its pages. */
 private val PageState.barTint: Color get() = tint?.controlTint ?: Color.Transparent
@@ -167,7 +168,7 @@ private fun MenuButton(state: PageState) {
     var menu by remember { mutableStateOf(false) }
     Box {
         CircleControl(
-            state, Icons.Outlined.MoreHoriz, "Page options",
+            state, Icons.Outlined.MoreHoriz, tr("Page options"),
             Modifier.size(50.dp).combinedClickable(
                 role = Role.Button,
                 onLongClick = { menu = true },
@@ -188,36 +189,36 @@ private fun PageMenu(state: PageState, expanded: Boolean, dismiss: () -> Unit) {
             block()
         }
         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            IconButton(onClick = act { state.send("web.back") }, enabled = state.canGoBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
-            IconButton(onClick = act { state.send("web.forward") }, enabled = state.canGoForward) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Forward") }
+            IconButton(onClick = act { state.send("web.back") }, enabled = state.canGoBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
+            IconButton(onClick = act { state.send("web.forward") }, enabled = state.canGoForward) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, tr("Forward")) }
             if (state.isLoading) {
-                IconButton(onClick = act { state.send("web.stop") }) { Icon(Icons.Outlined.Close, "Stop") }
+                IconButton(onClick = act { state.send("web.stop") }) { Icon(Icons.Outlined.Close, tr("Stop")) }
             } else {
-                IconButton(onClick = act { state.send("web.reload") }) { Icon(Icons.Outlined.Refresh, "Reload") }
+                IconButton(onClick = act { state.send("web.reload") }) { Icon(Icons.Outlined.Refresh, tr("Reload")) }
             }
         }
         if (state.isWeb) {
             HorizontalDivider()
-            MenuRow(Icons.Outlined.Share, "Share", act { shareLink(context, state) })
-            MenuRow(Icons.Outlined.Description, "Reader", act { Melon.send("app.sheet", params("kind" to "reader")) })
-            MenuRow(Icons.Outlined.FindInPage, "Find on Page", act { FindBar.open(state.key) })
+            MenuRow(Icons.Outlined.Share, tr("Share"), act { shareLink(context, state) })
+            MenuRow(Icons.Outlined.Description, tr("Reader"), act { Melon.send("app.sheet", params("kind" to "reader")) })
+            MenuRow(Icons.Outlined.FindInPage, tr("Find on Page"), act { FindBar.open(state.key) })
             if (!state.isPrivate) {
                 MenuRow(
                     if (state.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
-                    if (state.isFavorite) "Remove from Favorites" else "Add to Favorites",
+                    if (state.isFavorite) tr("Remove from Favorites") else tr("Add to Favorites"),
                     act { state.send("web.favorite") },
                 )
             }
-            MenuRow(Icons.Outlined.ContentCopy, "Copy Link", act { state.send("web.copyLink") })
+            MenuRow(Icons.Outlined.ContentCopy, tr("Copy Link"), act { state.send("web.copyLink") })
         }
         HorizontalDivider()
-        MenuRow(Icons.Outlined.Add, "New Tab", act { Melon.send("app.newTab") })
-        if (!state.isPrivate) MenuRow(Icons.Outlined.VisibilityOff, "New Private Tab", act { Melon.send("web.private") })
-        MenuRow(Icons.Outlined.Download, "Downloads", act { Melon.send("web.downloads") })
-        MenuRow(Icons.Outlined.History, "History", act { Melon.send("app.sheet", params("kind" to "history")) })
+        MenuRow(Icons.Outlined.Add, tr("New Tab"), act { Melon.send("app.newTab") })
+        if (!state.isPrivate) MenuRow(Icons.Outlined.VisibilityOff, tr("New Private Tab"), act { Melon.send("web.private") })
+        MenuRow(Icons.Outlined.Download, tr("Downloads"), act { Melon.send("web.downloads") })
+        MenuRow(Icons.Outlined.History, tr("History"), act { Melon.send("app.sheet", params("kind" to "history")) })
         HorizontalDivider()
         DropdownMenuItem(
-            text = { Text("Close Tab", color = MaterialTheme.colorScheme.error) },
+            text = { Text(tr("Close Tab"), color = MaterialTheme.colorScheme.error) },
             leadingIcon = { Icon(Icons.Outlined.Close, null, tint = MaterialTheme.colorScheme.error) },
             onClick = act { state.send("web.closeTab") },
         )
@@ -243,7 +244,7 @@ private fun AddressPill(state: PageState, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val dragX = remember { Animatable(0f) }
-    val label = "Address, ${state.host.ifEmpty { "empty" }}"
+    val label = tr("Address, {value}", "value" to state.host.ifEmpty { tr("empty") })
     fun switch(offset: Int, then: (Boolean) -> Unit = {}) {
         scope.launch {
             val switched = runCatching { Melon.call<Boolean>("web.switchTab", params("offset" to offset)) }.getOrDefault(false)
@@ -281,14 +282,14 @@ private fun AddressPill(state: PageState, modifier: Modifier) {
                         scope.launch { dragX.snapTo(x) }
                     }
                 }
-                .clickable(role = Role.Button, onClickLabel = "Search or enter an address") {
+                .clickable(role = Role.Button, onClickLabel = tr("Search or enter an address")) {
                     Melon.send("app.address", params("on" to true))
                 }
                 .semantics {
                     contentDescription = label
                     customActions = listOf(
-                        CustomAccessibilityAction("Next tab") { switch(1); true },
-                        CustomAccessibilityAction("Previous tab") { switch(-1); true },
+                        CustomAccessibilityAction(tr("Next tab")) { switch(1); true },
+                        CustomAccessibilityAction(tr("Previous tab")) { switch(-1); true },
                     )
                 },
             contentAlignment = Alignment.Center,
@@ -303,7 +304,7 @@ private fun AddressPill(state: PageState, modifier: Modifier) {
             ) {
                 if (state.isPrivate) Icon(Icons.Outlined.VisibilityOff, null, Modifier.size(15.dp))
                 else if (state.secure) Icon(Icons.Outlined.Lock, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                val text = if (state.blocked != null) state.display else state.host.ifEmpty { "Search or enter address" }
+                val text = if (state.blocked != null) state.display else state.host.ifEmpty { tr("Search or enter address") }
                 Text(
                     text, maxLines = 1, softWrap = false, overflow = addressOverflow(state.url, whole = state.blocked != null),
                     fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge,
@@ -320,7 +321,7 @@ private fun AddressPill(state: PageState, modifier: Modifier) {
 private fun TabsButton(state: PageState) {
     // A screen reader can't double tap a button: the quick new tab is one of its actions, named as on the iPhone.
     val context = LocalContext.current
-    val newTab = remember { "New Tab on This ${if (isTabletDevice(context)) "Tablet" else "Phone"}" }
+    val newTab = remember { if (isTabletDevice(context)) tr("New Tab on This Tablet") else tr("New Tab on This Phone") }
     CircleControl(
         state, Icons.Outlined.FilterNone, state.tabsLabel,
         Modifier.size(50.dp).combinedClickable(
@@ -345,7 +346,7 @@ fun MiniAddressBar(state: PageState) {
     Box(
         Modifier.padding(top = 2.dp, bottom = 6.dp).glassPress().glass(CircleShape, Glass.control().copy(lens = 8.dp, shadow = 7.dp)).clip(CircleShape)
             .clickable(role = Role.Button) { Melon.send("web.chrome", params("key" to state.key, "collapsed" to false)) }
-            .semantics { contentDescription = "Address, ${state.host.ifEmpty { "empty" }}" },
+            .semantics { contentDescription = tr("Address, {value}", "value" to state.host.ifEmpty { tr("empty") }) },
     ) {
         Row(
             Modifier.addressProgress(state).height(28.dp).padding(horizontal = 14.dp),

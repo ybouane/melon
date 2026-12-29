@@ -41,6 +41,9 @@ import surf.melon.mobile.drawer.LocalMuted
 import surf.melon.mobile.drawer.SpaceInk
 import surf.melon.mobile.drawer.spaceGlass
 import surf.melon.mobile.ui.SpaceBackground
+import surf.melon.mobile.core.tr
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 
 /**
  * The sidebar, flat on the Space's background as the Mac draws it: the toggle at its top, then the Space's favorites, name
@@ -62,13 +65,13 @@ internal fun PadSidebar(app: AppState, theme: ThemeState, modifier: Modifier, fl
             }
             // Its own empty space doesn't dismiss it.
             .then(if (floating) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)
-            .semantics { paneTitle = "Sidebar" },
+            .semantics { paneTitle = tr("Sidebar") },
     ) {
         if (floating && theme.style == "flat") SpaceBackground(theme, Modifier.matchParentSize())
         SpaceInk(theme) {
             Column(Modifier.fillMaxHeight()) {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp, end = 6.dp), horizontalArrangement = Arrangement.End) {
-                    PadButton(PadIcons.sidebar, if (app.padPeek) "Pin sidebar" else "Hide sidebar", LocalMuted.current, flip = true) {
+                    PadButton(PadIcons.sidebar, if (app.padPeek) tr("Pin sidebar") else tr("Hide sidebar"), LocalMuted.current, flip = true) {
                         Melon.send("app.drawer", params("on" to true))
                     }
                 }
@@ -82,6 +85,8 @@ internal fun PadSidebar(app: AppState, theme: ThemeState, modifier: Modifier, fl
 @Composable
 internal fun ResizeHandle(width: Float, drag: (Float) -> Unit, release: () -> Unit) {
     val current by rememberUpdatedState(width)
+    // Right to left the sidebar is on the right: it grows leftwards.
+    val direction by rememberUpdatedState(if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1)
     Box(
         Modifier.width(Gap + 2.dp).fillMaxHeight().resizeCursor()
             .pointerInput(Unit) {
@@ -96,16 +101,16 @@ internal fun ResizeHandle(width: Float, drag: (Float) -> Unit, release: () -> Un
                     onDragCancel = release,
                 ) { change, amount ->
                     change.consume()
-                    moved += amount / density
+                    moved += amount * direction / density
                     drag((start + moved).coerceIn(200f, 440f))
                 }
             }
             .pointerInput(Unit) { detectTapGestures(onDoubleTap = { Melon.send("pad.width", params("width" to 280)) }) }
             .semantics {
-                contentDescription = "Resize sidebar"
+                contentDescription = tr("Resize sidebar")
                 customActions = listOf(
-                    CustomAccessibilityAction("Wider") { Melon.send("pad.width", params("width" to current + 30)); true },
-                    CustomAccessibilityAction("Narrower") { Melon.send("pad.width", params("width" to current - 30)); true },
+                    CustomAccessibilityAction(tr("Wider")) { Melon.send("pad.width", params("width" to current + 30)); true },
+                    CustomAccessibilityAction(tr("Narrower")) { Melon.send("pad.width", params("width" to current - 30)); true },
                 )
             },
     )

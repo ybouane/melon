@@ -118,6 +118,7 @@ import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.GlassTopBar
 import surf.melon.mobile.ui.argb
 import surf.melon.mobile.ui.glassPlate
+import surf.melon.mobile.core.tr
 
 // A synced Space's notes (iOS's NotesScreen and NoteScreen): the tree of folders and notes, and a note as a page.
 
@@ -179,7 +180,7 @@ fun NotesScreen(app: AppState, spaceId: String, tabId: String? = null) {
 
     if (state?.available == false) {
         Frame("", navigation = { SpacesButton() }) {
-            Message(Icons.Outlined.Description, "Notes Unavailable", "This Space isn't synced to this phone anymore.", actionTitle = "Open Spaces") {
+            Message(Icons.Outlined.Description, tr("Notes Unavailable"), tr("This Space isn't synced to this phone anymore."), actionTitle = tr("Open Spaces")) {
                 Melon.send("app.drawer", params("on" to true))
             }
         }
@@ -245,13 +246,13 @@ private fun NotesHome(app: AppState, spaceId: String, open: (String) -> Unit) {
     }
 
     Frame(
-        "Notes", navigation = { SpacesButton() },
+        tr("Notes"), navigation = { SpacesButton() },
         actions = {
             Box {
-                IconButton({ adding = true }) { Icon(Icons.Outlined.Add, "Add") }
+                IconButton({ adding = true }) { Icon(Icons.Outlined.Add, tr("Add")) }
                 DropdownMenu(adding, { adding = false }) {
-                    DropdownMenuItem({ Text("New Note") }, leadingIcon = { Icon(Icons.Outlined.EditNote, null) }, onClick = { adding = false; newNote(null) })
-                    DropdownMenuItem({ Text("New Folder") }, leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) }, onClick = { adding = false; newFolder(null) })
+                    DropdownMenuItem({ Text(tr("New Note")) }, leadingIcon = { Icon(Icons.Outlined.EditNote, null) }, onClick = { adding = false; newNote(null) })
+                    DropdownMenuItem({ Text(tr("New Folder")) }, leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) }, onClick = { adding = false; newFolder(null) })
                 }
             }
         },
@@ -259,14 +260,14 @@ private fun NotesHome(app: AppState, spaceId: String, open: (String) -> Unit) {
         if (s == null) return@Frame
         val shown = if (query.isEmpty()) visible(s.rows, expanded.toSet()) else s.results.map { Shown(it, 0, it.id) }
         Column(Modifier.fillMaxSize()) {
-            SearchField(query, "Search notes") { query = it }
+            SearchField(query, tr("Search notes")) { query = it }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
                     itemsIndexed(shown, key = { _, r -> r.key }) { i, row ->
                         GroupRow(i, shown.size, dividerInset = 56) {
                             val node = row.node
                             if (node == null) Text(
-                                "Empty folder", Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                                tr("Empty folder"), Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
                                     .padding(start = (56 + row.depth * 20).dp, top = 14.dp, bottom = 14.dp, end = 16.dp),
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -285,12 +286,12 @@ private fun NotesHome(app: AppState, spaceId: String, open: (String) -> Unit) {
                 }
                 if (s.rows.isEmpty()) {
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.weight(1f, fill = false)) { Message(Icons.Outlined.Description, "No Notes", "Notes sync to your Macs and phones, end-to-end encrypted.") }
-                        Button({ newNote(null) }) { Text("New Note") }
+                        Box(Modifier.weight(1f, fill = false)) { Message(Icons.Outlined.Description, tr("No Notes"), tr("Notes sync to your Macs and phones, end-to-end encrypted.")) }
+                        Button({ newNote(null) }) { Text(tr("New Note")) }
                         Box(Modifier.weight(1f))
                     }
                 } else if (query.isNotEmpty() && s.results.isEmpty()) {
-                    Message(Icons.Outlined.SearchOff, "No Results for “$query”", "Check the spelling or try a new search.")
+                    Message(Icons.Outlined.SearchOff, tr("No Results for “{query}”", "query" to query), tr("Check the spelling or try a new search."))
                 }
             }
             s.footnote?.let { Footnote(it, s.footnoteSymbol) }
@@ -301,12 +302,12 @@ private fun NotesHome(app: AppState, spaceId: String, open: (String) -> Unit) {
         val folder = row?.isFolder ?: true
         val id = row?.id ?: created!!.id
         InputDialog(
-            if (folder) "Rename Folder" else "Rename Note", row?.rawTitle ?: created!!.title, "Title", "Rename", capitalize = true,
+            if (folder) tr("Rename Folder") else tr("Rename Note"), row?.rawTitle ?: created!!.title, tr("Title"), tr("Rename"), capitalize = true,
             onDismiss = { renaming = null },
         ) { Melon.send("notes.rename", params("id" to id, "title" to it)) }
     }
     deleting?.let { row ->
-        ConfirmDialog("Delete “${row.title}”?", row.deleteWarning, if (row.isFolder) "Delete Folder" else "Delete Note", onDismiss = { deleting = null }) {
+        ConfirmDialog(tr("Delete “{title}”?", "title" to row.title), row.deleteWarning, if (row.isFolder) tr("Delete Folder") else tr("Delete Note"), onDismiss = { deleting = null }) {
             Melon.send("notes.delete", params("id" to row.id))
         }
     }
@@ -337,12 +338,12 @@ private fun TreeRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
-    SwipeRow(trailing = SwipeAction("Delete", Icons.Outlined.Delete, swipeRed, delete), fullSwipe = false) {
+    SwipeRow(trailing = SwipeAction(tr("Delete"), Icons.Outlined.Delete, swipeRed, delete), fullSwipe = false) {
         Box(Modifier.background(scheme.surface)) {
             Row(
                 Modifier.fillMaxWidth()
                     .combinedClickable(
-                        onClickLabel = if (!node.isFolder) "Open the note" else if (expanded) "Collapse the folder" else "Expand the folder",
+                        onClickLabel = if (!node.isFolder) tr("Open the note") else if (expanded) tr("Collapse the folder") else tr("Expand the folder"),
                         onClick = open, onLongClick = { menu = true },
                     )
                     .heightIn(min = 52.dp).padding(start = (16 + depth * 20).dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
@@ -366,15 +367,15 @@ private fun TreeRow(
                         leadingIcon = { Icon(icon, null, tint = if (color == Color.Unspecified) scheme.onSurfaceVariant else color) },
                     )
                 if (node.isFolder) {
-                    item("New Note Here", Icons.Outlined.EditNote, run = newNote)
-                    item("New Folder Here", Icons.Outlined.CreateNewFolder, run = newFolder)
+                    item(tr("New Note Here"), Icons.Outlined.EditNote, run = newNote)
+                    item(tr("New Folder Here"), Icons.Outlined.CreateNewFolder, run = newFolder)
                     HorizontalDivider()
                 }
-                item("Rename", Icons.Outlined.Edit, run = rename)
-                item("Change Icon", Icons.Outlined.Mood, run = changeIcon)
-                item("Move…", Icons.Outlined.Folder, run = move)
+                item(tr("Rename"), Icons.Outlined.Edit, run = rename)
+                item(tr("Change Icon"), Icons.Outlined.Mood, run = changeIcon)
+                item(tr("Move…"), Icons.Outlined.Folder, run = move)
                 HorizontalDivider()
-                item("Delete", Icons.Outlined.Delete, scheme.error, delete)
+                item(tr("Delete"), Icons.Outlined.Delete, scheme.error, delete)
             }
         }
     }
@@ -445,32 +446,32 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
         "", background = MaterialTheme.colorScheme.background,
         navigation = {
             Row {
-                IconButton({ commit(); back() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+                IconButton({ commit(); back() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
                 SpacesButton()
             }
         },
         actions = {
             if (note?.exists == true) Box {
-                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
+                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, tr("More")) }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("Change Icon") }, leadingIcon = { Icon(Icons.Outlined.Mood, null) }, onClick = { menu = false; picking = true })
-                    DropdownMenuItem({ Text("Move…") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) }, onClick = { menu = false; commit(); moving = true })
+                    DropdownMenuItem({ Text(tr("Change Icon")) }, leadingIcon = { Icon(Icons.Outlined.Mood, null) }, onClick = { menu = false; picking = true })
+                    DropdownMenuItem({ Text(tr("Move…")) }, leadingIcon = { Icon(Icons.Outlined.Folder, null) }, onClick = { menu = false; commit(); moving = true })
                     HorizontalDivider()
-                    DropdownMenuItem({ Text("Copy as Markdown") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
+                    DropdownMenuItem({ Text(tr("Copy as Markdown")) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
                         menu = false
-                        export { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Note", it)) }
+                        export { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr("Note"), it)) }
                     })
-                    DropdownMenuItem({ Text("Share…") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
+                    DropdownMenuItem({ Text(tr("Share…")) }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
                         menu = false
                         export {
                             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it)
-                                .putExtra(Intent.EXTRA_SUBJECT, title.ifBlank { "Untitled" })
+                                .putExtra(Intent.EXTRA_SUBJECT, title.ifBlank { tr("Untitled") })
                             context.startActivity(Intent.createChooser(send, null))
                         }
                     })
                     HorizontalDivider()
                     DropdownMenuItem(
-                        { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; confirming = true },
+                        { Text(tr("Delete"), color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; confirming = true },
                         leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) },
                     )
                 }
@@ -479,7 +480,7 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
     ) {
         val n = note ?: return@Frame
         if (!n.exists) {
-            Message(Icons.Outlined.Description, "Note Deleted", "This note was deleted on another device.")
+            Message(Icons.Outlined.Description, tr("Note Deleted"), tr("This note was deleted on another device."))
             return@Frame
         }
         Column(Modifier.fillMaxSize()) {
@@ -491,12 +492,12 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
                 label = "header",
             ) { compact -> if (compact) {
             Row(
-                Modifier.fillMaxWidth().clickable(onClickLabel = "Edit the title") { expanding = true }.padding(start = 20.dp, end = 20.dp, bottom = 6.dp).heightIn(min = 30.dp),
+                Modifier.fillMaxWidth().clickable(onClickLabel = tr("Edit the title")) { expanding = true }.padding(start = 20.dp, end = 20.dp, bottom = 6.dp).heightIn(min = 30.dp),
                 Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
             ) {
                 if (n.icon != null) Text(n.icon, fontSize = 20.sp)
                 else Icon(Icons.Outlined.Description, null, Modifier.size(20.dp), tint = tint)
-                Text(title.ifEmpty { "Untitled" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title.ifEmpty { tr("Untitled") }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             } else {
             LaunchedEffect(expanding) {
@@ -507,8 +508,8 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
             }
             Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
-                    Modifier.defaultMinSize(52.dp, 52.dp).clickable(onClickLabel = "Change the note's icon") { picking = true }
-                        .semantics { contentDescription = n.icon?.let { "Icon $it" } ?: "Default icon" },
+                    Modifier.defaultMinSize(52.dp, 52.dp).clickable(onClickLabel = tr("Change the note's icon")) { picking = true }
+                        .semantics { contentDescription = n.icon?.let { tr("Icon {it}", "it" to it) } ?: tr("Default icon") },
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (n.icon != null) Text(n.icon, fontSize = 40.sp)
@@ -516,7 +517,7 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
                 }
                 val style = TextStyle(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Box {
-                    if (title.isEmpty()) Text("Untitled", style = style, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+                    if (title.isEmpty()) Text(tr("Untitled"), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
                     BasicTextField(
                         title,
                         { next ->
@@ -525,7 +526,7 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
                             if (clean != title) { title = clean; edited = true }
                             if (next.contains('\n')) { commit(); focus.clearFocus() }
                         },
-                        Modifier.fillMaxWidth().focusRequester(titleFocus).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "Title" },
+                        Modifier.fillMaxWidth().focusRequester(titleFocus).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = tr("Title") },
                         textStyle = style, maxLines = 4, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { commit(); focus.clearFocus() }),
@@ -540,7 +541,7 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
     if (picking) NoteIconPicker(note?.icon, pick = { Melon.send("notes.setIcon", params("id" to noteId, "icon" to it)) }) { picking = false }
     if (moving) NoteMoveSheet(noteId, tint) { moving = false }
     if (confirming) ConfirmDialog(
-        "Delete “${title.ifBlank { "Untitled" }}”?", "It's deleted on every device.", "Delete Note", onDismiss = { confirming = false },
+        tr("Delete “{value}”?", "value" to title.ifBlank { tr("Untitled") }), tr("It's deleted on every device."), tr("Delete Note"), onDismiss = { confirming = false },
     ) {
         edited = false
         Melon.send("notes.delete", params("id" to noteId))

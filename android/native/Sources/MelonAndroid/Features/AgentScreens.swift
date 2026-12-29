@@ -19,13 +19,13 @@ struct AgentMenu: Encodable {
     var message: String?
 
     @MainActor init(_ catalog: AgentCatalog, selected: String?, onlyProvider: String? = nil) {
-        message = catalog.providers.isEmpty ? (catalog.loading ? "Finding models…" : (catalog.error ?? "No agents found on this computer")) : nil
+        message = catalog.providers.isEmpty ? (catalog.loading ? L("Finding models…") : (catalog.error ?? L("No agents found on this computer"))) : nil
         providers = catalog.providers.filter { onlyProvider == nil || $0.id == onlyProvider }.map { p in
             var extra: String?
             if let selected, p.id == onlyProvider || catalog.provider(of: selected)?.id == p.id, !p.models.contains(where: { $0.id == selected }) {
                 extra = catalog.label(for: selected)
             }
-            return Provider(title: p.available ? p.label : "\(p.label) · Not Installed", extra: extra,
+            return Provider(title: p.available ? p.label : L("{label} · Not Installed", ["label": p.label]), extra: extra,
                             items: p.models.filter { !$0.hidden || $0.id == selected }.map {
                                 Item(id: $0.id, label: $0.label, enabled: p.available && $0.available, selected: $0.id == selected)
                             })
@@ -223,13 +223,13 @@ enum AgentScreens {
         let folder = tab.folder
         var warning: String?
         if let p = catalog.provider(of: modelId), !p.available {
-            warning = "\(p.label) isn't installed on \(computer). Install it there to use it."
+            warning = L("{label} isn't installed on {computer}. Install it there to use it.", ["label": p.label, "computer": computer])
         }
         return AgentStartState(computer: computer,
-                               subtitle: "Runs on \(computer), in \(folder.isEmpty ? "this Space's folder" : folder).",
-                               finding: finding, modelTitle: finding ? "Finding models…" : catalog.label(for: modelId),
+                               subtitle: L("Runs on {computer}, in {value}.", ["computer": computer, "value": folder.isEmpty ? L("this Space's folder") : folder]),
+                               finding: finding, modelTitle: finding ? L("Finding models…") : catalog.label(for: modelId),
                                menu: AgentMenu(catalog, selected: modelId), folder: folder,
-                               folderTitle: folder.isEmpty ? "Space's folder" : (folder as NSString).lastPathComponent,
+                               folderTitle: folder.isEmpty ? L("Space's folder") : (folder as NSString).lastPathComponent,
                                folderDescription: "Folder, \(folder.isEmpty ? "the Space's folder" : folder)",
                                efforts: caps.efforts.map { AgentOption(id: $0, title: AgentCatalog.effortTitle($0)) }, effort: session.effort,
                                thinkingOffered: caps.thinking, thinking: tab.thinking, warning: warning, error: tab.error ?? catalog.error,
@@ -240,14 +240,14 @@ enum AgentScreens {
         guard let tab, let m = tab.resume else { return nil }
         let runs = m.runs.prefix(6).map { r in
             AgentResumeState.Run(id: r.id, provider: r.adapter, providerName: agentProviderName(r.adapter),
-                                 title: r.title?.isEmpty == false ? r.title! : "Untitled session", detail: AgentResumeModel.runDetail(r),
+                                 title: r.title?.isEmpty == false ? r.title! : L("Untitled session"), detail: AgentResumeModel.runDetail(r),
                                  working: r.state == "thinking" || r.state == "running", at: r.endedAt ?? r.startedAt)
         }
         let earlier = m.earlier.map { s in
             let action = s.action
             var confirm: String?
             if m.confirmMove == s.id, case .moveToSpace(let folder) = action {
-                confirm = "\(folder) no longer exists. Codex can carry this session on in this Space's folder instead."
+                confirm = L("{folder} no longer exists. Codex can carry this session on in this Space's folder instead.", ["folder": folder])
             }
             return AgentResumeState.Earlier(id: s.id, provider: s.provider, providerName: agentProviderName(s.provider), title: s.title,
                                             folder: s.otherFolder, status: AgentResumeModel.status(s, action),
@@ -281,7 +281,7 @@ enum AgentScreens {
         }
         out.tasks = m.subagents.map { it in
             let p = it.payload
-            return AgentStatusState.Task(id: it.itemId, kind: p.subagentType ?? (it.type == "background_task" ? "Background" : "Subagent"),
+            return AgentStatusState.Task(id: it.itemId, kind: p.subagentType ?? (it.type == "background_task" ? L("Background") : L("Subagent")),
                                          what: p.summary ?? p.description ?? p.lastTool, tools: p.toolUses, since: it.startedAt)
         }
         out.canStopTasks = m.client.supportsHandoff
@@ -299,10 +299,10 @@ enum AgentScreens {
         out.busy = m.isBusy
         out.sending = m.sending
         out.followUp = m.followUp
-        out.alternate = m.isBusy ? (m.followUp == "queue" ? "Steer Now" : "Queue After This Turn") : nil
+        out.alternate = m.isBusy ? (m.followUp == "queue" ? L("Steer Now") : L("Queue After This Turn")) : nil
         let caps = AgentCatalog.caps(for: catalog.model(id: m.modelId), current: m.effort)
         let level = m.effort
-        out.chip = .init(model: catalog.label(for: m.modelId), effort: level.map(AgentCatalog.effortTitle) ?? "Default",
+        out.chip = .init(model: catalog.label(for: m.modelId), effort: level.map(AgentCatalog.effortTitle) ?? L("Default"),
                          menu: AgentMenu(catalog, selected: m.modelId, onlyProvider: m.provider),
                          efforts: caps.efforts.map { AgentOption(id: $0, title: AgentCatalog.effortTitle($0)) }, effortId: level)
         out.meter = meter(m, catalog)
@@ -335,23 +335,23 @@ enum AgentScreens {
         let shown = headline?.used ?? context ?? 0
         var session: [[String]] = []
         if let u = thread?.usage {
-            session.append(["Input", AgentPlanFormat.k(u.input)])
-            if let c = u.cached, c > 0 { session.append(["from cache", AgentPlanFormat.k(c), "dim"]) }
-            session.append(["Output", AgentPlanFormat.k(u.output)])
+            session.append([L("Input"), AgentPlanFormat.k(u.input)])
+            if let c = u.cached, c > 0 { session.append([L("from cache"), AgentPlanFormat.k(c), "dim"]) }
+            session.append([L("Output"), AgentPlanFormat.k(u.output)])
             if let r = u.reasoning, r > 0 { session.append(["reasoning", AgentPlanFormat.k(r), "dim"]) }
-            if let cost = u.costUsd, cost > 0 { session.append(["Cost", String(format: "$%.2f", cost)]) }
+            if let cost = u.costUsd, cost > 0 { session.append([L("Cost"), String(format: "$%.2f", cost)]) }
         }
         return AgentStatusState.Meter(
             used: shown, percent: AgentPlanFormat.pct(shown),
-            label: headline.map { "\(AgentPlanFormat.names[$0.window] ?? "Usage"): \(AgentPlanFormat.pct($0.used)) percent used" }
-                ?? "Context: \(AgentPlanFormat.pct(shown)) percent used",
+            label: headline.map { L("{value}: {value2} percent used", ["value": AgentPlanFormat.names[$0.window] ?? L("Usage"), "value2": AgentPlanFormat.pct($0.used)]) }
+                ?? L("Context: {value} percent used", ["value": AgentPlanFormat.pct(shown)]),
             contextTitle: context.flatMap { _ in thread?.contextTokens.map { "\(AgentPlanFormat.k($0)) / \(AgentPlanFormat.k(thread?.contextWindow ?? 200_000))" } },
-            contextDetail: context.map { "\(AgentPlanFormat.pct($0))% used" }, contextUsed: context,
+            contextDetail: context.map { L("{value}% used", ["value": AgentPlanFormat.pct($0)]) }, contextUsed: context,
             categories: context == nil ? [] : (thread?.contextCategories ?? []).map { .init(name: $0.name, tokens: AgentPlanFormat.k($0.tokens)) },
             session: session,
-            planTitle: limits.isEmpty ? nil : (m.provider == "codex" ? "ChatGPT plan" : "Claude plan"),
+            planTitle: limits.isEmpty ? nil : (m.provider == "codex" ? L("ChatGPT plan") : L("Claude plan")),
             limits: AgentPlanFormat.sorted(limits).map {
-                .init(title: AgentPlanFormat.names[$0.window] ?? $0.window, detail: "\(AgentPlanFormat.pct($0.used))% used", used: $0.used,
+                .init(title: AgentPlanFormat.names[$0.window] ?? $0.window, detail: L("{value}% used", ["value": AgentPlanFormat.pct($0.used)]), used: $0.used,
                       foot: $0.resetsAt.map(AgentPlanFormat.resets))
             },
             updated: limits.compactMap(\.at).max().map(AgentPlanFormat.updated), compact: m.canCompact)
@@ -363,12 +363,12 @@ enum AgentScreens {
         let text = tab.outputText[itemId] ?? p.output ?? ""
         var cut: String?
         if let bytes = p.outputBytes, bytes > text.utf8.count {
-            cut = "Showing the start and end of \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))."
+            cut = L("Showing the start and end of {size}.", ["size": ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)])
         }
         return AgentOutputState(command: p.command ?? AgentPresentation.describeItem(item).target, running: item.isActive, since: item.startedAt,
                                 exitCode: item.isActive ? nil : p.exitCode, failed: item.status == "failed", stopped: item.status == "interrupted",
                                 took: item.isActive ? nil : p.durationMs.map(AgentPresentation.formatElapsed), cwd: p.cwd,
-                                spans: AgentAnsi.spans(text), empty: item.isActive ? "Waiting for output…" : "No output", cut: cut,
+                                spans: AgentAnsi.spans(text), empty: item.isActive ? L("Waiting for output…") : L("No output"), cut: cut,
                                 canStop: item.isActive && (p.background || item.type == "background_task") && m.client.mode == .v2)
     }
 }

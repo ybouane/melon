@@ -59,6 +59,8 @@ import kotlinx.coroutines.delay
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.StateView
+import surf.melon.mobile.core.tr
+import surf.melon.mobile.core.trn
 
 // Encrypted sync (docs/SYNC-E2E.md): getting the account key onto this device (first device, approval by another device,
 // recovery key, reset), approving other devices, and a new recovery key.
@@ -67,25 +69,25 @@ import surf.melon.mobile.ui.StateView
 @Composable
 internal fun SyncKeyFlow(leading: (@Composable () -> Unit)? = null) {
     val vault = Melon.topic<VaultState>("vault")
-    FormPage("Sync", leading = leading) {
+    FormPage(tr("Sync"), leading = leading) {
         when (vault?.state) {
             "newRecoveryKey" -> RecoveryKeyView(
                 vault.words,
-                "Your synced data is encrypted on your devices. If you ever lose them all, these 24 words are the only way back in.",
-                "Turn On Sync", "vault.finishSetup",
+                tr("Your synced data is encrypted on your devices. If you ever lose them all, these 24 words are the only way back in."),
+                tr("Turn On Sync"), "vault.finishSetup",
             )
             "waiting" -> ApprovePhoneView(vault)
             "changed" -> Centered {
                 StateView(
-                    "exclamationmark.arrow.triangle.2.circlepath", "Sync Was Reset",
-                    "Sync was set up again on another device. If that was you, continue with the new key. If it wasn't, change your email password and keep this off.",
-                    actionTitle = "Use the New Key",
+                    "exclamationmark.arrow.triangle.2.circlepath", tr("Sync Was Reset"),
+                    tr("Sync was set up again on another device. If that was you, continue with the new key. If it wasn't, change your email password and keep this off."),
+                    actionTitle = tr("Use the New Key"),
                 ) { Melon.send("vault.acceptNewKey") }
             }
-            "checking", "off" -> Centered { StateView("lock", "Checking Sync…", progress = true) }
-            "ready" -> Centered { StateView("lock", "Sync Is On", "Your Spaces and passwords sync end-to-end encrypted.") }
+            "checking", "off" -> Centered { StateView("lock", tr("Checking Sync…"), progress = true) }
+            "ready" -> Centered { StateView("lock", tr("Sync Is On"), tr("Your Spaces and passwords sync end-to-end encrypted.")) }
             "failed" -> Centered {
-                StateView("exclamationmark.triangle", "Couldn't Check Sync", vault.message, actionTitle = "Try Again") { Melon.send("vault.refresh") }
+                StateView("exclamationmark.triangle", tr("Couldn't Check Sync"), vault.message, actionTitle = tr("Try Again")) { Melon.send("vault.refresh") }
             }
         }
     }
@@ -126,13 +128,13 @@ private fun ColumnScope.RecoveryKeyView(words: List<String>, intro: String, acti
     var saved by remember { mutableStateOf(false) }
     val work = rememberWork()
     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("Your Recovery Key", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text(tr("Your Recovery Key"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Text(intro, color = MaterialTheme.colorScheme.onSurfaceVariant)
         RecoveryWordsGrid(words)
-        Text("Write them down or save them in a password manager. Melon can't show them again or recover them for you.",
+        Text(tr("Write them down or save them in a password manager. Melon can't show them again or recover them for you."),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("I saved these words", Modifier.weight(1f))
+            Text(tr("I saved these words"), Modifier.weight(1f))
             Switch(saved, { saved = it }, Modifier.testTag("recovery-saved-toggle"))
         }
         work.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = destructive) }
@@ -165,7 +167,7 @@ internal fun CodesCard(title: String, words: String, tag: String, extra: String?
     ) {
         Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(
-            Modifier.testTag(tag).clearAndSetSemantics { contentDescription = "Codes: $words" },
+            Modifier.testTag(tag).clearAndSetSemantics { contentDescription = tr("Codes: {words}", "words" to words) },
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             for (word in words.split(" ").filter { it.isNotEmpty() }) {
@@ -187,24 +189,24 @@ private fun ApprovePhoneView(vault: VaultState) {
     Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
         PulsingBadge(if (vault.declined) Icons.Outlined.BackHand else Icons.Outlined.PhonelinkLock, pulse = !vault.declined)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (vault.declined) "Request Declined" else "Approve This ${noun.replaceFirstChar(Char::uppercase)}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(if (vault.declined) tr("Request Declined") else if (noun == "tablet") tr("Approve This Tablet") else tr("Approve This Phone"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                if (vault.declined) "Another device declined this $noun. Ask again, or use your recovery key."
-                else "Open Melon on one of your other devices and approve this $noun there. Your synced data stays encrypted until you do.",
+                if (vault.declined) if (noun == "tablet") tr("Another device declined this tablet. Ask again, or use your recovery key.") else tr("Another device declined this phone. Ask again, or use your recovery key.")
+                else if (noun == "tablet") tr("Open Melon on one of your other devices and approve this tablet there. Your synced data stays encrypted until you do.") else tr("Open Melon on one of your other devices and approve this phone there. Your synced data stays encrypted until you do."),
                 textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        CodesCard("Check that it shows", vault.codes.orEmpty(), "vault-words")
+        CodesCard(tr("Check that it shows"), vault.codes.orEmpty(), "vault-words")
         if (vault.expiresAt != null && !vault.declined) {
-            Text("Asks again in ${countdown(vault.expiresAt)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Asks again in {value}", "value" to countdown(vault.expiresAt)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         vault.lastError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = destructive, textAlign = TextAlign.Center) }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (vault.declined) Button({ Melon.send("vault.askAgain") }, Modifier.fillMaxWidth()) { Text("Ask Again") }
+            if (vault.declined) Button({ Melon.send("vault.askAgain") }, Modifier.fillMaxWidth()) { Text(tr("Ask Again")) }
             FilledTonalButton({ pages.push(Page("recovery") { RecoveryEntryView() }) }, Modifier.fillMaxWidth().testTag("vault-use-recovery")) {
-                Text("Use Recovery Key Instead")
+                Text(tr("Use Recovery Key Instead"))
             }
-            TextButton({ pages.push(Page("reset") { ResetSyncView() }) }) { Text("Lost Everything? Reset Sync", color = destructive) }
+            TextButton({ pages.push(Page("reset") { ResetSyncView() }) }) { Text(tr("Lost Everything? Reset Sync"), color = destructive) }
         }
     }
 }
@@ -220,8 +222,8 @@ private fun RecoveryEntryView() {
         delay(350)   // once the page has slid in
         runCatching { focus.requestFocus() }
     }
-    FormPage("Recovery Key") {
-        Section("Recovery Key", "Enter the 24 words in order. The first four letters of each word are enough.") {
+    FormPage(tr("Recovery Key")) {
+        Section(tr("Recovery Key"), tr("Enter the 24 words in order. The first four letters of each word are enough.")) {
             FieldRow(
                 text, "", { text = it }, Modifier.focusRequester(focus).testTag("recovery-entry"),
                 options = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
@@ -230,7 +232,7 @@ private fun RecoveryEntryView() {
         }
         work.error?.let { message -> Section { TextRow(message, destructive) } }
         Section {
-            ActionRow("Unlock Sync", enabled = !work.busy && text.isNotBlank(), busy = work.busy, tag = "recovery-unlock") {
+            ActionRow(tr("Unlock Sync"), enabled = !work.busy && text.isNotBlank(), busy = work.busy, tag = "recovery-unlock") {
                 work.run("vault.useRecovery", params("words" to text)) { pages.pop() }
             }
         }
@@ -245,18 +247,18 @@ private fun ResetSyncView() {
     var email by remember { mutableStateOf("") }
     val work = rememberWork()
     val mine = account?.takeIf { it.state == "signedIn" }?.email
-    FormPage("Reset Sync") {
+    FormPage(tr("Reset Sync")) {
         Section {
-            TextRow("Only do this if you no longer have any device with Melon signed in and you lost your recovery key.")
+            TextRow(tr("Only do this if you no longer have any device with Melon signed in and you lost your recovery key."))
             TextRow(
-                "Everything synced to your account is deleted: Spaces, tabs, history, extensions and passwords. Your devices keep their own copies and sync them again once they have the new key.",
+                tr("Everything synced to your account is deleted: Spaces, tabs, history, extensions and passwords. Your devices keep their own copies and sync them again once they have the new key."),
                 MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Section(footer = "Type ${mine ?: "your account's email"} to confirm.") { FieldRow(email, "Your email", { email = it }, options = emailKeyboard) }
+        Section(footer = tr("Type {value} to confirm.", "value" to (mine ?: tr("your account's email")))) { FieldRow(email, tr("Your email"), { email = it }, options = emailKeyboard) }
         work.error?.let { message -> Section { TextRow(message, destructive) } }
         Section {
-            ActionRow("Reset Sync", danger = true, busy = work.busy, enabled = !work.busy && email.trim().lowercase() == mine?.lowercase()) {
+            ActionRow(tr("Reset Sync"), danger = true, busy = work.busy, enabled = !work.busy && email.trim().lowercase() == mine?.lowercase()) {
                 work.run("vault.reset", params("email" to email)) { pages.pop() }
             }
         }
@@ -268,24 +270,24 @@ private fun ResetSyncView() {
 internal fun DeviceApprovalView(request: ApprovalState) {
     val work = rememberWork()
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("${request.name} (${request.platform}) wants to sync with your account.", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        CodesCard("Approve only if it shows", request.words, "approval-words")
+        Text(tr("{name} ({platform}) wants to sync with your account.", "name" to request.name, "platform" to request.platform), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        CodesCard(tr("Approve only if it shows"), request.words, "approval-words")
         if (request.unsigned) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Outlined.Warning, null, tint = statusAmber, modifier = Modifier.size(20.dp))
-                Text("This device runs an older Melon. Approve it only if you're sure it's yours, then update it.",
+                Text(tr("This device runs an older Melon. Approve it only if you're sure it's yours, then update it."),
                     style = MaterialTheme.typography.bodySmall, color = statusAmber)
             }
         }
-        Text("Expires in ${countdown(request.expiresAt)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr("Expires in {value}", "value" to countdown(request.expiresAt)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         work.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = destructive) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             FilledTonalButton(
                 { work.run("vault.decline", params("id" to request.id)) }, Modifier.weight(1f).testTag("approval-decline"), enabled = !work.busy,
                 colors = ButtonDefaults.filledTonalButtonColors(contentColor = destructive),
-            ) { Text("Decline") }
+            ) { Text(tr("Decline")) }
             Button({ work.run("vault.approve", params("id" to request.id)) }, Modifier.weight(1f).testTag("approval-approve"), enabled = !work.busy) {
-                Text("Approve")
+                Text(tr("Approve"))
             }
         }
     }
@@ -298,26 +300,26 @@ internal fun SyncSection() {
     val vault = Melon.topic<VaultState>("vault") ?: return
     if (vault.state == "off") return
     Section(
-        "Sync",
-        if (vault.state == "ready") "Melon Cloud stores your synced data but can't read it. A new recovery key replaces the old one on all your devices." else null,
+        tr("Sync"),
+        if (vault.state == "ready") tr("Melon Cloud stores your synced data but can't read it. A new recovery key replaces the old one on all your devices.") else null,
     ) {
         if (vault.state == "ready") {
-            FormRow("End-to-end encrypted", icon = Icons.Outlined.Lock)
-            FormRow("Create New Recovery Key", chevron = true, tag = "new-recovery-key",
+            FormRow(tr("End-to-end encrypted"), icon = Icons.Outlined.Lock)
+            FormRow(tr("Create New Recovery Key"), chevron = true, tag = "new-recovery-key",
                 onClick = { pages.push(Page("newKey") { NewRecoveryKeyView() }) })
         } else {
-            FormRow("Encrypted Sync", value = vault.summary, chevron = true, tag = "encrypted-sync",
+            FormRow(tr("Encrypted Sync"), value = vault.summary, chevron = true, tag = "encrypted-sync",
                 onClick = { pages.push(Page("syncFlow") { SyncKeyFlow() }) })
         }
     }
     if (vault.heldDeletes > 0) {
-        Section("${vault.heldDeletes} Items Deleted Elsewhere", "Many synced items were deleted at once. Keeping them puts them back on your other devices.") {
-            ActionRow("Delete Them Here Too", danger = true) { Melon.send("vault.heldDeletes", params("apply" to true)) }
-            ActionRow("Keep Them") { Melon.send("vault.heldDeletes", params("apply" to false)) }
+        Section(trn(vault.heldDeletes, "{count} Item Deleted Elsewhere", "{count} Items Deleted Elsewhere"), tr("Many synced items were deleted at once. Keeping them puts them back on your other devices.")) {
+            ActionRow(tr("Delete Them Here Too"), danger = true) { Melon.send("vault.heldDeletes", params("apply" to true)) }
+            ActionRow(tr("Keep Them")) { Melon.send("vault.heldDeletes", params("apply" to false)) }
         }
     }
     if (vault.approvals.isNotEmpty()) {
-        Section("Devices Waiting for Approval") {
+        Section(tr("Devices Waiting for Approval")) {
             for (request in vault.approvals) {
                 FormRow(request.name, value = request.platform, chevron = true, tag = "approval-${request.name}", onClick = {
                     pages.push(Page("approval-${request.id}") { ApprovalPage(request.id, request.name) })
@@ -346,13 +348,13 @@ private fun NewRecoveryKeyView() {
         Melon.send("vault.prepareRecovery")
         onDispose { Melon.send("vault.cancelRecovery") }
     }
-    FormPage("New Recovery Key") {
+    FormPage(tr("New Recovery Key")) {
         val words = vault?.pendingWords
         if (words != null) {
-            RecoveryKeyView(words, "This replaces your current recovery key. The old words stop working.", "Use New Recovery Key",
+            RecoveryKeyView(words, tr("This replaces your current recovery key. The old words stop working."), tr("Use New Recovery Key"),
                 "vault.commitRecovery") { pages.pop() }
         } else {
-            Centered { StateView("lock", "Making a New Key…", progress = true) }
+            Centered { StateView("lock", tr("Making a New Key…"), progress = true) }
         }
     }
 }

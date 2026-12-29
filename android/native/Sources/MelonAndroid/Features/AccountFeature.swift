@@ -82,7 +82,7 @@ enum AccountFeature {
             do {
                 try await account.deleteAccount(confirmEmail: p.email)
             } catch {
-                throw Bridge.Failure(message: account.lastError ?? "Couldn't delete the account. Check your connection and try again.")
+                throw Bridge.Failure(message: account.lastError ?? L("Couldn't delete the account. Check your connection and try again."))
             }
             return Bridge.Empty()
         }

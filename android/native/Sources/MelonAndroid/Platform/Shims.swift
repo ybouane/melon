@@ -20,7 +20,8 @@ enum Clipboard {
 /// The device's own Space is named after it, as on iOS.
 enum ThisDevice {
     static var isPad = false
-    static var spaceName: String { isPad ? "This Tablet" : "This Phone" }
+    static let isApple = false
+    static var spaceName: String { isPad ? L("This Tablet") : L("This Phone") }
     static var noun: String { isPad ? "tablet" : "phone" }
     static var symbol: String { isPad ? "ipad" : "iphone" }
 }

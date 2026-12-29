@@ -88,20 +88,20 @@ enum ToolFeature {
         let model = AppHost.model!
         guard let tab = model.directory.tab(id: tabId), let kind = tab.toolKind else {
             return ToolScreenState(exists: false, kind: "", title: "", spaceId: "", computer: "", ready: false,
-                                   state: .init(symbol: "xmark.square", title: "Tab Closed", message: "This tab was closed on your computer.",
-                                                action: "spaces", actionTitle: "Open Spaces"),
+                                   state: .init(symbol: "xmark.square", title: L("Tab Closed"), message: L("This tab was closed on your computer."),
+                                                action: "spaces", actionTitle: L("Open Spaces")),
                                    reconnecting: false)
         }
         let status = model.directory.status(for: tab.spaceId)
         let computer = model.directory.place(ofSpace: tab.spaceId).subject
-        var out = ToolScreenState(exists: true, kind: kind.rawValue, title: kind == .notes ? "Notes" : model.shownTitle(tab),
+        var out = ToolScreenState(exists: true, kind: kind.rawValue, title: kind == .notes ? L("Notes") : model.shownTitle(tab),
                                   spaceId: tab.spaceId, computer: computer, ready: false, reconnecting: false,
                                   editorPath: tab.content.editorPath)
         if kind == .notes {
             out.ready = true   // Notes live on this device and sync through Melon Cloud.
         } else if !kind.hasMobileView {
-            out.state = .init(symbol: kind.symbol, title: "Open on Your Computer",
-                              message: "\(kind.title) isn't available on the phone yet. It's running on \(computer).")
+            out.state = .init(symbol: kind.symbol, title: L("Open on Your Computer"),
+                              message: L("{title} isn't available on the phone yet. It's running on {computer}.", ["title": kind.title, "computer": computer]))
         } else if ToolSessions.shared.connected(tabId) {
             out.ready = true
             out.banner = banner(status, computer)
@@ -124,55 +124,55 @@ enum ToolFeature {
     private static func banner(_ status: EnvironmentStatus, _ computer: String) -> String? {
         switch status {
         case .connected, .notShared, .notConnected: nil
-        case .connecting: "Reconnecting to \(computer)…"
-        case .requestingAccess: "Waiting for access…"
-        case .waitingForServer: "Waiting for this Space's server"
-        case .offline: "\(capitalized(computer)) is offline"
-        case .revoked: "Access removed"
-        case .keyChanged: "Server identity changed"
-        case .needsPairing: "Pair this phone again"
+        case .connecting: L("Reconnecting to {computer}…", ["computer": computer])
+        case .requestingAccess: L("Waiting for access…")
+        case .waitingForServer: L("Waiting for this Space's server")
+        case .offline: L("{value} is offline", ["value": capitalized(computer)])
+        case .revoked: L("Access removed")
+        case .keyChanged: L("Server identity changed")
+        case .needsPairing: L("Pair this phone again")
         }
     }
 
     private static func connectionState(_ status: EnvironmentStatus, tab: SyncedTab, computer: String, error: String?) -> ToolScreenState.Message {
         let model = AppHost.model!
         let space = model.directory.space(id: tab.spaceId)
-        let owner = space.flatMap { model.directory.ownerName(of: $0) } ?? "your computer"
-        let spaceName = space?.name ?? "this Space"
+        let owner = space.flatMap { model.directory.ownerName(of: $0) } ?? L("your computer")
+        let spaceName = space?.name ?? L("this Space")
         let availableToAll = space?.availableOnAllDevices ?? false
         switch status {
         case .requestingAccess:
-            return .init(symbol: "lock.open", title: "Waiting for \(owner)",
-                         message: "Melon on \(owner) is giving this phone access to \(spaceName). Keep Melon open there.", progress: true)
+            return .init(symbol: "lock.open", title: L("Waiting for {owner}", ["owner": owner]),
+                         message: L("Melon on {owner} is giving this phone access to {spaceName}. Keep Melon open there.", ["owner": owner, "spaceName": spaceName]), progress: true)
         case .waitingForServer:
-            return .init(symbol: "server.rack", title: "Waiting for This Space's Server",
-                         message: "\(spaceName)'s server hasn't published it to your account yet. Once it does, this phone connects to it directly.",
-                         action: "retry", actionTitle: "Try Again")
+            return .init(symbol: "server.rack", title: L("Waiting for This Space's Server"),
+                         message: L("{spaceName}'s server hasn't published it to your account yet. Once it does, this phone connects to it directly.", ["spaceName": spaceName]),
+                         action: "retry", actionTitle: L("Try Again"))
         case .connecting:
-            return .init(symbol: "antenna.radiowaves.left.and.right", title: "Connecting to \(computer)…", progress: true)
+            return .init(symbol: "antenna.radiowaves.left.and.right", title: L("Connecting to {computer}…", ["computer": computer]), progress: true)
         case .offline(let why):
-            return .init(symbol: "moon.zzz", title: "\(capitalized(computer)) Is Offline",
-                         message: why.isEmpty ? "Wake it or check its network, then try again." : why, action: "retry", actionTitle: "Try Again")
+            return .init(symbol: "moon.zzz", title: L("{value} Is Offline", ["value": capitalized(computer)]),
+                         message: why.isEmpty ? L("Wake it or check its network, then try again.") : why, action: "retry", actionTitle: L("Try Again"))
         case .revoked:
-            return .init(symbol: "hand.raised", title: "Access Removed",
+            return .init(symbol: "hand.raised", title: L("Access Removed"),
                          message: availableToAll
-                            ? "\(capitalized(computer)) doesn't let this phone into \(spaceName). Check that “Available on all my devices” is on for it."
-                            : "This phone no longer has access to \(spaceName). Turn on sync for it again on \(owner).",
-                         action: "retry", actionTitle: "Try Again")
+                            ? L("{value} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.", ["value": capitalized(computer), "spaceName": spaceName])
+                            : L("This phone no longer has access to {spaceName}. Turn on sync for it again on {owner}.", ["spaceName": spaceName, "owner": owner]),
+                         action: "retry", actionTitle: L("Try Again"))
         case .keyChanged:
-            return .init(symbol: "exclamationmark.shield", title: "Server Identity Changed",
-                         message: "The server running \(spaceName) answered with a different identity key than the one this phone trusts, so Melon stopped connecting. Check the server, then pair again.",
-                         action: "settings", actionTitle: "Review")
+            return .init(symbol: "exclamationmark.shield", title: L("Server Identity Changed"),
+                         message: L("The server running {spaceName} answered with a different identity key than the one this phone trusts, so Melon stopped connecting. Check the server, then pair again.", ["spaceName": spaceName]),
+                         action: "settings", actionTitle: L("Review"))
         case .needsPairing:
-            return .init(symbol: "qrcode.viewfinder", title: "Pair Again",
-                         message: "This phone was paired with \(computer) by an older Melon. Create a new pairing code there and scan it.",
-                         action: "pair", actionTitle: "Pair")
+            return .init(symbol: "qrcode.viewfinder", title: L("Pair Again"),
+                         message: L("This phone was paired with {computer} by an older Melon. Create a new pairing code there and scan it.", ["computer": computer]),
+                         action: "pair", actionTitle: L("Pair"))
         case .notShared, .notConnected:
-            if let error { return .init(symbol: "icloud.slash", title: "Not Available", message: error, action: "retry", actionTitle: "Try Again") }
-            return .init(symbol: "link", title: "Connecting to \(computer)…", progress: true)
+            if let error { return .init(symbol: "icloud.slash", title: L("Not Available"), message: error, action: "retry", actionTitle: L("Try Again")) }
+            return .init(symbol: "link", title: L("Connecting to {computer}…", ["computer": computer]), progress: true)
         case .connected:
-            if let error { return .init(symbol: "exclamationmark.triangle", title: "Couldn't Connect", message: error, action: "retry", actionTitle: "Try Again") }
-            return .init(symbol: "link", title: "Opening…", progress: true)
+            if let error { return .init(symbol: "exclamationmark.triangle", title: L("Couldn't Connect"), message: error, action: "retry", actionTitle: L("Try Again")) }
+            return .init(symbol: "link", title: L("Opening…"), progress: true)
         }
     }
 }

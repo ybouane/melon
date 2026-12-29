@@ -9,7 +9,7 @@ enum EnvironmentStatusText {
         case .notConnected: L("Not connected")
         case .requestingAccess: L("Waiting for access")
         case .waitingForServer: L("Waiting for this Space's server")
-        case .connecting: L(L("Connecting…"))
+        case .connecting: L("Connecting…")
         case .connected: L("Connected")
         case .offline: L("Offline")
         case .revoked: L("Access removed")
