@@ -199,7 +199,7 @@ struct BackgroundControls: View {
             if background.style == .flat {
                 amountRow(t("Grain"), "circle.grid.cross", $background.noise, default: SpaceBackground().noise)
             } else {
-                amountRow("See-through", "drop.halffull", $background.seeThrough, default: SpaceBackground().seeThrough)
+                amountRow(t("See-through"), "drop.halffull", $background.seeThrough, default: SpaceBackground().seeThrough)
             }
         }
     }

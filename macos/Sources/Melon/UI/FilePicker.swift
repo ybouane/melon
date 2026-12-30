@@ -124,7 +124,7 @@ private struct FilePickerView: View {
             HStack(spacing: 3) {
                 crumb(t("Project"), path: ".", current: crumbs.isEmpty)
                 ForEach(Array(crumbs.enumerated()), id: \.offset) { i, c in
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    Image(systemName: "chevron.forward").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.textFaint)
                     crumb(c, path: crumbs.prefix(i + 1).joined(separator: "/"), current: i == crumbs.count - 1)
                 }
                 Spacer(minLength: 8)
@@ -224,7 +224,7 @@ private struct FilePickerView: View {
                 }
             }
             Spacer(minLength: 8)
-            if e.isDir { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(highlighted ? Color.white.opacity(0.8) : Theme.textFaint) }
+            if e.isDir { Image(systemName: "chevron.forward").font(.system(size: 10, weight: .semibold)).foregroundStyle(highlighted ? Color.white.opacity(0.8) : Theme.textFaint) }
         }
         .padding(.horizontal, 10).frame(height: 34)
         .background(highlighted ? Theme.selectionFill(Theme.look.accentHex) : (hovered == e.id ? Theme.elevatedHover : .clear),

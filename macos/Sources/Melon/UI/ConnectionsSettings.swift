@@ -105,7 +105,7 @@ struct ConnectionsView: View {
                         Text(r.edPub == nil ? L10n.t("every device given this Space") : L10n.t("one device")).font(.system(size: 11)).foregroundStyle(.secondary)
                         Text(L10n.t("Space {prefix}…", ["prefix": r.spaceId.prefix(8)])).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary)
                         Spacer()
-                        Text(Date(timeIntervalSince1970: r.at / 1000).formatted(.relative(presentation: .named))).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        Text(Date(timeIntervalSince1970: r.at / 1000).formatted(.relative(presentation: .named).locale(L10n.locale))).font(.system(size: 10.5)).foregroundStyle(.secondary)
                     }
                 }
             }.padding(6).frame(maxWidth: .infinity, alignment: .leading)
@@ -243,7 +243,7 @@ struct ConnectionsView: View {
                         Text(inv.link).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled).lineLimit(5)
                         HStack {
                             Button(L10n.t("Copy link")) { NSPasteboard.general.copyURL(inv.link) }
-                            Text(L10n.t("expires {relative}", ["relative": Date(timeIntervalSince1970: inv.expiresAt / 1000).formatted(.relative(presentation: .named))]))
+                            Text(L10n.t("expires {relative}", ["relative": Date(timeIntervalSince1970: inv.expiresAt / 1000).formatted(.relative(presentation: .named).locale(L10n.locale))]))
                                 .font(.caption).foregroundStyle(.secondary)
                             Spacer()
                             Button(L10n.t("Done")) { m.invitation = nil }.buttonStyle(.link)
@@ -414,7 +414,7 @@ private struct DeviceRow: View {
 
     private var detail: String {
         var parts: [String] = []
-        if device.lastSeenAt > 0 { parts.append(L10n.t("last seen {relative}", ["relative": Date(timeIntervalSince1970: device.lastSeenAt / 1000).formatted(.relative(presentation: .named))])) }
+        if device.lastSeenAt > 0 { parts.append(L10n.t("last seen {relative}", ["relative": Date(timeIntervalSince1970: device.lastSeenAt / 1000).formatted(.relative(presentation: .named).locale(L10n.locale))])) }
         if let by = device.approvedBy { parts.append("approved \(Self.approver(by, model.devices))") }
         if let s = device.spaces { parts.append(L10n.tn(s.count, "{count} Space only", "{count} Spaces only")) }
         return parts.joined(separator: " · ")
@@ -678,7 +678,7 @@ private struct EnvironmentCard: View {
                 }
             }.font(.system(size: 11))
             HStack {
-                Text(L10n.t("Seen {relative}", ["relative": Date(timeIntervalSince1970: k.at / 1000).formatted(.relative(presentation: .named))])).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                Text(L10n.t("Seen {relative}", ["relative": Date(timeIntervalSince1970: k.at / 1000).formatted(.relative(presentation: .named).locale(L10n.locale))])).font(.system(size: 10.5)).foregroundStyle(.secondary)
                 Spacer()
                 Button(L10n.t("Trust the new identity…")) { confirmTrust = true }
                     .disabled(k.presented == nil || model.busy.contains("key:\(env.id)"))
@@ -821,7 +821,7 @@ struct SpaceConnectionStatus: View {
                     Text(L10n.t("The server presented a different identity"))
                 } else {
                     Circle().fill(e.state == "connected" ? Color.green : (e.state == "error" ? Color.red : Color.orange)).frame(width: 7, height: 7)
-                    Text(e.state == "connected" ? (e.active.map(RouteKindLabel.describe) ?? L10n.t("Connected via {name}", ["name": RouteKindLabel.name(e.activeRoute)])) : e.state.capitalized)
+                    Text(e.state == "connected" ? (e.active.map(RouteKindLabel.describe) ?? L10n.t("Connected via {name}", ["name": RouteKindLabel.name(e.activeRoute)])) : Self.stateName(e.state))
                     if e.state == "connected", let m = e.managedBy, m == "ephemeral" { Text(L10n.t("· runs while in use")).foregroundStyle(.secondary) }
                 }
                 Button(L10n.t("Connections…")) { ConnectionsWindowController.shared.present() }.buttonStyle(.link)
@@ -833,6 +833,15 @@ struct SpaceConnectionStatus: View {
         .font(.system(size: 11))
         .task(id: sshHost) { await load() }
         .onReceive(timer) { _ in Task { await load() } }
+    }
+
+    private static func stateName(_ state: String) -> String {
+        switch state {
+        case "connecting": return L10n.t("Connecting…")
+        case "reconnecting": return L10n.t("Reconnecting…")
+        case "error": return L10n.t("Error")
+        default: return L10n.t("Disconnected")
+        }
     }
 
     private func load() async {

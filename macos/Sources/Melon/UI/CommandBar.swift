@@ -900,7 +900,7 @@ private struct Row: View {
             }
             if row.role == .tab || row.role == .ask || row.role == .search || highlighted {
                 Text(row.hint).font(.system(size: 12))
-                Image(systemName: highlighted ? "return" : "arrow.right").font(.system(size: 10, weight: .semibold))
+                Image(systemName: highlighted ? "return" : "arrow.forward").font(.system(size: 10, weight: .semibold))
             }
         }
         .foregroundStyle(subColor).fixedSize()

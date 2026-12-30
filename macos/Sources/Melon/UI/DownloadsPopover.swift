@@ -539,7 +539,7 @@ enum DownloadFormat {
     static func status(_ d: DownloadItem, exists: Bool) -> String {
         if d.isInProgress, d.dangerous { return L10n.t("This file may harm your computer") }
         let sizes: String? = {
-            if d.receivedBytes >= 0, d.totalBytes > 0 { return "\(bytes(d.receivedBytes)) of \(bytes(d.totalBytes))" }
+            if d.receivedBytes >= 0, d.totalBytes > 0 { return L10n.t("{done} of {total}", ["done": bytes(d.receivedBytes), "total": bytes(d.totalBytes)]) }
             if d.receivedBytes > 0 { return bytes(d.receivedBytes) }
             return d.progress > 0 ? "\(Int(d.progress * 100))%" : nil
         }()
@@ -547,7 +547,10 @@ enum DownloadFormat {
         case .active:
             var parts = [sizes ?? L10n.t("Starting…")]
             if d.speed > 0 { parts.append("\(bytes(d.speed))/s") }
-            if d.timeRemaining >= 0, let t = timeFormatter.string(from: max(1, d.timeRemaining)) { parts.append("\(t) left") }
+            var calendar = Calendar.current
+            calendar.locale = L10n.locale
+            timeFormatter.calendar = calendar
+            if d.timeRemaining >= 0, let time = timeFormatter.string(from: max(1, d.timeRemaining)) { parts.append(L10n.t("{time} left", ["time": time])) }
             return parts.joined(separator: " · ")
         case .paused:
             return [L10n.t("Paused"), sizes].compactMap { $0 }.joined(separator: " · ")

@@ -34,7 +34,7 @@ enum SpaceSwitcherPosition: String, CaseIterable, Identifiable {
 enum TabDensity: String, CaseIterable, Identifiable {
     case compact, regular, comfortable
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String { self == .compact ? L10n.t("Compact") : self == .regular ? L10n.t("Regular") : L10n.t("Comfortable") }
     /// Regular is Arc's, measured against Arc itself: 40-point rows 1 point apart, 14-point titles, 18-point icons.
     var rowHeight: CGFloat { self == .compact ? 32 : self == .regular ? 40 : 46 }
     /// The space between tab rows in the sidebar: tight when compact, airier as the rows grow.
@@ -57,7 +57,7 @@ enum SplitTabStyle: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .hybrid: return L10n.t("Hybrid")
-        case .map: return "Mini-map"
+        case .map: return L10n.t("Mini-map")
         case .rows: return L10n.t("Rows")
         case .card: return L10n.t("Grid card")
         }
@@ -76,7 +76,7 @@ enum SplitTabStyle: String, CaseIterable, Identifiable {
 enum ToolTheme: String, CaseIterable, Identifiable {
     case match, dark, light
     var id: String { rawValue }
-    var title: String { self == .match ? L10n.t("Match") : rawValue.capitalized }
+    var title: String { self == .match ? L10n.t("Match") : self == .dark ? L10n.t("Dark") : L10n.t("Light") }
 }
 
 /// What fills the window frame. Flat is an opaque tone (or a two-color gradient when a second color is set) under film
@@ -91,7 +91,7 @@ enum BackgroundStyle: String, CaseIterable, Identifiable {
 enum BackgroundTone: String, CaseIterable, Identifiable {
     case dark, light
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String { self == .dark ? L10n.t("Dark") : L10n.t("Light") }
 }
 
 /// A window background: style, tone, and the style's own amount (grain for Flat, see-through for Glass).

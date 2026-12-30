@@ -37,7 +37,7 @@ struct UpdatesCard: View {
         case .disabled(let why): Text(why)
         case .idle:
             if let r = updater.release { Text(t("Melon {version} is available.", ["version": r.version])) }
-            else if let at = updater.checkedAt { Text(t("Checked {relative}.", ["relative": at.formatted(.relative(presentation: .named))])) }
+            else if let at = updater.checkedAt { Text(t("Checked {relative}.", ["relative": at.formatted(.relative(presentation: .named).locale(L10n.locale))])) }
             else { Text(t("Melon checks for updates automatically.")) }
         case .checking: Text(t("Checking for updates…"))
         case .upToDate: Text(t("Melon is up to date."))

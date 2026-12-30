@@ -2538,6 +2538,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)
     }
 
+    /// Settings ▸ Language changed: the sidebar may have changed sides, and the pages have to read the language again.
+    func languageChanged(previous: [String: Any]) {
+        hideFloatingSidebar(animated: false)
+        removeHiddenSidebarChrome()
+        // The window buttons first: a hidden sidebar's button and the top bar's inset are measured from them.
+        window?.layoutIfNeeded()
+        placeTrafficLights()
+        setSidebarState(sidebarState, persist: false, animated: false)
+        splitVC.splitView.adjustSubviews()
+        placeTrafficLights()
+        DispatchQueue.main.async { [weak self] in self?.placeTrafficLights(); self?.placeHiddenSidebarChrome() }
+        browser.languageChanged(previous: previous)
+    }
+
     /// A tab's sidebar menu, for a right-click on its pane header.
     private func paneHeaderMenu(_ id: UUID) -> AnyView { AnyView(makeSidebarRoot().headerMenu(id)) }
 

@@ -234,7 +234,7 @@ private struct OnboardingView: View {
             Spacer()
             StepDots(count: model.steps.count, index: model.index)
             Spacer()
-            Text("\(model.index + 1) / \(model.steps.count)").eyebrow().foregroundStyle(Brand.dim)
+            Text("\u{2066}\(model.index + 1) / \(model.steps.count)\u{2069}").eyebrow().foregroundStyle(Brand.dim)
                 .monospacedDigit()
                 .frame(width: 140, alignment: .trailing)   // the same width as the logo, so the dots stay centred
         }
@@ -258,7 +258,7 @@ private struct OnboardingView: View {
         HStack(spacing: 12) {
             if model.index > 0 && model.step != .ready {
                 Button { model.back() } label: {
-                    Label(L10n.t("Back"), systemImage: "chevron.left").font(Brand.sans(13.5, .medium))
+                    Label(L10n.t("Back"), systemImage: "chevron.backward").font(Brand.sans(13.5, .medium))
                 }
                 .buttonStyle(.plain).foregroundStyle(Brand.muted)
                 .disabled(model.importer.phase == .running)
@@ -281,7 +281,7 @@ private struct FooterActions: View {
         HStack(spacing: 10) {
             switch model.step {
             case .welcome:
-                primary(L10n.t("Get Started"), icon: "arrow.right") { model.next() }
+                primary(L10n.t("Get Started"), icon: "arrow.forward") { model.next() }
             case .tour, .privacy:
                 primary(L10n.t("Continue")) { model.next() }
             case .terms:
@@ -303,7 +303,7 @@ private struct FooterActions: View {
                     secondary(L10n.t("Continue without syncing")) { model.next() }
                 }
             case .ready:
-                primary(L10n.t("Start Browsing"), icon: "arrow.right") { model.finish() }
+                primary(L10n.t("Start Browsing"), icon: "arrow.forward") { model.finish() }
             }
         }
         .animation(Motion.anim(.easeOut(duration: 0.2)), value: importer.phase)

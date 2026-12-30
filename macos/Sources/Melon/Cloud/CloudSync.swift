@@ -909,9 +909,9 @@ final class CloudSync: ObservableObject {
     /// Whether a tool tab's title is only the tool's own name, which it shows until it knows what it holds (and again
     /// while its page loads), or the page's address, which Chromium reports until the page has set a title at all.
     static func isToolName(_ title: String) -> Bool {
-        title.isEmpty || title.hasPrefix("Agent · ") || isToolAddress(title)
-            || ["Terminal", "Agent", "Editor", "Files", "Git", "Notes", "Tasks", "Search", "Activity", "Melon", "New Tab"].contains { title == $0 || title == L10n.t($0) }
+        title.isEmpty || title.hasPrefix("Agent · ") || isToolAddress(title) || toolNames.contains(title)
     }
+    private static let toolNames = L10n.spellings(["Terminal", "Agent", "Editor", "Files", "Git", "Notes", "Tasks", "Search", "Activity", "Melon", "New Tab"])
 
     nonisolated static func isToolAddress(_ title: String) -> Bool { title.lowercased().hasPrefix("melon://") }
 

@@ -202,7 +202,7 @@ struct AccountPane: View {
         switch sync.status {
         case .off: return sync.enabled ? t("Sync is starting") : t("Sync is off")
         case .syncing: return t("Syncing…")
-        case .synced(let d): return L10n.t("Synced {when}", ["when": d.formatted(.relative(presentation: .named))])
+        case .synced(let d): return L10n.t("Synced {when}", ["when": d.formatted(.relative(presentation: .named).locale(L10n.locale))])
         case .offline: return t("Offline — changes are saved and will sync when you're back")
         case .failed(let m): return t("Couldn't sync: ") + m
         case .locked:

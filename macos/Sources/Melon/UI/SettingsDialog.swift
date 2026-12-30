@@ -186,13 +186,15 @@ private struct GeneralPane: View {
     @State private var homepage = Prefs.shared.homepage
     @State private var memorySaver = EngineBridge.shared.engine?.memorySaverEnabled?() ?? true
     @State private var language = L10n.choice
-    private static let launchLanguage = L10n.choice
-    private var languageChanged: Bool { language != Self.launchLanguage }
-    private func choose(_ code: String) { _ = Self.launchLanguage; language = code; L10n.choice = code }
+    private func choose(_ code: String) { language = code; L10n.choice = code }
+    private var languageNote: String? {
+        if !L10n.appliesAtOnce { return language != "system" && L10n.pick([language]) != L10n.launchLanguage ? t("Reopen Melon to use the new language.") : nil }
+        return L10n.language != L10n.launchLanguage ? t("Some menu items and windows that macOS draws change after you reopen Melon.") : nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            DialogSection(title: t("Language"), footer: languageChanged ? t("Reopen Melon to use the new language.") : nil) {
+            DialogSection(title: t("Language"), footer: languageNote) {
                 DialogCard {
                     DialogRow(icon: "globe", title: t("Language"), reset: { choose("system") }) {
                         DialogMenu(title: L10n.languages.first { $0.code == language }?.name ?? t("System")) {

@@ -67,7 +67,7 @@ struct KeyCombo: Codable, Hashable {
         if flags.contains(.option) { s += "⌥" }
         if flags.contains(.shift) { s += "⇧" }
         if flags.contains(.command) { s += "⌘" }
-        return s + (key.count == 1 ? Self.shown(key, flags).uppercased() : key)
+        return s + (key.count == 1 ? Self.shown(key, flags).uppercased() : key == Self.spaceKey ? t("Space") : key)
     }
 
     /// The same combo as an NSMenuItem key equivalent (empty for keys a menu can't show).
@@ -89,7 +89,8 @@ struct KeyCombo: Codable, Hashable {
         key == "=" && !flags.contains(.shift) ? "+" : key
     }
 
-    private static let spaceKey = t("Space")
+    /// Stored as it is, in every language; shown translated.
+    private static let spaceKey = "Space"
 
     private static let specialKeys: [UInt16: String] = [
         126: "↑", 125: "↓", 123: "←", 124: "→", 48: "⇥", 36: "↩", 76: "↩", 53: "⎋", 51: "⌫", 117: "⌦", 49: Self.spaceKey,
@@ -124,9 +125,12 @@ final class Shortcuts: ObservableObject {
     /// True while Settings is recording a new key, so the key isn't also run as a shortcut.
     var isRecording = false
 
-    let commands: [ShortcutCommand]
+    private(set) var commands: [ShortcutCommand] = []
 
-    private init() {
+    /// The titles again, in the language now spoken.
+    func retitle() { objectWillChange.send(); commands = Self.allCommands() }
+
+    private static func allCommands() -> [ShortcutCommand] {
         typealias W = MainWindowController
         let cmd: NSEvent.ModifierFlags = [.command]
         let cs: NSEvent.ModifierFlags = [.command, .shift]
@@ -195,7 +199,11 @@ final class Shortcuts: ObservableObject {
         for n in 1...9 {
             list.append(c("space\(n)", n == 9 ? t("Go to Last Space") : t("Go to Space {n}", ["n": n]), t("Spaces"), "\(n)", [.control]))
         }
-        commands = list
+        return list
+    }
+
+    private init() {
+        commands = Self.allCommands()
         if let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
            let saved = try? JSONDecoder().decode([String: Custom].self, from: data) {
             custom = saved

@@ -101,7 +101,7 @@ struct SpacesSettingsPane: View {
             HStack(spacing: 2) {
                 iconButton("chevron.up", help: t("Move up"), disabled: index == 0) { move(space.id, by: -1) }
                 iconButton("chevron.down", help: t("Move down"), disabled: index == model.spaces.count - 1) { move(space.id, by: 1) }
-                if !active { iconButton("arrow.right.circle", help: t("Switch to this Space")) { switchTo(space.id) } }
+                if !active { iconButton("arrow.forward.circle", help: t("Switch to this Space")) { switchTo(space.id) } }
                 iconButton("pencil", help: t("Edit name, icon, colours and location")) { edit(space) }
                 iconButton("trash", help: t("Delete this Space"), destructive: true, disabled: model.spaces.count <= 1) { delete(space) }
             }

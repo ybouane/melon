@@ -371,7 +371,7 @@ private struct PermissionSettingsSection: View {
                     if !showAll && decided.isEmpty {
                         Text(t("Default")).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                     }
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
                         .rotationEffect(.degrees(showAll ? 90 : 0))
                 }
                 .padding(.horizontal, 14).padding(.vertical, 8).contentShape(Rectangle())
@@ -710,7 +710,7 @@ struct CertificatePopover: View {
     private func str(_ k: String) -> String { (info[k] as? String) ?? "" }
     private func date(_ k: String) -> String {
         guard let s = info[k] as? Double, s > 0 else { return "—" }
-        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short
+        let f = DateFormatter(); f.locale = L10n.locale; f.dateStyle = .medium; f.timeStyle = .short
         return f.string(from: Date(timeIntervalSince1970: s))
     }
     @ViewBuilder private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {

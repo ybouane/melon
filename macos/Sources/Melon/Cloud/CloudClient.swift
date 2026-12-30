@@ -62,8 +62,8 @@ struct CloudError: LocalizedError {
     var code: String
     var message: String
     var errorDescription: String? { message }
-    static let offline = CloudError(status: 0, code: "offline", message: t("Melon Cloud can't be reached. Check your connection."))
-    static let notConfigured = CloudError(status: 0, code: "not_configured", message: t("Melon Cloud isn't set up in this build."))
+    static var offline: CloudError { CloudError(status: 0, code: "offline", message: t("Melon Cloud can't be reached. Check your connection.")) }
+    static var notConfigured: CloudError { CloudError(status: 0, code: "not_configured", message: t("Melon Cloud isn't set up in this build.")) }
 
     /// The cloud refused this build (unknown version, bad signature, clock off), not the account: never a reason to
     /// sign out or refresh the token.

@@ -81,7 +81,7 @@ struct ArchivePopover: View {
 
     private func subtitle(_ t: ArchivedTab) -> String {
         let host = URL(string: t.url)?.host ?? t.url
-        let ago = RelativeDateTimeFormatter().localizedString(for: t.archivedAt, relativeTo: Date())
+        let ago = t.archivedAt.formatted(.relative(presentation: .numeric).locale(L10n.locale))
         return [host, t.folderName, ago].compactMap { $0 }.joined(separator: " · ")
     }
 }

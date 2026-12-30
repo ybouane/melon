@@ -501,10 +501,10 @@ final class AppModel: ObservableObject {
     }
 
     /// Arc-like accent palette for the Space color picker.
-    static let accentPalette: [(name: String, hex: String)] = [
+    static var accentPalette: [(name: String, hex: String)] { [
         (t("Green"), "7AC74F"), (t("Blue"), "4F8FF7"), (t("Purple"), "9B6DF3"), (t("Pink"), "F36DAE"),
         (t("Orange"), "F2994A"), (t("Red"), "EB5757"), (t("Teal"), "2FC4B2"), (t("Gray"), "8A8A92"),
-    ]
+    ] }
 }
 
 /// One remote space's connection, as the Core's supervisor reports it (`remote.spaceStatus` / `remote.status`).

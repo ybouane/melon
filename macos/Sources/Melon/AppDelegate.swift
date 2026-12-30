@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static var extraWindows: [MainWindowController] = []
 
     private let dynamicTag = 4242
+    private weak var historyMenu: NSMenu?
     /// Menu items target this rather than one window, so a command always acts on the window in front.
     private let windowActions = ActiveWindowActions()
 
@@ -104,6 +105,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wc.model.retryCore = { [weak self] in self?.core.retry() }
         installMenu(target: windowActions)
         Shortcuts.shared.applyToMenu()   // customized keys show in the menus
+        NotificationCenter.default.addObserver(forName: L10n.didChange, object: nil, queue: .main) { [weak self] note in
+            let previous = note.userInfo?["previous"] as? [String: Any] ?? [:]
+            // After the menu that made the choice has closed.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    Shortcuts.shared.retitle()
+                    self.installMenu(target: self.windowActions)
+                    Shortcuts.shared.applyToMenu()
+                    LanguageSwitch.apply(previous: previous)
+                }
+            }
+        }
         Telemetry.shared.trackLaunch()
         // The engine refuses installs until someone can ask the person, and first-run import installs extensions.
         ExtensionPrompts.shared.start()
@@ -311,6 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // History (dynamic tail)
         let history = sub(main, t("History"))
         history.delegate = self
+        historyMenu = history
         add(history, t("Back"), #selector(MainWindowController.goBackCommand(_:)), "[", target: wc)
         add(history, t("Forward"), #selector(MainWindowController.goForwardCommand(_:)), "]", target: wc)
         add(history, t("Home"), #selector(MainWindowController.homeCommand(_:)), "H", [.command, .shift], target: wc)
@@ -363,10 +378,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let wc = active else { return }
         menu.items.filter { $0.tag == dynamicTag }.forEach { menu.removeItem($0) }
         let rows: [LinkEntry]
-        switch menu.title {
-        case "History": rows = wc.history.recent(15, profile: wc.historyProfile)
-        default: return
-        }
+        guard menu === historyMenu else { return }   // by identity: the title is translated
+        rows = wc.history.recent(15, profile: wc.historyProfile)
         if rows.isEmpty {
             let none = NSMenuItem(title: t("No history yet"), action: nil, keyEquivalent: "")
             none.isEnabled = false; none.tag = dynamicTag; menu.addItem(none)

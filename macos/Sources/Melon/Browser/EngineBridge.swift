@@ -184,6 +184,8 @@ final class EngineBridge {
     /// A page's context (JSON: the Space its tab is in, the theme), relayed by the engine with each melon:// request the
     /// page makes and set in a tool page before its scripts run; the page can't change it. ObjC `setPageContext:forView:`.
     @objc optional func setPageContext(_ json: String?, forView view: NSView)
+    /// Chromium's own menus, pages and Accept-Language, when the language changes while running. ObjC `setUILanguage:`.
+    @objc(setUILanguage:) optional func setUILanguage(_ tag: String)
     /// The secret shared with the Core: the engine adds it to every melon:// request it relays. ObjC `setCoreToken:`.
     @objc optional func setCoreToken(_ token: String)
     /// Task Manager sampling (ObjC `setTaskManagerObserver:`), and End Process (`endTask:`).

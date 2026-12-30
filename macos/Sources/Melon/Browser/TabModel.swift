@@ -1241,6 +1241,28 @@ final class BrowserModel: ObservableObject {
         }
     }
 
+    /// Settings ▸ Language changed. Titles Melon wrote are said again; loaded pages of its own read the language again
+    /// (a tool page decides when: not over unsaved work).
+    func languageChanged(previous: [String: Any]) {
+        for i in tabs.indices where tabs[i].kind != .web || tabs[i].url.isEmpty {
+            tabs[i].title = L10n.retranslated(tabs[i].title, from: previous)
+        }
+        let js = "window.__melonSetLanguage&&window.__melonSetLanguage('\(L10n.language)');true"
+        for t in tabs {
+            guard let host = hosts[t.id] else { continue }
+            host.setPageSpace(t.spaceId)
+            if t.kind == .tool {
+                host.evaluateJS(js) { _ in }
+            } else if t.url.isEmpty {
+                navigate(host, to: Self.startPage)
+            } else if let url = URL(string: t.url), url.scheme == "melon" {
+                navigate(host, to: url)   // Melon's own pages are written by the shell: a reload would keep the old one
+            } else if t.url.hasPrefix("chrome:") {
+                host.reload()
+            }
+        }
+    }
+
     /// The tab's page isn't loaded (a restored tab not opened yet, or a pinned one closed).
     func isAsleep(_ id: UUID) -> Bool { hosts[id] == nil }
 

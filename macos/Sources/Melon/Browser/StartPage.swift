@@ -261,6 +261,7 @@ enum StartPage {
 
     static func dateLine(_ now: Date = Date()) -> String {
         let f = DateFormatter()
+        f.locale = L10n.locale
         f.setLocalizedDateFormatFromTemplate("EEEEMMMMd")
         return f.string(from: now)
     }

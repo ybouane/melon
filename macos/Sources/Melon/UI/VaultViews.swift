@@ -119,7 +119,7 @@ struct RecoveryKeyView: View {
 
     /// The words as text: numbered, one per line, with a reminder of what they are.
     static func text(_ words: [String], date: Date = Date()) -> String {
-        let when = date.formatted(date: .long, time: .omitted)
+        let when = date.formatted(Date.FormatStyle(date: .long, time: .omitted).locale(L10n.locale))
         let list = words.enumerated().map { String(format: "%2d. %@", $0.offset + 1, $0.element) }.joined(separator: "\n")
         return """
         \(t("Melon recovery key ({when})", ["when": when]))

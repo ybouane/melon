@@ -224,7 +224,7 @@ struct FolderBrowser: View {
     private var pathBar: some View {
         HStack(spacing: 6) {
             Button { if let l = listing { load(parent(of: l.path)) } } label: {
-                Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold)).frame(width: 20, height: 20)
+                Image(systemName: "chevron.backward").font(.system(size: 10, weight: .semibold)).frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(DialogTheme.secondary)
@@ -313,7 +313,7 @@ struct FolderBrowser: View {
                                         .foregroundStyle(d.hasPrefix(".") ? DialogTheme.label : accent.opacity(0.9))
                                     Text(d).font(.system(size: 12.5)).foregroundStyle(DialogTheme.text).lineLimit(1).truncationMode(.middle)
                                     Spacer(minLength: 4)
-                                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DialogTheme.label)
+                                    Image(systemName: "chevron.forward").font(.system(size: 9, weight: .semibold)).foregroundStyle(DialogTheme.label)
                                 }
                                 .padding(.horizontal, 9).frame(height: 28).contentShape(Rectangle())
                             }

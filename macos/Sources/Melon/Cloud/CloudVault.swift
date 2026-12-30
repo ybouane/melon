@@ -33,7 +33,7 @@ struct VaultEnvelope: Equatable {
 
 /// A device asking for the account key (`KeyRequest`, §3).
 struct VaultKeyRequest: Equatable, Identifiable {
-    static let unnamed = L10n.t("A new device")
+    static var unnamed: String { L10n.t("A new device") }
 
     var deviceId: String
     /// From its sealed `profile` once opened (§3a), else the plaintext name an older build sent, else `unnamed`.
@@ -799,8 +799,8 @@ final class CloudVault: ObservableObject {
         CloudSync.shared.syncSoon()
     }
 
-    private static let opensNothing = VaultFailure.message(
-        L10n.t("The sync key this Mac received doesn't open your synced data, so it wasn't used. Try again, or use your recovery key."))
+    private static var opensNothing: VaultFailure { VaultFailure.message(
+        L10n.t("The sync key this Mac received doesn't open your synced data, so it wasn't used. Try again, or use your recovery key.")) }
 
     /// `PUT /v1/vault/self`: the keyring sealed to this Mac, signed by it. Returns the stored envelope's hash.
     @discardableResult

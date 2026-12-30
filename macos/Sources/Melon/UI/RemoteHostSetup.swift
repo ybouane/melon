@@ -148,7 +148,7 @@ struct RemoteHostSetup: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 1) {
                             if let extra {
-                                hostRow(index: 0, symbol: "arrow.right.circle", title: L10n.t("Connect to “{extra}”", ["extra": extra]),
+                                hostRow(index: 0, symbol: "arrow.forward.circle", title: L10n.t("Connect to “{extra}”", ["extra": extra]),
                                         detail: L10n.t("A host that isn't in your SSH config"), selected: false) { commitTyped(extra) }
                             }
                             let configs = list.filter { $0.source != "known-hosts" }

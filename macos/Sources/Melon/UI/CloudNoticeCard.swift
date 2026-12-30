@@ -64,7 +64,7 @@ struct CloudNoticeCard: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(cta.label).font(.system(size: 11, weight: .semibold))
-                        Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold))
+                        Image(systemName: "arrow.forward").font(.system(size: 9, weight: .bold))
                     }
                     .foregroundStyle(light ? Color.white : Color.black.opacity(0.85))
                     .padding(.horizontal, 10).frame(height: 24)

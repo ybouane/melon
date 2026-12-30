@@ -115,8 +115,11 @@ enum ImportKind: String, CaseIterable, Identifiable {
         switch self {
         case .tabs: return t("Open Tabs")
         case .spaces: return t("Spaces & Tabs")
-        case .cookies: return "Sign-ins"
-        default: return rawValue.capitalized
+        case .cookies: return t("Sign-ins")
+        case .bookmarks: return t("Bookmarks")
+        case .history: return t("History")
+        case .passwords: return t("Passwords")
+        case .extensions: return t("Extensions")
         }
     }
     var icon: String {

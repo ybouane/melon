@@ -1043,13 +1043,13 @@ struct SidebarView: View {
         // Only the Spaces every tab of the split can go to (a tool stays with the computer it runs on).
         let others = model.spaces.filter { sp in sp.id != members.first?.spaceId && members.allSatisfy { browser.canMove($0.id, toSpace: sp.id) } }
         if others.isEmpty {
-            Button {} label: { Label(L10n.t("Move to"), systemImage: "arrow.right.square") }.disabled(true)
+            Button {} label: { Label(L10n.t("Move to"), systemImage: "arrow.forward.square") }.disabled(true)
         } else {
             Menu {
                 ForEach(others, id: \.id) { sp in
                     Button { browser.moveSplitGroup(gid, toSpace: sp.id, follow: true) } label: { SpaceMenuLabel(name: sp.name, icon: model.shownIcon(sp)) }
                 }
-            } label: { Label(L10n.t("Move to"), systemImage: "arrow.right.square") }
+            } label: { Label(L10n.t("Move to"), systemImage: "arrow.forward.square") }
         }
         Divider()
         Button { browser.archiveSplitGroup(gid) } label: { Label(L10n.t("Archive Item"), systemImage: "archivebox") }

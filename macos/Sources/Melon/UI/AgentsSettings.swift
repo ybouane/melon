@@ -130,7 +130,7 @@ struct AgentsSettingsPane: View {
     }
 
     private func clientRow(_ c: McpClientInfo) -> some View {
-        let used = c.lastUsedAt.map { t("last used ") + RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: $0 / 1000), relativeTo: Date()) } ?? t("not used yet")
+        let used = c.lastUsedAt.map { t("last used ") + Date(timeIntervalSince1970: $0 / 1000).formatted(.relative(presentation: .numeric).locale(L10n.locale)) } ?? t("not used yet")
         return DialogRow(icon: "person.badge.key", title: c.label, detail: "\(McpAccessLevel.title(c.access)) · \(used)") {
             Button(t("Remove")) {
                 Task {
@@ -152,7 +152,9 @@ struct AgentsSettingsPane: View {
                 DialogMenu(title: newAccess.title) {
                     ForEach(McpAccessLevel.allCases) { l in Button(l.title) { newAccess = l } }
                 }
-                Button(t("Add"), action: add).buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
+                .fixedSize()
+                // Never squeezed by the longer words of other languages.
+                Button(t("Add"), action: add).fixedSize().buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
                     .disabled(newLabel.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }

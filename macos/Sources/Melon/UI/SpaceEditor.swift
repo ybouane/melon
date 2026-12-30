@@ -404,7 +404,7 @@ private struct SpaceEditorView: View {
                         section(t("Second color")) { secondColorSection }
                         section(t("Grain"), reset: { bg.noise = SpaceBackground().noise }) { amountSlider($bg.noise, t("Grain")) }
                     } else {
-                        section("See-through", reset: { bg.seeThrough = SpaceBackground().seeThrough }) { amountSlider($bg.seeThrough, "See-through") }
+                        section(t("See-through"), reset: { bg.seeThrough = SpaceBackground().seeThrough }) { amountSlider($bg.seeThrough, t("See-through")) }
                     }
                     section(t("Icon")) { iconPicker }
                     section(t("Location")) { locationCard }.id("folder")
@@ -774,7 +774,7 @@ private struct SpaceEditorView: View {
                     }
                     Spacer(minLength: 6)
                     Button { Motion.with(.easeInOut(duration: 0.18)) { showPicker = true } } label: {
-                        HStack(spacing: 3) { Text(t("Custom")); Image(systemName: "chevron.right").font(.system(size: 9)) }
+                        HStack(spacing: 3) { Text(t("Custom")); Image(systemName: "chevron.forward").font(.system(size: 9)) }
                             .font(.system(size: 11, weight: .medium)).foregroundStyle(DialogTheme.label)
                             .lineLimit(1).fixedSize()
                     }.buttonStyle(.plain).help(t("Pick any colour"))
@@ -782,7 +782,7 @@ private struct SpaceEditorView: View {
             } else {
                 HStack {
                     Button { Motion.with(.easeInOut(duration: 0.18)) { showPicker = false } } label: {
-                        HStack(spacing: 4) { Image(systemName: "chevron.left"); Text(t("Presets")) }
+                        HStack(spacing: 4) { Image(systemName: "chevron.backward"); Text(t("Presets")) }
                             .font(.system(size: 11, weight: .medium)).foregroundStyle(DialogTheme.label)
                     }.buttonStyle(.plain)
                     Spacer()

@@ -112,7 +112,7 @@ struct RemoteAccessPane: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(hex: 0xF5C47D)).padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.t("{device} couldn't open {label}", ["device": r.device, "label": r.label])).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(DialogTheme.text)
-                Text(L10n.t("{relative}: macOS refused {service} — allow it below, or turn on Full Disk Access.", ["relative": Self.sentenceCase(Date(timeIntervalSince1970: r.at).formatted(.relative(presentation: .named))), "service": r.service ? L10n.t("Melon Server (the background service)") : "Melon"]))
+                Text(L10n.t("{relative}: macOS refused {service} — allow it below, or turn on Full Disk Access.", ["relative": Self.sentenceCase(Date(timeIntervalSince1970: r.at).formatted(.relative(presentation: .named).locale(L10n.locale))), "service": r.service ? L10n.t("Melon Server (the background service)") : "Melon"]))
                     .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
