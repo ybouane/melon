@@ -1468,6 +1468,8 @@
  "Include all {count}": "تضمين الكل ({count})",
  "Include camera": "تضمين الكاميرا",
  "Indent using": "المسافة البادئة باستخدام",
+ "Indent with spaces": "الإزاحة بالمسافات",
+ "Indent with tabs": "الإزاحة بعلامات الجدولة",
  "Indentation": "المسافة البادئة",
  "Input": "الإدخال",
  "Input and output tokens": "رموز الإدخال والإخراج المميزة",
@@ -3185,6 +3187,7 @@
  "Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only.": "تتم مزامنة المساحات مع أجهزتك الأخرى بمجرد تسجيل دخولك إلى Melon من الإعدادات ▸ الحساب والمزامنة. شغّل هذا الخيار للإبقاء على هذه المساحة على هذا الكمبيوتر فقط.",
  "Spaces you choose to sync on your computer appear in the drawer. Private browsing is never synced.": "تظهر في الدرج المساحات التي تختار مزامنتها على الكمبيوتر. لا تتم مزامنة التصفّح الخاص أبدًا.",
  "Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.": "تتبعك المساحات والمجلدات وعلامات التبويب المثبّتة والمفتوحة. أغلق علامة تبويب هنا فتُغلق في كل مكان. يعمل دون اتصال ويلحق بالتغييرات عند عودتك.",
+ "Spaces: {size}": "المسافات: {size}",
  "Speech": "الكلام",
  "Split": "تقسيم",
  "Split Down": "تقسيم لأسفل",
@@ -3363,6 +3366,7 @@
  "Tabs on this tablet you haven't opened for 7 days are archived here, so the tab list stays short.": "تُؤرشف هنا علامات التبويب على هذا الجهاز اللوحي التي لم تفتحها منذ 7 أيام، فتبقى قائمة علامات التبويب قصيرة.",
  "Tabs on this tablet you haven't opened for 7 days move here. Tap one to restore it.": "تنتقل إلى هنا علامات التبويب على هذا الجهاز اللوحي التي لم تفتحها منذ 7 أيام. اضغط على إحداها لاستعادتها.",
  "Tabs you leave alone are archived automatically.": "تُؤرشف تلقائيًا علامات التبويب التي تتركها.",
+ "Tabs: {size}": "علامات الجدولة: {size}",
  "Take Back": "استرجاع",
  "Take Photo": "التقاط صورة",
  "Take Screenshot": "التقاط لقطة شاشة",
@@ -4052,6 +4056,7 @@
  "Writing": "الكتابة",
  "Writing Direction": "اتجاه الكتابة",
  "X post": "منشور X",
+ "X-High": "عالٍ جدًا",
  "Yesterday": "أمس",
  "Yesterday {time}": "أمس {time}",
  "Yesterday, {time}": "أمس، {time}",
@@ -4261,6 +4266,7 @@
  "search the web for": "البحث في الويب عن",
  "see the fonts on your device": "رؤية الخطوط على جهازك",
  "seen {value}": "شوهد {value}",
+ "session recovered · new output below": "استُعيدت الجلسة · المخرجات الجديدة أدناه",
  "show notifications": "عرض الإشعارات",
  "side by side": "جنبًا إلى جنب",
  "signed address lease": "عقد عنوان موقّع",
@@ -4332,6 +4338,7 @@
  "{PRIVATE_FOOTNOTE} Downloads are kept.": "{PRIVATE_FOOTNOTE} تبقى التنزيلات محفوظة.",
  "{app} session in {folder}": "جلسة {app} في {folder}",
  "{bad} saved password(s) couldn't be decrypted.": "تعذّر فك تشفير {bad} من كلمات المرور المحفوظة.",
+ "{chars} selected": "المحدد: {chars}",
  "{computerTitle} Is Offline": "{computerTitle} غير متصل",
  "{computerTitle} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.": "لا يسمح {computerTitle} لهذا الهاتف بالدخول إلى {spaceName}. تأكد من تشغيل \"متاح على كل أجهزتي\" لها.",
  "{copied} copied.": "تم نسخ {copied}.",
@@ -4399,6 +4406,14 @@
   "two": "إشارتان مرجعيتان",
   "zero": "لا إشارات مرجعية"
  },
+ "{count} bytes": {
+  "zero": "{count} بايت",
+  "one": "بايت واحد ({count})",
+  "two": "بايتان ({count})",
+  "few": "{count} بايتات",
+  "many": "{count} بايتًا",
+  "other": "{count} بايت"
+ },
  "{count} changed files": {
   "few": "{count} ملفات متغيّرة",
   "many": "{count} ملفًا متغيّرًا",
@@ -4432,6 +4447,14 @@
   "zero": "لا ملفات تعريف ارتباط محمية بواسطة {name} نفسه."
  },
  "{count} cookies couldn't be decrypted ({reason}).": "تعذّر فك تشفير {count} من ملفات تعريف الارتباط ({reason}).",
+ "{count} cursors": {
+  "zero": "{count} مؤشر",
+  "one": "مؤشر واحد ({count})",
+  "two": "مؤشران ({count})",
+  "few": "{count} مؤشرات",
+  "many": "{count} مؤشرًا",
+  "other": "{count} مؤشر"
+ },
  "{count} days ago": {
   "few": "قبل {count} أيام",
   "many": "قبل {count} يومًا",
@@ -4741,6 +4764,7 @@
  "{label} · Not Installed": "{label} · غير مثبّت",
  "{lines} changed lines may be slow to show.": "قد يبطؤ عرض الأسطر المتغيّرة ({lines}).",
  "{lines} in {files}": "{lines} في {files}",
+ "{lines} lines, {chars} selected": "الأسطر: {lines}، المحدد: {chars}",
  "{method} took too long.": "استغرق {method} وقتًا طويلًا.",
  "{method}: HTTP {status}, unparseable body": "‏{method}: ‏HTTP {status}، متن يتعذّر تحليله",
  "{method}: parameters aren't JSON": "‏{method}: المعاملات ليست بصيغة JSON",
@@ -4832,6 +4856,7 @@
  "{value} d ago": "قبل {value} ي",
  "{value} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.": "لا يسمح {value} لهذا الهاتف بالدخول إلى {spaceName}. تأكد من تشغيل \"متاح على كل أجهزتي\" لها.",
  "{value} h ago": "قبل {value} س",
+ "{value} h left": "بقي {value} س",
  "{value} in total": "{value} في المجموع",
  "{value} is offline": "{value} غير متصل",
  "{value} min ago": "قبل {value} د",
@@ -4855,6 +4880,7 @@
  "{value}d ago": "قبل {value} ي",
  "{value}h ago": "قبل {value} س",
  "{value}m ago": "قبل {value} د",
+ "{value}s left": "بقي {value} ث",
  "{value}{value2} stops hosting it": "يتوقف {value}{value2} عن استضافتها",
  "{what} are off for Melon": {
   "few": "{what} متوقفة لـ Melon",

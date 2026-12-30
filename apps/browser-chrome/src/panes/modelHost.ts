@@ -1,4 +1,4 @@
-import { t } from "@melon/i18n";
+import { ltr, t } from "@melon/i18n";
 /**
  * Getting the on-demand model files (speech and text recognition) from the Core: asks it to download them if they aren't
  * there yet and waits, reporting progress. The files are then read from the Core's own `/models/<id>/…` route.
@@ -38,4 +38,4 @@ export async function ensureModel(
   }
 }
 
-export const fmtBytes = (n: number): string => (n >= 1e6 ? `${Math.round(n / 1e5) / 10} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+export const fmtBytes = (n: number): string => ltr(n >= 1e6 ? `${Math.round(n / 1e5) / 10} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);

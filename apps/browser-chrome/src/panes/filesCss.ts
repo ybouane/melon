@@ -84,7 +84,7 @@ export const FILES_CSS = `
 .fx-goto input::placeholder{color:var(--text-faint)}
 .fx-goto__hint{flex:none;color:var(--text-faint);font-size:11.5px;white-space:nowrap}
 .fx-goto.is-bad .fx-goto__hint{color:var(--danger)}
-.fx-search{display:flex;align-items:center;gap:6px;flex:0 1 176px;min-width:96px;height:30px;padding-block: 0 0; padding-inline: 8px 4px;border-radius:8px;background:var(--bg-sunken);box-shadow:inset 0 0 0 .5px var(--border);color:var(--text-faint);transition:box-shadow var(--dur) var(--ease)}
+.fx-search{display:flex;align-items:center;gap:6px;flex:0 1 240px;min-width:96px;height:30px;padding-block: 0 0; padding-inline: 8px 4px;border-radius:8px;background:var(--bg-sunken);box-shadow:inset 0 0 0 .5px var(--border);color:var(--text-faint);transition:box-shadow var(--dur) var(--ease)}
 .fx-search:focus-within{box-shadow:inset 0 0 0 1px var(--accent),0 0 0 3px var(--accent-soft)}
 .fx-search input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:none;background:transparent;color:var(--text);font:12.5px var(--font-ui)}
 .fx-search input::placeholder{color:var(--text-faint)}

@@ -102,11 +102,11 @@ const loadExporter = (): Promise<Exporter> => (exporterModule ??= import("./vide
 
 type Tool = "none" | "pen" | "highlight" | "arrow" | "rect" | "hide";
 const TOOLS: ToolDef<Tool>[] = [
-  { id: "pen", icon: "pen", label: tr("Pen"), key: "P" },
-  { id: "highlight", icon: "highlight", label: tr("Highlighter"), key: "H" },
-  { id: "arrow", icon: "arrow", label: tr("Arrow"), key: "A" },
-  { id: "rect", icon: "rect", label: tr("Rectangle"), key: "R" },
-  { id: "hide", icon: "hide", label: tr("Hide"), key: "B" },
+  { id: "pen", icon: "pen", get label() { return tr("Pen"); }, key: "P" },
+  { id: "highlight", icon: "highlight", get label() { return tr("Highlighter"); }, key: "H" },
+  { id: "arrow", icon: "arrow", get label() { return tr("Arrow"); }, key: "A" },
+  { id: "rect", icon: "rect", get label() { return tr("Rectangle"); }, key: "R" },
+  { id: "hide", icon: "hide", get label() { return tr("Hide"); }, key: "B" },
 ];
 // Encoders choke on huge frames: cap the long side (a Retina window recording + padding can exceed 4K).
 const VIDEO_MAX_LONG = 3840;
@@ -1247,12 +1247,12 @@ function parseCamAt(v: string | null): { x: number; y: number; size: number } | 
 }
 
 const CAM_STYLES: { value: CamStyle; label: string }[] = [
-  { value: "circle-ring", label: tr("Circle with border") },
-  { value: "circle", label: tr("Circle") },
-  { value: "squircle-ring", label: tr("Rounded with border") },
-  { value: "squircle", label: tr("Rounded") },
-  { value: "cutout", label: tr("Cutout (background removed)") },
-  { value: "off", label: tr("Hidden") },
+  { value: "circle-ring", get label() { return tr("Circle with border"); } },
+  { value: "circle", get label() { return tr("Circle"); } },
+  { value: "squircle-ring", get label() { return tr("Rounded with border"); } },
+  { value: "squircle", get label() { return tr("Rounded"); } },
+  { value: "cutout", get label() { return tr("Cutout (background removed)"); } },
+  { value: "off", get label() { return tr("Hidden"); } },
 ];
 const SQUIRCLE_ICON = squircleSvg(4, 4, 24, 24, 24 * SQUIRCLE_RADIUS);
 

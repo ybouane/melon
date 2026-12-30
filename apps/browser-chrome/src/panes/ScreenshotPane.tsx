@@ -65,12 +65,12 @@ interface EditorState {
 }
 
 const TOOLS: ToolDef<Tool>[] = [
-  { id: "crop", icon: "crop", label: tr("Crop"), key: "C" },
-  { id: "pen", icon: "pen", label: tr("Pen"), key: "P" },
-  { id: "highlight", icon: "highlight", label: tr("Highlighter"), key: "H" },
-  { id: "arrow", icon: "arrow", label: tr("Arrow"), key: "A" },
-  { id: "rect", icon: "rect", label: tr("Rectangle"), key: "R" },
-  { id: "hide", icon: "hide", label: tr("Hide"), key: "B" },
+  { id: "crop", icon: "crop", get label() { return tr("Crop"); }, key: "C" },
+  { id: "pen", icon: "pen", get label() { return tr("Pen"); }, key: "P" },
+  { id: "highlight", icon: "highlight", get label() { return tr("Highlighter"); }, key: "H" },
+  { id: "arrow", icon: "arrow", get label() { return tr("Arrow"); }, key: "A" },
+  { id: "rect", icon: "rect", get label() { return tr("Rectangle"); }, key: "R" },
+  { id: "hide", icon: "hide", get label() { return tr("Hide"); }, key: "B" },
 ];
 
 /** Typing in an inspector field must not trigger editor shortcuts. */

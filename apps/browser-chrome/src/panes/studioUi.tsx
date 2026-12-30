@@ -551,10 +551,10 @@ export function PresetSection(props: { style: StudioStyle; onChange: (s: StudioS
 // ── Frame ───────────────────────────────────────────────────────────────────────────────────────────
 
 const SHADOW_OPTS: { value: ShadowLevel; label: string }[] = [
-  { value: "none", label: tr("None") },
-  { value: "soft", label: tr("Soft") },
-  { value: "medium", label: tr("Medium") },
-  { value: "strong", label: tr("Strong") },
+  { value: "none", get label() { return tr("None"); } },
+  { value: "soft", get label() { return tr("Soft"); } },
+  { value: "medium", get label() { return tr("Medium"); } },
+  { value: "strong", get label() { return tr("Strong"); } },
 ];
 
 function RatioGlyph({ ratio }: { ratio: number | null }): ReactNode {

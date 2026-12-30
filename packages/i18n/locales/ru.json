@@ -1438,6 +1438,8 @@
  "Include all {count}": "Включить все ({count})",
  "Include camera": "Включить камеру",
  "Indent using": "Отступы с помощью",
+ "Indent with spaces": "Отступ пробелами",
+ "Indent with tabs": "Отступ табуляцией",
  "Indentation": "Отступы",
  "Input": "Ввод",
  "Input and output tokens": "Входные и выходные токены",
@@ -3137,6 +3139,7 @@
  "Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only.": "Пространства синхронизируются с другими устройствами после входа в Melon в разделе Настройки ▸ Аккаунт и синхронизация. Включите это, чтобы пространство оставалось только на этом компьютере.",
  "Spaces you choose to sync on your computer appear in the drawer. Private browsing is never synced.": "Пространства, которые вы синхронизируете на компьютере, появляются в боковом меню. Приватный просмотр не синхронизируется.",
  "Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.": "Пространства, папки, закрепленные и открытые вкладки следуют за вами. Закрытая здесь вкладка закрывается везде. Работает офлайн и догоняет после подключения.",
+ "Spaces: {size}": "Пробелы: {size}",
  "Speech": "Речь",
  "Split": "Разделить",
  "Split Down": "Разделить вниз",
@@ -3315,6 +3318,7 @@
  "Tabs on this tablet you haven't opened for 7 days are archived here, so the tab list stays short.": "Вкладки на этом планшете, не открывавшиеся 7 дней, архивируются сюда, чтобы список оставался коротким.",
  "Tabs on this tablet you haven't opened for 7 days move here. Tap one to restore it.": "Вкладки на этом планшете, не открывавшиеся 7 дней, перемещаются сюда. Коснитесь, чтобы восстановить.",
  "Tabs you leave alone are archived automatically.": "Вкладки, которые вы не трогаете, архивируются автоматически.",
+ "Tabs: {size}": "Табуляция: {size}",
  "Take Back": "Забрать",
  "Take Photo": "Сделать фото",
  "Take Screenshot": "Сделать снимок экрана",
@@ -3996,6 +4000,7 @@
  "Writing": "Пишет",
  "Writing Direction": "Направление письма",
  "X post": "Пост в X",
+ "X-High": "Очень высокий",
  "Yesterday": "Вчера",
  "Yesterday {time}": "Вчера {time}",
  "Yesterday, {time}": "Вчера, {time}",
@@ -4201,6 +4206,7 @@
  "search the web for": "поиск в интернете:",
  "see the fonts on your device": "видеть шрифты на вашем устройстве",
  "seen {value}": "был в сети {value}",
+ "session recovered · new output below": "сеанс восстановлен · новый вывод ниже",
  "show notifications": "показывать уведомления",
  "side by side": "рядом",
  "signed address lease": "подписанная аренда адреса",
@@ -4272,6 +4278,7 @@
  "{PRIVATE_FOOTNOTE} Downloads are kept.": "{PRIVATE_FOOTNOTE} Скачанные файлы сохраняются.",
  "{app} session in {folder}": "Сеанс {app} в {folder}",
  "{bad} saved password(s) couldn't be decrypted.": "Не удалось расшифровать сохраненные пароли: {bad}.",
+ "{chars} selected": "Выделено: {chars}",
  "{computerTitle} Is Offline": "{computerTitle} не в сети",
  "{computerTitle} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.": "{computerTitle} не пускает этот телефон в {spaceName}. Убедитесь, что для него включено «Доступно на всех моих устройствах».",
  "{copied} copied.": "Скопировано: {copied}.",
@@ -4323,6 +4330,12 @@
   "one": "{count} закладка",
   "other": "{count} закладки"
  },
+ "{count} bytes": {
+  "one": "{count} байт",
+  "few": "{count} байта",
+  "many": "{count} байт",
+  "other": "{count} байта"
+ },
  "{count} changed files": {
   "few": "{count} измененных файла",
   "many": "{count} измененных файлов",
@@ -4348,6 +4361,12 @@
   "other": "{count} файла cookie защищены самим {name}: войдите на эти сайты в Melon заново."
  },
  "{count} cookies couldn't be decrypted ({reason}).": "Не удалось расшифровать файлы cookie: {count} ({reason}).",
+ "{count} cursors": {
+  "one": "{count} курсор",
+  "few": "{count} курсора",
+  "many": "{count} курсоров",
+  "other": "{count} курсора"
+ },
  "{count} days ago": {
   "few": "{count} дня назад",
   "many": "{count} дней назад",
@@ -4595,6 +4614,7 @@
  "{label} · Not Installed": "{label} · не установлен",
  "{lines} changed lines may be slow to show.": "Измененные строки ({lines}) могут отображаться медленно.",
  "{lines} in {files}": "{lines} в {files}",
+ "{lines} lines, {chars} selected": "Строк: {lines}, выделено: {chars}",
  "{method} took too long.": "{method}: выполнялось слишком долго.",
  "{method}: HTTP {status}, unparseable body": "{method}: HTTP {status}, тело ответа не разобрано",
  "{method}: parameters aren't JSON": "{method}: параметры не в формате JSON",
@@ -4686,6 +4706,7 @@
  "{value} d ago": "{value} дн. назад",
  "{value} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.": "{value} не пускает этот телефон в {spaceName}. Убедитесь, что для него включено «Доступно на всех моих устройствах».",
  "{value} h ago": "{value} ч назад",
+ "{value} h left": "Осталось {value} ч",
  "{value} in total": "Всего {value}",
  "{value} is offline": "{value} не в сети",
  "{value} min ago": "{value} мин назад",
@@ -4709,6 +4730,7 @@
  "{value}d ago": "{value} дн. назад",
  "{value}h ago": "{value} ч назад",
  "{value}m ago": "{value} мин назад",
+ "{value}s left": "Осталось {value} с",
  "{value}{value2} stops hosting it": "{value}{value2} перестанет его размещать",
  "{what} are off for Melon": {
   "few": "Доступ к «{what}» для Melon отключен",

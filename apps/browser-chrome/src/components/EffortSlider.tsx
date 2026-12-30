@@ -7,7 +7,8 @@ import { t as tr } from "@melon/i18n";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export const EFFORTS: Effort[] = ["low", "medium", "high", "max"];
-const LABEL: Record<Effort, string> = { low: tr("Low"), medium: tr("Medium"), high: tr("High"), xhigh: "X-High", max: tr("Max"), ultra: tr("Ultra") };
+const LABEL: Record<Effort, string> = { low: tr("Low"), medium: tr("Medium"), high: tr("High"), xhigh: tr("X-High"), max: tr("Max"), ultra: tr("Ultra") };
+export const effortLabel = (e: Effort): string => LABEL[e];
 export const isEffort = (v: string): v is Effort => v in LABEL;
 
 export function EffortSlider({

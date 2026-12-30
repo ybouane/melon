@@ -202,7 +202,7 @@ export function EditorStatus(p: EditorStatusProps): ReactNode {
         <Popover anchor={menu.anchor} align="end" label={t("Indentation")} onClose={close}>
           <div className="mln-pop__label">{t("Indent using")}</div>
           <PopItem
-            label={t("Spaces")}
+            label={t("Indent with spaces")}
             checked={p.insertSpaces}
             onSelect={() => {
               p.onIndent(true);
@@ -210,7 +210,7 @@ export function EditorStatus(p: EditorStatusProps): ReactNode {
             }}
           />
           <PopItem
-            label={t("Tabs")}
+            label={t("Indent with tabs")}
             checked={!p.insertSpaces}
             onSelect={() => {
               p.onIndent(false);

@@ -1,6 +1,6 @@
 /** Pure logic behind the Editor tool: colour conversion for the Monaco theme, breadcrumbs, labels, error sorting. */
 import { crumbsFor, toSpacePath, type Crumb } from "./filesModel.js";
-import { t } from "@melon/i18n";
+import { t, tn } from "@melon/i18n";
 
 // ── Colours ──────────────────────────────────────────────────────────────────────────────────────────
 export interface Rgba {
@@ -66,15 +66,16 @@ export function selectionSummary(selections: { chars: number; lines: number }[])
   if (selections.length === 0) return "";
   const chars = selections.reduce((n, s) => n + s.chars, 0);
   if (selections.length > 1) {
-    return chars > 0 ? `${selections.length} cursors, ${chars} selected` : `${selections.length} cursors`;
+    const cursors = tn(selections.length, "{count} cursor", "{count} cursors");
+    return chars > 0 ? `${cursors}, ${t("{chars} selected", { chars })}` : cursors;
   }
   const [only] = selections;
   if (!only || only.chars === 0) return "";
-  return only.lines > 1 ? `${only.lines} lines, ${only.chars} selected` : `${only.chars} selected`;
+  return only.lines > 1 ? t("{lines} lines, {chars} selected", { lines: only.lines, chars: only.chars }) : t("{chars} selected", { chars: only.chars });
 }
 
 export function indentLabel(insertSpaces: boolean, size: number): string {
-  return `${insertSpaces ? "Spaces" : "Tabs"}: ${size}`;
+  return insertSpaces ? t("Spaces: {size}", { size }) : t("Tabs: {size}", { size });
 }
 
 const LANGUAGE_LABELS: Record<string, string> = {

@@ -1393,6 +1393,8 @@
  "Include all {count}": "{count}件すべてを含める",
  "Include camera": "カメラを含める",
  "Indent using": "インデントに使う文字",
+ "Indent with spaces": "スペースでインデント",
+ "Indent with tabs": "タブでインデント",
  "Indentation": "インデント",
  "Input": "入力",
  "Input and output tokens": "入力と出力のトークン",
@@ -3065,6 +3067,7 @@
  "Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only.": "「設定」▸「アカウントと同期」でMelonにサインインすると、スペースはほかのデバイスに同期されます。このスペースをこのコンピュータだけに残すには、オンにしてください。",
  "Spaces you choose to sync on your computer appear in the drawer. Private browsing is never synced.": "コンピュータで同期するように選んだスペースがドロワーに表示されます。プライベートブラウズは同期されません。",
  "Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.": "スペース、フォルダ、ピン留めタブ、開いているタブがどのデバイスでも使えます。ここでタブを閉じると、すべてのデバイスで閉じます。オフラインでも使え、戻ると追いつきます。",
+ "Spaces: {size}": "スペース: {size}",
  "Speech": "音声",
  "Split": "分割",
  "Split Down": "下に分割",
@@ -3243,6 +3246,7 @@
  "Tabs on this tablet you haven't opened for 7 days are archived here, so the tab list stays short.": "このタブレットで7日間開いていないタブはここにアーカイブされ、タブの一覧が短く保たれます。",
  "Tabs on this tablet you haven't opened for 7 days move here. Tap one to restore it.": "このタブレットで7日間開いていないタブはここに移動します。タップすると復元できます。",
  "Tabs you leave alone are archived automatically.": "放置したタブは自動的にアーカイブされます。",
+ "Tabs: {size}": "タブ幅: {size}",
  "Take Back": "取り戻す",
  "Take Photo": "写真を撮る",
  "Take Screenshot": "スクリーンショットを撮る",
@@ -3912,6 +3916,7 @@
  "Writing": "執筆",
  "Writing Direction": "書字方向",
  "X post": "Xの投稿",
+ "X-High": "最高",
  "Yesterday": "昨日",
  "Yesterday {time}": "昨日 {time}",
  "Yesterday, {time}": "昨日 {time}",
@@ -4111,6 +4116,7 @@
  "search the web for": "ウェブで次を検索:",
  "see the fonts on your device": "デバイス上のフォントの表示",
  "seen {value}": "確認 {value}",
+ "session recovered · new output below": "セッションを復元しました · 新しい出力は下に表示されます",
  "show notifications": "通知の表示",
  "side by side": "横に並べる",
  "signed address lease": "署名付きアドレスリース",
@@ -4182,6 +4188,7 @@
  "{PRIVATE_FOOTNOTE} Downloads are kept.": "{PRIVATE_FOOTNOTE}ダウンロードは保持されます。",
  "{app} session in {folder}": "{folder}の{app}セッション",
  "{bad} saved password(s) couldn't be decrypted.": "保存されたパスワード{bad}件を復号できませんでした。",
+ "{chars} selected": "{chars}文字を選択",
  "{computerTitle} Is Offline": "{computerTitle}はオフラインです",
  "{computerTitle} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.": "{computerTitle}がこのスマートフォンの{spaceName}へのアクセスを許可していません。「すべてのデバイスで利用可能」がオンになっているか確認してください。",
  "{copied} copied.": "{copied}をコピーしました。",
@@ -4209,6 +4216,9 @@
  "{count} bookmarks": {
   "other": "{count}件のブックマーク"
  },
+ "{count} bytes": {
+  "other": "{count}バイト"
+ },
  "{count} changed files": {
   "other": "{count}件の変更されたファイル"
  },
@@ -4222,6 +4232,9 @@
   "other": "{count}件のCookieは{name}自体に保護されています。Melonでそれらのサイトにもう一度サインインしてください。"
  },
  "{count} cookies couldn't be decrypted ({reason}).": "{count}件のCookieを復号できませんでした({reason})。",
+ "{count} cursors": {
+  "other": "カーソル{count}個"
+ },
  "{count} days ago": {
   "other": "{count}日前"
  },
@@ -4376,6 +4389,7 @@
  "{label} · Not Installed": "{label} · 未インストール",
  "{lines} changed lines may be slow to show.": "変更行が{lines}行あるため、表示に時間がかかることがあります。",
  "{lines} in {files}": "{files}内の{lines}",
+ "{lines} lines, {chars} selected": "{lines}行、{chars}文字を選択",
  "{method} took too long.": "{method}に時間がかかりすぎました。",
  "{method}: HTTP {status}, unparseable body": "{method}: HTTP {status}、本文を解析できません",
  "{method}: parameters aren't JSON": "{method}: パラメータがJSONではありません",
@@ -4467,6 +4481,7 @@
  "{value} d ago": "{value}日前",
  "{value} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.": "{value}がこのスマートフォンの{spaceName}へのアクセスを許可していません。「すべてのデバイスで利用可能」がオンになっているか確認してください。",
  "{value} h ago": "{value}時間前",
+ "{value} h left": "残り{value}時間",
  "{value} in total": "合計{value}",
  "{value} is offline": "{value}はオフラインです",
  "{value} min ago": "{value}分前",
@@ -4490,6 +4505,7 @@
  "{value}d ago": "{value}日前",
  "{value}h ago": "{value}時間前",
  "{value}m ago": "{value}分前",
+ "{value}s left": "残り{value}秒",
  "{value}{value2} stops hosting it": "{value}{value2}はホストを停止します",
  "{what} are off for Melon": {
   "other": "Melonの{what}はオフです"

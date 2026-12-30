@@ -893,6 +893,8 @@
  "Include all {count}",
  "Include camera",
  "Indent using",
+ "Indent with spaces",
+ "Indent with tabs",
  "Indentation",
  "Input",
  "Input and output tokens",
@@ -1956,6 +1958,7 @@
  "Spaces on the same profile share cookies, logins, history & extensions.",
  "Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only.",
  "Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.",
+ "Spaces: {size}",
  "Split",
  "Split Down",
  "Split Left",
@@ -2063,6 +2066,7 @@
  "Tabs",
  "Tabs and Spaces",
  "Tabs you leave alone are archived automatically.",
+ "Tabs: {size}",
  "Take Screenshot",
  "Take Screenshot…",
  "Take back",
@@ -2423,6 +2427,7 @@
  "Writes what is said, on this Mac",
  "Writing",
  "X post",
+ "X-High",
  "Yesterday",
  "Yesterday {time}",
  "Yesterday, {time}",
@@ -2530,6 +2535,7 @@
  "search the web for",
  "see the fonts on your device",
  "seen {value}",
+ "session recovered · new output below",
  "signed address lease",
  "start a subagent for",
  "start an immersive session",
@@ -2565,6 +2571,7 @@
  "{Math} KB snapshot of Melon's memory. It can hold fragments of what was open, so it is only sent if you turn this on",
  "{PRIVATE_FOOTNOTE} Downloads are kept.",
  "{app} session in {folder}",
+ "{chars} selected",
  {
   "one": "{count} Space",
   "other": "{count} Spaces"
@@ -2572,6 +2579,10 @@
  {
   "one": "{count} Space only",
   "other": "{count} Spaces only"
+ },
+ {
+  "one": "{count} byte",
+  "other": "{count} bytes"
  },
  {
   "one": "{count} changed file",
@@ -2586,6 +2597,10 @@
   "other": "{count} cookies are protected by {name} itself: sign in to those sites again in Melon."
  },
  "{count} cookies couldn't be decrypted ({reason}).",
+ {
+  "one": "{count} cursor",
+  "other": "{count} cursors"
+ },
  {
   "one": "{count} file",
   "other": "{count} files"
@@ -2671,6 +2686,7 @@
  "{label} wants to manage Melon's agents",
  "{lines} changed lines may be slow to show.",
  "{lines} in {files}",
+ "{lines} lines, {chars} selected",
  "{m} min ago",
  "{name} (this device)",
  "{name} could not be opened.",
@@ -2714,6 +2730,7 @@
  "{value} Bookmarks",
  "{value} d ago",
  "{value} h ago",
+ "{value} h left",
  "{value} in total",
  "{value} min ago",
  "{value} min left",
@@ -2728,6 +2745,7 @@
  "{value}d ago",
  "{value}h ago",
  "{value}m ago",
+ "{value}s left",
  "{value}{value2} stops hosting it",
  "{what} in use",
  "~ (your home folder on the server)",

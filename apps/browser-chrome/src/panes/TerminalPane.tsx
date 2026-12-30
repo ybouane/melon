@@ -488,7 +488,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           if (firstConnect && created.scrollback) {
             replay(created.scrollback);
             // Visually separate the recovered buffer from the live session that resumes below.
-            term.writeln("\r\n\x1b[90m──────── session recovered · new output below ────────\x1b[0m");
+            term.writeln(`\r\n\x1b[90m──────── ${tr("session recovered · new output below")} ────────\x1b[0m`);
             restored = true;
             markLive();
           }

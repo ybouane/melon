@@ -42,6 +42,9 @@ export const isRightToLeft = (language: Language): boolean => language === "ar";
 let current: Language = "en";
 let catalog: Catalog = {};
 
+/** A size, a shortcut or the like that reads left to right inside right-to-left text ("39 B", never "B 39"). */
+export const ltr = (text: string): string => (isRightToLeft(current) ? `\u2066${text}\u2069` : text);
+
 export function setLanguage(language: Language, translations: Catalog = {}): void {
   current = language;
   catalog = translations;

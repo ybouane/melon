@@ -3,7 +3,7 @@ import { forwardRef, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
 import { FILE_MANAGER, onLinux } from "./os";
-import { t as tr } from "@melon/i18n";
+import { ltr, t as tr, tn } from "@melon/i18n";
 
 type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" | "thumbnail" | "drag" | "share" | "keep";
 
@@ -58,15 +58,18 @@ export function downloadMenu(d: DownloadState, act: (id: string, action: Action)
 
 /** Sizes as macOS writes them (ByteCountFormatter, file style): "1 byte", "12 KB", "201.3 MB", "1.07 GB". */
 export function bytes(n: number): string {
-  if (n < 0) return "";
-  if (n < 1000) return `${n} ${n === 1 ? "byte" : "bytes"}`;
+  return n < 0 ? "" : ltr(sized(n));
+}
+
+function sized(n: number): string {
+  if (n < 1000) return tn(n, "{count} byte", "{count} bytes");
   if (n < 1e6) return `${Math.round(n / 1e3)} KB`;
   if (n < 1e9) return `${(n / 1e6).toFixed(1)} MB`;
   return `${(n / 1e9).toFixed(2)} GB`;
 }
 
 const left = (seconds: number) =>
-  seconds < 60 ? `${Math.max(1, Math.round(seconds))}s left` : seconds < 3600 ? tr("{value} min left", { value: Math.round(seconds / 60) }) : `${Math.round(seconds / 3600)} h left`;
+  seconds < 60 ? tr("{value}s left", { value: Math.max(1, Math.round(seconds)) }) : seconds < 3600 ? tr("{value} min left", { value: Math.round(seconds / 60) }) : tr("{value} h left", { value: Math.round(seconds / 3600) });
 
 const host = (url: string) => {
   try {

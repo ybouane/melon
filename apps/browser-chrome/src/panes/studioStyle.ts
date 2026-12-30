@@ -73,19 +73,19 @@ export interface AspectPreset {
 }
 
 export const ASPECTS: AspectPreset[] = [
-  { id: "auto", label: t("Auto"), group: "ratio", ratio: null },
+  { id: "auto", get label() { return t("Auto"); }, group: "ratio", ratio: null },
   { id: "16:9", label: "16:9", group: "ratio", ratio: 16 / 9 },
   { id: "4:3", label: "4:3", group: "ratio", ratio: 4 / 3 },
   { id: "1:1", label: "1:1", group: "ratio", ratio: 1 },
   { id: "4:5", label: "4:5", group: "ratio", ratio: 4 / 5 },
   { id: "3:4", label: "3:4", group: "ratio", ratio: 3 / 4 },
   { id: "9:16", label: "9:16", group: "ratio", ratio: 9 / 16 },
-  { id: "x", label: t("X post"), hint: "1600 × 900", group: "social", ratio: 16 / 9, exact: [1600, 900] },
-  { id: "ig-portrait", label: t("Instagram"), hint: "1080 × 1350", group: "social", ratio: 4 / 5, exact: [1080, 1350] },
-  { id: "ig-square", label: t("Square post"), hint: "1080 × 1080", group: "social", ratio: 1, exact: [1080, 1080] },
-  { id: "story", label: t("Story / Reel"), hint: "1080 × 1920", group: "social", ratio: 9 / 16, exact: [1080, 1920] },
-  { id: "linkedin", label: t("LinkedIn"), hint: "1200 × 627", group: "social", ratio: 1200 / 627, exact: [1200, 627] },
-  { id: "youtube", label: t("YouTube"), hint: "1280 × 720", group: "social", ratio: 16 / 9, exact: [1280, 720] },
+  { id: "x", get label() { return t("X post"); }, hint: "1600 × 900", group: "social", ratio: 16 / 9, exact: [1600, 900] },
+  { id: "ig-portrait", get label() { return t("Instagram"); }, hint: "1080 × 1350", group: "social", ratio: 4 / 5, exact: [1080, 1350] },
+  { id: "ig-square", get label() { return t("Square post"); }, hint: "1080 × 1080", group: "social", ratio: 1, exact: [1080, 1080] },
+  { id: "story", get label() { return t("Story / Reel"); }, hint: "1080 × 1920", group: "social", ratio: 9 / 16, exact: [1080, 1920] },
+  { id: "linkedin", get label() { return t("LinkedIn"); }, hint: "1200 × 627", group: "social", ratio: 1200 / 627, exact: [1200, 627] },
+  { id: "youtube", get label() { return t("YouTube"); }, hint: "1280 × 720", group: "social", ratio: 16 / 9, exact: [1280, 720] },
 ];
 
 export function aspectById(id: string): AspectPreset {

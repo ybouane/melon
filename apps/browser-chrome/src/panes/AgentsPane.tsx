@@ -17,7 +17,7 @@ import type { AgentDefaults, AgentEvent, AgentRun, AgentRunId, AgentState, Model
 import { paneParams } from "./util.js";
 import { keys } from "./keyHints.js";
 import { openTerminalRunning, toolURL } from "../toolUrl.js";
-import { EffortSlider, isEffort, type Effort } from "../components/EffortSlider.js";
+import { EffortSlider, effortLabel, isEffort, type Effort } from "../components/EffortSlider.js";
 import { fileIconName, LineIcon } from "./gitIcons.js";
 import { FolderChoice, folderChoiceCss } from "./agents/folderChoice.js";
 import { FileDiffPanel, type DiffData, type DiffView } from "./gitDiffView.js";
@@ -2211,7 +2211,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           >
             {noModelsYet ? <Spinner size={11} /> : activePlatform && <PlatformLogo id={activePlatform.id} size={13} />}
             <span className="ag-chip__strong">{noModelsYet ? tr("Loading models…") : modelShort}</span>
-            <span className="ag-chip__dim">{shownEffort[0]!.toUpperCase() + shownEffort.slice(1)}</span>
+            <span className="ag-chip__dim">{effortLabel(shownEffort)}</span>
             <LineIcon name="down" size={11} />
           </button>
           {menuOpen === "model" && (

@@ -1393,6 +1393,8 @@
  "Include all {count}": "包含全部 {count} 项",
  "Include camera": "包含相机画面",
  "Indent using": "缩进方式",
+ "Indent with spaces": "使用空格缩进",
+ "Indent with tabs": "使用制表符缩进",
  "Indentation": "缩进",
  "Input": "输入",
  "Input and output tokens": "输入和输出令牌",
@@ -3065,6 +3067,7 @@
  "Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only.": "在“设置”▸“账户与同步”中登录 Melon 后，空间会同步到你的其他设备。开启此项可让此空间仅保留在此电脑上。",
  "Spaces you choose to sync on your computer appear in the drawer. Private browsing is never synced.": "你在电脑上选择同步的空间会显示在抽屉中。无痕浏览绝不会同步。",
  "Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.": "空间、文件夹、固定和打开的标签页随你走。在此关闭标签页，它会在所有设备上关闭。支持离线使用，恢复连接后自动补齐。",
+ "Spaces: {size}": "空格：{size}",
  "Speech": "语音",
  "Split": "分屏",
  "Split Down": "向下分屏",
@@ -3243,6 +3246,7 @@
  "Tabs on this tablet you haven't opened for 7 days are archived here, so the tab list stays short.": "此平板电脑上 7 天未打开的标签页会归档到这里，让标签页列表保持简短。",
  "Tabs on this tablet you haven't opened for 7 days move here. Tap one to restore it.": "此平板电脑上 7 天未打开的标签页会移到这里。轻点即可恢复。",
  "Tabs you leave alone are archived automatically.": "长时间未使用的标签页会自动归档。",
+ "Tabs: {size}": "制表符：{size}",
  "Take Back": "收回",
  "Take Photo": "拍照",
  "Take Screenshot": "截屏",
@@ -3912,6 +3916,7 @@
  "Writing": "书写",
  "Writing Direction": "书写方向",
  "X post": "X 帖子",
+ "X-High": "极高",
  "Yesterday": "昨天",
  "Yesterday {time}": "昨天 {time}",
  "Yesterday, {time}": "昨天 {time}",
@@ -4111,6 +4116,7 @@
  "search the web for": "在网络上搜索",
  "see the fonts on your device": "查看你设备上的字体",
  "seen {value}": "{value}见到过",
+ "session recovered · new output below": "会话已恢复 · 新输出见下方",
  "show notifications": "显示通知",
  "side by side": "并排",
  "signed address lease": "已签名的地址租约",
@@ -4182,6 +4188,7 @@
  "{PRIVATE_FOOTNOTE} Downloads are kept.": "{PRIVATE_FOOTNOTE}下载内容会保留。",
  "{app} session in {folder}": "{folder} 中的 {app} 会话",
  "{bad} saved password(s) couldn't be decrypted.": "{bad} 个已存储的密码无法解密。",
+ "{chars} selected": "已选择 {chars} 个字符",
  "{computerTitle} Is Offline": "{computerTitle} 已离线",
  "{computerTitle} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.": "{computerTitle} 不允许此手机访问 {spaceName}。请确认该空间已开启“在我的所有设备上可用”。",
  "{copied} copied.": "已拷贝 {copied}。",
@@ -4209,6 +4216,9 @@
  "{count} bookmarks": {
   "other": "{count} 个书签"
  },
+ "{count} bytes": {
+  "other": "{count} 字节"
+ },
  "{count} changed files": {
   "other": "{count} 个已更改的文件"
  },
@@ -4222,6 +4232,9 @@
   "other": "{count} 个 Cookie 受 {name} 自身保护：请在 Melon 中重新登录这些网站。"
  },
  "{count} cookies couldn't be decrypted ({reason}).": "{count} 个 Cookie 无法解密（{reason}）。",
+ "{count} cursors": {
+  "other": "{count} 个光标"
+ },
  "{count} days ago": {
   "other": "{count} 天前"
  },
@@ -4376,6 +4389,7 @@
  "{label} · Not Installed": "{label} · 未安装",
  "{lines} changed lines may be slow to show.": "{lines} 行改动可能显示较慢。",
  "{lines} in {files}": "{files}中的 {lines}",
+ "{lines} lines, {chars} selected": "{lines} 行，已选择 {chars} 个字符",
  "{method} took too long.": "{method} 耗时过长。",
  "{method}: HTTP {status}, unparseable body": "{method}：HTTP {status}，无法解析响应正文",
  "{method}: parameters aren't JSON": "{method}：参数不是 JSON",
@@ -4467,6 +4481,7 @@
  "{value} d ago": "{value} 天前",
  "{value} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.": "{value} 不允许此手机访问 {spaceName}。请确认该空间已开启“在我的所有设备上可用”。",
  "{value} h ago": "{value} 小时前",
+ "{value} h left": "剩余 {value} 小时",
  "{value} in total": "共 {value}",
  "{value} is offline": "{value} 已离线",
  "{value} min ago": "{value} 分钟前",
@@ -4490,6 +4505,7 @@
  "{value}d ago": "{value} 天前",
  "{value}h ago": "{value} 小时前",
  "{value}m ago": "{value} 分钟前",
+ "{value}s left": "剩余 {value} 秒",
  "{value}{value2} stops hosting it": "{value}{value2}停止托管它",
  "{what} are off for Melon": {
   "other": "Melon 的{what}已关闭"

@@ -11,12 +11,15 @@ installImageMenu();
 
 // A `?tool=…` document is a native tool tab → render JUST that pane (the Swift shell draws the chrome);
 // otherwise render the full dev-host composition (sidebar + content + rail).
-const root = isSinglePane() ? <SinglePane /> : <App />;
-
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <ClientProvider>
-      <AppProvider>{root}</AppProvider>
-    </ClientProvider>
-  </StrictMode>,
-);
+const app = createRoot(document.getElementById("root")!);
+// Built anew each time, so that drawing again in another language reaches every component.
+const render = () =>
+  app.render(
+    <StrictMode>
+      <ClientProvider>
+        <AppProvider>{isSinglePane() ? <SinglePane /> : <App />}</AppProvider>
+      </ClientProvider>
+    </StrictMode>,
+  );
+render();
+window.addEventListener("melon:language", render);

@@ -20,11 +20,15 @@ export async function startLanguage(choice: string | null | undefined): Promise<
 
 /**
  * Loads the page again in another language, once nothing would be lost: an editor with unsaved changes waits for the
- * save, and a screenshot or recording studio keeps its language until it is closed.
+ * save. A screenshot or recording studio holds work that a load would drop, so it is drawn again where it is.
  */
 export function reloadForLanguage(code: string): void {
   clearTimeout(waiting);
-  if (code === language() || /^(screenshot|videostudio)$/.test(currentTool() ?? "")) return;
+  if (code === language()) return;
+  if (/^(screenshot|videostudio)$/.test(currentTool() ?? "")) {
+    void startLanguage(code).then(() => window.dispatchEvent(new Event("melon:language")));
+    return;
+  }
   if ((window as unknown as { __melonDirty?: boolean }).__melonDirty) waiting = setTimeout(() => reloadForLanguage(code), 1000);
   else window.location.reload();
 }

@@ -250,6 +250,9 @@
 }
 [dir="rtl"] input[type="url"] { direction: ltr; text-align: right; }
 [dir="rtl"] :is(.fx-path, .git-path, .ed-crumbbar) { direction: ltr; }
+/* A file's name reads by its own letters (".env" keeps its dot in front) and still sits beside its icon. */
+[dir="rtl"] :is(.fx-name, .fx-tile-name, .fx-suggest__name, .ed-suggest__name, .fx-hitfile__name, .ag-files__name, .ag-attach__name) { unicode-bidi: plaintext; text-align: right; }
+[dir="rtl"] .fx-tile-name { text-align: center; }
 /* What people and agents wrote runs the way it is written. */
 [dir="rtl"] :is(textarea, input[type="text"], .ag-md p, .ag-md li, .ProseMirror p, .ProseMirror li) { unicode-bidi: plaintext; }
 /* Arrows that point along the reading direction (`scale` is applied after an element's own `transform`). */

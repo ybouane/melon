@@ -34,10 +34,10 @@ export const STUDIO_FONTS: StudioFont[] = [
 ];
 
 export const FONT_GROUPS: { id: FontGroup; label: string }[] = [
-  { id: "sans", label: t("Sans") },
-  { id: "serif", label: t("Serif") },
-  { id: "mono", label: t("Mono") },
-  { id: "display", label: t("Display") },
+  { id: "sans", get label() { return t("Sans"); } },
+  { id: "serif", get label() { return t("Serif"); } },
+  { id: "mono", get label() { return t("Mono"); } },
+  { id: "display", get label() { return t("Display"); } },
 ];
 
 const FALLBACK: StudioFont = STUDIO_FONTS[0]!;

@@ -4,7 +4,7 @@
  */
 import type { FsEntry, GitFileState, SpaceId } from "@melon/types";
 import type { MelonClient } from "@melon/client";
-import { locale, t as tr } from "@melon/i18n";
+import { locale, ltr, t as tr } from "@melon/i18n";
 
 // ── Paths ────────────────────────────────────────────────────────────────────────────────────────────
 // Space-relative inside the Space's folder ("." is the folder itself); absolute ("/…") or home ("~/…") outside it.
@@ -399,12 +399,14 @@ export function kindLabel(e: { name: string; kind: string }): string {
 
 // ── Display ──────────────────────────────────────────────────────────────────────────────────────────
 export function formatBytes(n?: number): string {
-  if (n == null) return "";
+  return n == null ? "" : ltr(bytes(n));
+}
+const bytes = (n: number): string => {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
   if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(1)} MB`;
   return `${(n / 1024 ** 3).toFixed(1)} GB`;
-}
+};
 
 export function formatModified(ms: number | undefined, now: number = Date.now()): string {
   if (ms == null || !Number.isFinite(ms)) return "";

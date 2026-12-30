@@ -1408,6 +1408,8 @@
  "Include all {count}": "Alle {count} einbeziehen",
  "Include camera": "Kamera einbeziehen",
  "Indent using": "Einrücken mit",
+ "Indent with spaces": "Mit Leerzeichen einrücken",
+ "Indent with tabs": "Mit Tabulatoren einrücken",
  "Indentation": "Einrückung",
  "Input": "Eingabe",
  "Input and output tokens": "Eingabe- und Ausgabe-Tokens",
@@ -3089,6 +3091,7 @@
  "Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only.": "Spaces werden mit deinen anderen Geräten synchronisiert, sobald du dich unter Einstellungen ▸ Account & Synchronisierung bei Melon anmeldest. Aktiviere dies, um diesen Space nur auf diesem Computer zu behalten.",
  "Spaces you choose to sync on your computer appear in the drawer. Private browsing is never synced.": "Spaces, die du auf deinem Computer zur Synchronisierung auswählst, erscheinen in der Schublade. Privates Surfen wird nie synchronisiert.",
  "Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.": "Spaces, Ordner, angeheftete und offene Tabs folgen dir. Schließt du hier einen Tab, wird er überall geschlossen. Funktioniert offline und holt auf, sobald du zurück bist.",
+ "Spaces: {size}": "Leerzeichen: {size}",
  "Speech": "Sprachausgabe",
  "Split": "Split",
  "Split Down": "Nach unten teilen",
@@ -3267,6 +3270,7 @@
  "Tabs on this tablet you haven't opened for 7 days are archived here, so the tab list stays short.": "Tabs auf diesem Tablet, die du 7 Tage lang nicht geöffnet hast, werden hier archiviert, damit die Tab-Liste kurz bleibt.",
  "Tabs on this tablet you haven't opened for 7 days move here. Tap one to restore it.": "Tabs auf diesem Tablet, die du 7 Tage lang nicht geöffnet hast, landen hier. Tippe auf einen, um ihn wiederherzustellen.",
  "Tabs you leave alone are archived automatically.": "Tabs, die du nicht benutzt, werden automatisch archiviert.",
+ "Tabs: {size}": "Tabulatoren: {size}",
  "Take Back": "Zurücknehmen",
  "Take Photo": "Foto aufnehmen",
  "Take Screenshot": "Bildschirmfoto aufnehmen",
@@ -3940,6 +3944,7 @@
  "Writing": "Schreiben",
  "Writing Direction": "Schreibrichtung",
  "X post": "X-Beitrag",
+ "X-High": "Sehr hoch",
  "Yesterday": "Gestern",
  "Yesterday {time}": "Gestern {time}",
  "Yesterday, {time}": "Gestern, {time}",
@@ -4141,6 +4146,7 @@
  "search the web for": "im Web suchen nach",
  "see the fonts on your device": "die Schriften auf deinem Gerät sehen",
  "seen {value}": "gesehen {value}",
+ "session recovered · new output below": "Sitzung wiederhergestellt · neue Ausgabe unten",
  "show notifications": "Mitteilungen anzeigen",
  "side by side": "nebeneinander",
  "signed address lease": "signierte Adresszusage",
@@ -4212,6 +4218,7 @@
  "{PRIVATE_FOOTNOTE} Downloads are kept.": "{PRIVATE_FOOTNOTE} Downloads bleiben erhalten.",
  "{app} session in {folder}": "{app}-Sitzung in {folder}",
  "{bad} saved password(s) couldn't be decrypted.": "{bad} gespeicherte(s) Passwort/Passwörter konnte(n) nicht entschlüsselt werden.",
+ "{chars} selected": "{chars} ausgewählt",
  "{computerTitle} Is Offline": "{computerTitle} ist offline",
  "{computerTitle} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.": "{computerTitle} lässt dieses Telefon nicht auf {spaceName} zugreifen. Prüfe, ob „Auf allen meinen Geräten verfügbar“ dafür aktiviert ist.",
  "{copied} copied.": "{copied} kopiert.",
@@ -4247,6 +4254,10 @@
   "one": "{count} Lesezeichen",
   "other": "{count} Lesezeichen"
  },
+ "{count} bytes": {
+  "one": "{count} Byte",
+  "other": "{count} Bytes"
+ },
  "{count} changed files": {
   "one": "{count} geänderte Datei",
   "other": "{count} geänderte Dateien"
@@ -4264,6 +4275,10 @@
   "other": "{count} Cookies werden von {name} selbst geschützt: Melde dich in Melon erneut bei diesen Websites an."
  },
  "{count} cookies couldn't be decrypted ({reason}).": "{count} Cookies konnten nicht entschlüsselt werden ({reason}).",
+ "{count} cursors": {
+  "one": "{count} Cursor",
+  "other": "{count} Cursor"
+ },
  "{count} days ago": {
   "one": "vor {count} Tag",
   "other": "vor {count} Tagen"
@@ -4449,6 +4464,7 @@
  "{label} · Not Installed": "{label} · Nicht installiert",
  "{lines} changed lines may be slow to show.": "{lines} geänderte Zeilen werden eventuell langsam angezeigt.",
  "{lines} in {files}": "{lines} in {files}",
+ "{lines} lines, {chars} selected": "{lines} Zeilen, {chars} ausgewählt",
  "{method} took too long.": "{method} hat zu lange gedauert.",
  "{method}: HTTP {status}, unparseable body": "{method}: HTTP {status}, nicht lesbarer Inhalt",
  "{method}: parameters aren't JSON": "{method}: Parameter sind kein JSON",
@@ -4540,6 +4556,7 @@
  "{value} d ago": "vor {value} T.",
  "{value} doesn't let this phone into {spaceName}. Check that “Available on all my devices” is on for it.": "{value} lässt dieses Telefon nicht auf {spaceName} zugreifen. Prüfe, ob „Auf allen meinen Geräten verfügbar“ dafür aktiviert ist.",
  "{value} h ago": "vor {value} Std.",
+ "{value} h left": "Noch {value} h",
  "{value} in total": "{value} insgesamt",
  "{value} is offline": "{value} ist offline",
  "{value} min ago": "vor {value} Min.",
@@ -4563,6 +4580,7 @@
  "{value}d ago": "vor {value} T.",
  "{value}h ago": "vor {value} Std.",
  "{value}m ago": "vor {value} Min.",
+ "{value}s left": "Noch {value} s",
  "{value}{value2} stops hosting it": "{value}{value2} stellt ihn nicht mehr bereit",
  "{what} are off for Melon": {
   "one": "{what} ist für Melon deaktiviert",
