@@ -1396,6 +1396,11 @@ void ShellView::Attach(content::WebUI* web_ui) {
   ui_ready_ = false;
 }
 
+void ShellView::LoadUIAgain() {
+  const GURL url = net::AppendOrReplaceQueryParameter(ui_contents_->GetLastCommittedURL(), "lang", CurrentLanguage());
+  ui_contents_->GetController().LoadURL(url, content::Referrer(), ui::PAGE_TRANSITION_AUTO_TOPLEVEL, std::string());
+}
+
 void ShellView::SendEvent(base::DictValue event) {
   if (ui_ready_ && web_ui_ && ui_contents_->GetWebUI() == web_ui_) {
     web_ui_->CallJavascriptFunctionUnsafe("melonEvent",
@@ -2933,6 +2938,9 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     last_frames_.clear();
     InvalidateLayout();
     SchedulePaint();
+    // The shell loads the window again: a navigation the page itself starts doesn't go through here.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ShellView::LoadUIAgain, weak_factory_.GetWeakPtr()));
   } else if (type == "app.quit") {
     QuitAllWindows();
   } else if (type == "capture.stop") {
