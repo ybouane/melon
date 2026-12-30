@@ -334,6 +334,9 @@ class ShellView : public views::View,
   base::TimeTicks last_both_at_;
   base::CancelableTaskTracker history_tracker_;
   bool launch_sent_ = false;
+  // The UI is reloading for a new language: its pages stay, and it is told the window's state again.
+  bool keep_pages_ = false;
+  bool resend_state_ = false;
   std::unique_ptr<NoticePill> fullscreen_notice_;
   // The page shown edge to edge (a video in full screen), and whether the window was full screen before it.
   std::string fullscreen_page_;

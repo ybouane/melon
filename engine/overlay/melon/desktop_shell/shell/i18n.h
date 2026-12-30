@@ -6,6 +6,8 @@
 #include <string>
 #include <string_view>
 
+#include "base/functional/callback.h"
+
 namespace base {
 class CommandLine;
 }
@@ -17,6 +19,13 @@ void ApplyLanguageChoice(base::CommandLine* line);
 
 // Keeps Settings ▸ General ▸ Language (a code, or "system") for the next start.
 void SaveLanguageChoice(const std::string& choice);
+
+// Changes the language without a restart: saves the choice, reloads Chromium's strings and Melon's catalog, and
+// answers with Melon's code for the language now spoken ("en" when it has no catalog for it).
+void ApplyLanguageNow(const std::string& choice, base::OnceCallback<void(const std::string&)> done);
+
+// Melon's code for the language spoken now.
+std::string CurrentLanguage();
 
 // Reads the catalog of the language Chromium started in. Blocks: call during startup only.
 void LoadStrings();

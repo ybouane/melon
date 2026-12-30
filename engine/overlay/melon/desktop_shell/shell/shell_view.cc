@@ -1364,8 +1364,9 @@ void ShellView::Populate() {
                         &ShellView::CheckPasswordPrompts);
   // The UI learns what window it is from its address: the session is the first window's, a private one has its own.
   std::string shell_url = kShellURL;
+  shell_url += "?lang=" + CurrentLanguage();
   if (role_ != WindowRole::kPrimary) {
-    shell_url += role_ == WindowRole::kPrivate ? "?window=private" : "?window=secondary";
+    shell_url += role_ == WindowRole::kPrivate ? "&window=private" : "&window=secondary";
     if (open_.is_valid()) {
       shell_url += "&open=" + base::EscapeQueryParamValue(open_.spec(), /*use_plus=*/false);
     }
@@ -1383,11 +1384,15 @@ bool ShellView::IsShellContents(content::WebContents* contents) const {
 
 void ShellView::Attach(content::WebUI* web_ui) {
   web_ui_ = web_ui;
-  // A reloaded UI starts over: its pages are asked for again.
-  while (!pages_.empty()) {
-    ClosePage(pages_.begin()->first);
+  // A reloaded UI starts over: its pages are asked for again. Not when it reloads for a new language: it carries
+  // its tabs across and takes the pages back.
+  if (!keep_pages_) {
+    while (!pages_.empty()) {
+      ClosePage(pages_.begin()->first);
+    }
+    focused_page_.clear();
   }
-  focused_page_.clear();
+  keep_pages_ = false;
   ui_ready_ = false;
 }
 
@@ -2209,6 +2214,16 @@ bool ShellView::OnUnhandledPageKey(content::WebContents* contents,
 
 void ShellView::HandleCommand(const base::DictValue& command) {
   ui_ready_ = true;
+  if (resend_state_ && String(command, "type") != "ui.willReload") {
+    // The UI reloaded for a new language: what it was told once, again.
+    resend_state_ = false;
+    keep_pages_ = false;
+    wallpaper_for_.clear();
+    SendWindowState();
+    base::DictValue core_status = EventOf("core.status");
+    core_status.Merge(CoreStatus());
+    SendEvent(std::move(core_status));
+  }
   // The command line, once, for the --melon-* launch hooks (the UI opens the surface they name).
   if (!launch_sent_) {
     launch_sent_ = true;
@@ -2898,7 +2913,26 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       Notifier::Get().Show(String(command, "title"), String(command, "body"), weak_factory_.GetWeakPtr());
     }
   } else if (type == "app.language") {
-    SaveLanguageChoice(String(command, "value"));
+    const std::string choice = String(command, "value");
+    ApplyLanguageNow(choice, base::BindOnce(
+                                 [](const std::string& choice, const std::string& language) {
+                                   for (ShellView* view : ShellView::All()) {
+                                     view->SendEvent(EventOf("app.relanguage").Set("value", choice).Set("language", language));
+                                   }
+                                 },
+                                 choice));
+  } else if (type == "ui.willReload") {
+    keep_pages_ = true;
+    resend_state_ = true;
+    ui_ready_ = false;
+    // Hidden until the new UI places them: a page is mirrored (or not) when it is given its place.
+    for (auto& [id, page] : pages_) {
+      page->view()->SetBoundsRect(gfx::Rect());
+      page->view()->SetVisible(false);
+    }
+    last_frames_.clear();
+    InvalidateLayout();
+    SchedulePaint();
   } else if (type == "app.quit") {
     QuitAllWindows();
   } else if (type == "capture.stop") {
@@ -3234,6 +3268,10 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         page->contents()->GetPrimaryMainFrame()->ExecuteJavaScriptForTests(
             light ? u"window.__melonSetTheme && window.__melonSetTheme('light')"
                   : u"window.__melonSetTheme && window.__melonSetTheme('dark')",
+            base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+        // Only the shell's own language code goes into the script, never what the command says.
+        page->contents()->GetPrimaryMainFrame()->ExecuteJavaScriptForTests(
+            base::UTF8ToUTF16("window.__melonSetLanguage && window.__melonSetLanguage('" + CurrentLanguage() + "')"),
             base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
       }
     } else if (type == "find.start") {

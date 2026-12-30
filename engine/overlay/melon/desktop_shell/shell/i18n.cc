@@ -16,9 +16,16 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/common/chrome_paths_internal.h"
 #include "chrome/common/chrome_switches.h"
+#include "components/language/core/browser/pref_names.h"
+#include "components/prefs/pref_service.h"
+#include "components/strings/grit/components_locale_settings.h"
 #include "content/public/common/content_switches.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "ui/base/resource/resource_bundle.h"
 
 namespace melon {
 namespace {
@@ -28,6 +35,33 @@ constexpr char kFile[] = "melon-language";
 base::DictValue& Strings() {
   static base::NoDestructor<base::DictValue> strings;
   return *strings;
+}
+
+// The system's own LANGUAGE, kept from before Melon set its choice over it (Linux).
+std::optional<std::string>& SystemLanguage() {
+  static base::NoDestructor<std::optional<std::string>> value;
+  return *value;
+}
+
+// Puts `locale` (empty: the system's) where Chromium looks for it. UI thread.
+void UseLocale(base::CommandLine* line, const std::string& locale) {
+#if BUILDFLAG(IS_LINUX)
+  // Linux takes the language from the environment, not from a switch or a preference.
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  if (!locale.empty()) {
+    std::string value = locale;
+    base::ReplaceChars(value, "-", "_", &value);
+    env->SetVar("LANGUAGE", value);
+  } else if (SystemLanguage()) {
+    env->SetVar("LANGUAGE", *SystemLanguage());
+  } else {
+    env->UnSetVar("LANGUAGE");
+  }
+#endif
+  line->RemoveSwitch("lang");
+  if (!locale.empty()) {
+    line->AppendSwitchASCII("lang", locale);
+  }
 }
 
 base::FilePath ChoiceFile(const base::CommandLine& line) {
@@ -74,22 +108,18 @@ std::string CatalogFor(const std::string& locale) {
 }  // namespace
 
 void ApplyLanguageChoice(base::CommandLine* line) {
+#if BUILDFLAG(IS_LINUX)
+  SystemLanguage() = base::Environment::Create()->GetVar("LANGUAGE");
+#endif
   const base::FilePath file = ChoiceFile(*line);
   std::string choice;
   if (file.empty() || !base::ReadFileToString(file, &choice)) {
     return;
   }
   const std::string locale = ChromeLocale(std::string(base::TrimWhitespaceASCII(choice, base::TRIM_ALL)));
-  if (locale.empty()) {
-    return;
+  if (!locale.empty()) {
+    UseLocale(line, locale);
   }
-#if BUILDFLAG(IS_LINUX)
-  // Linux takes the language from the environment, not from a switch or a preference.
-  std::string value = locale;
-  base::ReplaceChars(value, "-", "_", &value);
-  base::Environment::Create()->SetVar("LANGUAGE", value);
-#endif
-  line->AppendSwitchASCII("lang", locale);
 }
 
 void SaveLanguageChoice(const std::string& choice) {
@@ -105,17 +135,65 @@ void SaveLanguageChoice(const std::string& choice) {
       base::BindOnce([](const base::FilePath& path, const std::string& value) { base::WriteFile(path, value); }, file, choice));
 }
 
-void LoadStrings() {
-  const std::string code = CatalogFor(g_browser_process->GetApplicationLocale());
+namespace {
+
+struct Loaded {
+  std::string locale;
+  base::DictValue strings;
+};
+
+// Blocks.
+base::DictValue ReadCatalog(const std::string& locale) {
+  const std::string code = CatalogFor(locale);
   base::FilePath assets;
   std::string json;
   if (code.empty() || !base::PathService::Get(base::DIR_ASSETS, &assets) ||
       !base::ReadFileToString(assets.AppendASCII("shell_ui").AppendASCII("locales").AppendASCII(code + ".json"), &json)) {
+    return base::DictValue();
+  }
+  std::optional<base::DictValue> catalog = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  return catalog ? std::move(*catalog) : base::DictValue();
+}
+
+}  // namespace
+
+void LoadStrings() {
+  Strings() = ReadCatalog(g_browser_process->GetApplicationLocale());
+}
+
+std::string CurrentLanguage() {
+  const std::string code = CatalogFor(g_browser_process->GetApplicationLocale());
+  return code.empty() ? "en" : code;
+}
+
+void ApplyLanguageNow(const std::string& choice, base::OnceCallback<void(const std::string&)> done) {
+  if (choice != "system" && ChromeLocale(choice).empty()) {
     return;
   }
-  if (std::optional<base::DictValue> catalog = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC)) {
-    Strings() = std::move(*catalog);
-  }
+  SaveLanguageChoice(choice);
+  UseLocale(base::CommandLine::ForCurrentProcess(), ChromeLocale(choice));
+  // Reading the packs and the catalog blocks (ash's locale switch does this on the pool as well).
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING}, base::BindOnce([] {
+        // Takes --lang, else the system's language, and sets ICU's (which decides left or right) to match.
+        Loaded loaded;
+        loaded.locale = l10n_util::GetApplicationLocale(std::string());
+        ui::ResourceBundle::GetSharedInstance().ReloadLocaleResources(loaded.locale);
+        loaded.strings = ReadCatalog(loaded.locale);
+        return loaded;
+      }),
+      base::BindOnce(
+          [](base::OnceCallback<void(const std::string&)> callback, Loaded loaded) {
+            Strings() = std::move(loaded.strings);
+            g_browser_process->SetApplicationLocale(loaded.locale);
+            // What pages are told the person reads (Accept-Language, navigator.languages): a list they set stays.
+            for (Profile* profile : g_browser_process->profile_manager()->GetLoadedProfiles()) {
+              profile->GetPrefs()->SetDefaultPrefValue(language::prefs::kAcceptLanguages,
+                                                       base::Value(l10n_util::GetStringUTF8(IDS_ACCEPT_LANGUAGES)));
+            }
+            std::move(callback).Run(CurrentLanguage());
+          },
+          std::move(done)));
 }
 
 std::string TrUtf8(std::string_view english) {

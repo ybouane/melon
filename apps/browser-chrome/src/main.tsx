@@ -3,7 +3,7 @@ import "dockview/dist/styles/dockview.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { pageContext } from "./toolUrl.js";
-import { startLanguage } from "./startLanguage.js";
+import { reloadForLanguage, startLanguage } from "./startLanguage.js";
 import { applyTheme, getTheme } from "./theme.js";
 
 // The native shell gives the theme in the page's context (per-tool origins share no storage) and pushes changes through
@@ -14,3 +14,5 @@ applyTheme(shellTheme === "light" || shellTheme === "dark" ? shellTheme : getThe
 
 // The language comes the same way (the dev host: ?lang=). The app is imported once it is set.
 void startLanguage(pageContext()?.language ?? new URLSearchParams(window.location.search).get("lang")).then(() => import("./start.js"));
+// The shell calls this when its language changes.
+(window as unknown as { __melonSetLanguage?: (code: string) => void }).__melonSetLanguage = reloadForLanguage;

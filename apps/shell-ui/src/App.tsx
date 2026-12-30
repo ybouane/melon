@@ -70,6 +70,7 @@ import {
   type FeedbackKind,
 } from "./Diagnostics.js";
 import { language, t as tr } from "@melon/i18n";
+import { noteSettingsOpen, settingsWereOpen } from "./languageReload.js";
 import { isRTL } from "./direction.js";
 
 /** The window's outline with each page cut out, in the pages' rounded corners, as a clip-path: the shell's frame
@@ -183,7 +184,8 @@ export function App({ host }: { host: Host }) {
   };
   // What the window wears while the Space editor is open: the edited look, before it is saved.
   const [preview, setPreview] = useState<SpaceLook>();
-  const [showSettings, setShowSettings] = useState(false);
+  const [showSettings, setShowSettings] = useState(settingsWereOpen);
+  noteSettingsOpen(showSettings);
   const [settingsPane, setSettingsPane] = useState<SettingsPane>();
   useEffect(() => {
     if (!showSettings) setSettingsPane(undefined);

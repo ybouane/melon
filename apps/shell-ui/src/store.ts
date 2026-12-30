@@ -3,6 +3,7 @@ import { adoptSynced, arrangeEverywhere, emptyTabs, leaves, onScreen, reduce, sy
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PendingPermission } from "./permissions.js";
 import type { Space } from "./spaces.js";
+import { reloadInLanguage, takeReload } from "./languageReload.js";
 import { picked } from "./menu.js";
 import { isShellURL, isToolURL } from "./tools.js";
 import { toolThemeFor, useSetting } from "./settings.js";
@@ -29,6 +30,13 @@ function setAside(key: string): void {
   }
 }
 
+/** What the window carries across the reload a new language takes (languageReload.ts). */
+const kept = takeReload<Carried>();
+type Carried = {
+  tabs: TabsState; rev: number; created: string[]; madeIn: [string, string][]; pages: Record<string, Partial<PageState>>;
+  downloads: readonly DownloadState[]; sessions: Record<string, Session>; closed: Closed[];
+};
+
 function load<T>(key: string, fallback: T): T {
   if (WINDOW_ROLE !== "primary") return fallback;
   try {
@@ -49,6 +57,10 @@ export const saved = { window: crypto.randomUUID(), from: 0, rev: 0 };
 let fresh = false;
 
 function restore(): TabsState {
+  if (kept) {
+    saved.from = saved.rev = kept.rev;
+    return kept.tabs;
+  }
   // A private window keeps nothing and starts from nothing (MainWindowController.Role.private).
   if (IS_PRIVATE) return emptyTabs(PRIVATE_SPACE.id);
   try {
@@ -83,26 +95,26 @@ function restore(): TabsState {
 /** `archiveHours`: tabs left alone that long go to the archive (Settings ▸ General ▸ Tabs); 0 never archives. */
 export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12) {
   const [tabs, setTabs] = useState(restore);
-  const [pages, setPages] = useState<Record<string, Partial<PageState>>>({});
+  const [pages, setPages] = useState<Record<string, Partial<PageState>>>(() => kept?.pages ?? {});
   const [maximized, setMaximized] = useState(false);
   const [windowState, setWindowState] = useState<Extract<Event, { type: "window.state" }>>();
   const [wallpaper, setWallpaper] = useState<string>();
-  const [downloads, setDownloads] = useState<readonly DownloadState[]>([]);
+  const [downloads, setDownloads] = useState<readonly DownloadState[]>(() => kept?.downloads ?? []);
   const [found, setFound] = useState<{ page: string; matches: number; active: number } | null>(null);
   const [passwords, setPasswords] = useState<readonly { page: string; site: string; username: string; update: boolean }[]>([]);
   const [extensions, setExtensions] = useState<Record<string, readonly { id: string; name: string; icon: string; hasOptions?: boolean; hasSidePanel?: boolean; panelOpen?: boolean }[]>>({});
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
-  const created = useRef(new Set<string>());
+  const created = useRef(new Set<string>(kept?.created));
   /** The profile each page was made in. */
-  const madeIn = useRef(new Map<string, string>());
+  const madeIn = useRef(new Map<string, string>(kept?.madeIn));
   const moving = useRef<(id: string) => void>(() => {});
   // Each Space's Chrome profile: favorites of every Space are placed by it (not in a private window, which has none).
   const profiles = useRef<Record<string, string>>({});
   profiles.current = IS_PRIVATE ? {} : Object.fromEntries(spaces.map((s) => [s.id, s.profileId]));
-  const closed = useRef<Closed[]>(load<Closed[]>(CLOSED_KEY, []));
+  const closed = useRef<Closed[]>(kept?.closed ?? load<Closed[]>(CLOSED_KEY, []));
   // Where each tab closed last stood, so one whose page answers "Stay" to "Leave site?" comes back in its place.
   const lastClosed = useRef(new Map<string, { before?: string; favorite: boolean; pinned: boolean; recorded: boolean }>());
-  const sessions = useRef<Record<string, Session>>(load<Record<string, Session>>(SESSIONS_KEY, {}));
+  const sessions = useRef<Record<string, Session>>(kept?.sessions ?? load<Record<string, Session>>(SESSIONS_KEY, {}));
   const saveSessions = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const keepSessions = useCallback(() => {
     if (WINDOW_ROLE !== "primary" || saveSessions.current) return;
@@ -341,12 +353,23 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       const space = spaces.find((s) => s.id === tab?.space);
       if (!tab || !space || !isToolURL(tab.url)) continue;
       const context = { spaceId: space.id, theme: toolThemeFor(space), language: language() };
-      const key = `${context.spaceId}:${context.theme}`;
+      const key = `${context.spaceId}:${context.theme}:${context.language}`;
       if (told.current.get(id) === key) continue;
       told.current.set(id, key);
       host.send({ type: "page.context", page: id, context });
     }
   }, [host, tabs, spaces, toolTheme, look]);
+
+  // Another language: the window reloads in it, keeping its tabs and their pages.
+  const carried = useRef<() => Carried>(null!);
+  carried.current = () => ({
+    tabs, rev: saved.rev, created: [...created.current], madeIn: [...madeIn.current], pages, downloads,
+    sessions: sessions.current, closed: closed.current,
+  });
+  useEffect(
+    () => host.listen((event) => { if (event.type === "app.relanguage") reloadInLanguage(host, event, carried.current()); }),
+    [host],
+  );
 
   // A tab opened from a link goes right under the one it came from, after the ones opened from it before.
   const openedFrom = useRef(new Map<string, string[]>());

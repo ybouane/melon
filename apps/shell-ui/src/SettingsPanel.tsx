@@ -195,7 +195,7 @@ function GeneralPane({ settings, change, host }: Props) {
   };
   useEffect(() => () => commitHomepage(), []);
   const [chosen, setChosen] = useState(languageChoice);
-  const [started] = useState(languageChoice);
+  // The shell applies it and the window reloads in it.
   const chooseLanguage = (value: string) => {
     setChosen(value);
     saveLanguageChoice(value);
@@ -203,7 +203,7 @@ function GeneralPane({ settings, change, host }: Props) {
   };
   return (
     <>
-      <Section title={tr("Language")} footer={chosen === started ? undefined : tr("Restart Melon to use the new language.")}>
+      <Section title={tr("Language")}>
         <Card>
           <Row icon="globe" title={tr("Language")} reset={() => chooseLanguage("system")}>
             <Popup label={tr("Language")} options={[{ id: "system", title: tr("System") }, ...LANGUAGES.map((l) => ({ id: l.code as string, title: l.name as string }))]} value={chosen} set={chooseLanguage} />

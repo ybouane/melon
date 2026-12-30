@@ -49,8 +49,10 @@ export type Command =
   | { type: "window.new"; private?: boolean; url?: string }
   /** Quit: every window asks its pages (beforeunload) in turn, then all close. */
   | { type: "app.quit" }
-  /** Settings ▸ General ▸ Language: a language code or "system", for Chromium and the shell's own text from the next start. */
+  /** Settings ▸ General ▸ Language: a language code or "system". Applies at once (`app.relanguage`). */
   | { type: "app.language"; value: string }
+  /** The UI is about to load again in a new language and takes its pages back: they stay. */
+  | { type: "ui.willReload" }
   /** Open File…: the system's file picker; the chosen file opens as a tab (an `app.open` event). */
   | { type: "app.openFile" }
   /** A system notification (an agent needs you or finished, a Core `notify`), as macOS's Notifier.post. */
@@ -335,6 +337,8 @@ export interface DownloadState {
 }
 
 export type Event =
+  /** The shell now speaks `language` (`value`: what was chosen, a code or "system"); every window reloads in it. */
+  | { type: "app.relanguage"; value: string; language: string }
   | { type: "ready"; materials: Material[] }
   | ({ type: "page.state"; page: PageId } & Partial<PageState>)
   /** A page asked for another (a link opening a tab, window.open). */

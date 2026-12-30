@@ -8,4 +8,5 @@ import "./forced-colors.css";
 import "./rtl.css";
 
 // Events from the shell wait for the app to ask for them, so loading it a moment later loses nothing.
-void startLanguage(languageChoice()).then(() => import("./start.js"));
+// The shell says which language it speaks (`?lang=`); outside it, this window's own choice.
+void startLanguage(new URLSearchParams(window.location.search).get("lang") ?? languageChoice()).then(() => import("./start.js"));
