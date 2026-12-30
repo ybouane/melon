@@ -64,7 +64,7 @@ final class DownloadManager: NSObject {
         }
     }
 
-    static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+    static func size(_ bytes: Int64) -> String { L10n.bytes(bytes) }
 
     private(set) var items: [Item] = [] { didSet { file.save(items.filter { $0.state != .running }) } }
     /// Bumped when a download finishes, for a toolbar badge.

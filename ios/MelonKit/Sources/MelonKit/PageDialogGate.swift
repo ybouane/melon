@@ -11,7 +11,7 @@ public struct PageDialogGate: Sendable {
     }
 
     /// The button that stops them.
-    public static let stopTitle = L("Block More Dialogs")
+    public static var stopTitle: String { L("Block More Dialogs") }
 
     private var site: String?
     private var shown = 0

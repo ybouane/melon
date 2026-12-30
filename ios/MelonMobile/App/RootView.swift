@@ -23,6 +23,7 @@ struct RootView: View {
             }
         }
         .environment(\.padLayout, isPadLayout)
+        .environment(\.locale, L10n.locale)
         .preferredColorScheme(model.isPrivateSelected && model.currentRef?.isPrivate != false ? .dark : nil)
         .background { KeyboardShortcuts() }
         .modifier(VaultPrompts())

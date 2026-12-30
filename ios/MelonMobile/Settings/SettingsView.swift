@@ -80,7 +80,7 @@ struct SettingsView: View {
                 Section {
                     LanguageRow()
                 } footer: {
-                    Text(L("Reopen Melon to apply a new language."))
+                    Text(L("System menus and permission prompts change after reopening Melon."))
                 }
                 Section(L("Browsing")) {
                     DefaultBrowserRow()

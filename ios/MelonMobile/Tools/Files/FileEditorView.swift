@@ -321,7 +321,7 @@ struct FileEditorView: View {
     /// Reading a rendered Markdown file there is no editor view to ask.
     private func textFileURL() -> URL? { model.textFile(editing ? controller.text : model.content) }
 
-    private func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+    private func bytes(_ n: Int64) -> String { L10n.bytes(n) }
 }
 
 /// The parts of showing a file that need Apple's frameworks: the decoded picture and the player.

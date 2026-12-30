@@ -920,7 +920,7 @@ struct CommandOutputSheet: View {
                             }
                             .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 12, style: .continuous))
                             if let bytes = item.payload.outputBytes, bytes > text.utf8.count {
-                                Text(L("Showing the start and end of {size}.", ["size": ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)]))
+                                Text(L("Showing the start and end of {size}.", ["size": L10n.bytes(Int64(bytes))]))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }

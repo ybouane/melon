@@ -1,4 +1,7 @@
 import Foundation
+#if !os(Android)
+import Observation
+#endif
 
 /// Translations on iPhone, iPad and Android (docs/I18N.md). The English text is the key in the shared catalogs
 /// (packages/i18n/locales/<code>.json, shipped inside the apps); anything missing shows in English.
@@ -55,16 +58,57 @@ public enum L10n {
         store.lock.withLock { store.catalog = catalog }
     }
 
+    #if !os(Android)
+    /// Read by every lookup, so the SwiftUI views that show text draw again when the language changes. (Android
+    /// recreates its activity instead.)
+    @Observable final class Changes: @unchecked Sendable { var count = 0 }
+    private static let changes = Changes()
+
+    /// Switches the language of the running iPhone or iPad app (Settings ▸ Language).
+    @MainActor public static func use(language: String) {
+        let catalog = bundled(language)
+        store.lock.withLock { store.catalog = catalog }
+        changes.count += 1
+    }
+
+    private static func bundled(_ language: String) -> Catalog {
+        var catalog = Catalog(language: language)
+        if let url = Bundle.main.url(forResource: language, withExtension: "json", subdirectory: "locales") {
+            catalog.entries = parse(try? Data(contentsOf: url))
+        }
+        return catalog
+    }
+    #endif
+
+    /// For dates, numbers and sizes: the app's language with the device's region. `Locale.current` stays what it was
+    /// when the app opened.
+    public static var locale: Locale {
+        let language = language
+        let device = Locale.current
+        if device.identifier.hasPrefix(language.prefix(2)) { return device }
+        return Locale(identifier: device.region.map { "\(language)_\($0.identifier)" } ?? language)
+    }
+
+    /// A file size in the app's language.
+    public static func bytes(_ n: Int64) -> String {
+        #if os(Android)
+        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+        #else
+        n.formatted(.byteCount(style: .file).locale(locale))
+        #endif
+    }
+
     private static var current: Catalog {
-        store.lock.withLock {
+        #if !os(Android)
+        _ = changes.count
+        #endif
+        return store.lock.withLock {
             if let catalog = store.catalog { return catalog }
-            var catalog = Catalog()
-            #if !os(Android)
-            // The system's choice, or the one made for Melon (both arrive in `preferredLanguages`), until reopened.
-            catalog.language = pick(Locale.preferredLanguages)
-            if let url = Bundle.main.url(forResource: catalog.language, withExtension: "json", subdirectory: "locales") {
-                catalog.entries = parse(try? Data(contentsOf: url))
-            }
+            #if os(Android)
+            let catalog = Catalog()
+            #else
+            // The system's choice, or the one made for Melon (both arrive in `preferredLanguages`).
+            let catalog = bundled(pick(Locale.preferredLanguages))
             #endif
             store.catalog = catalog
             return catalog

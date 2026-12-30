@@ -459,8 +459,8 @@ final class TerminalKeyboardModel {
     }
 
     /// What a shortcut key can be set to: the groups of its menu, as (id, title).
-    static let clipboardChoices = [("copy", L("Copy")), ("paste", L("Paste")), ("selectall", L("Select All"))]
-    static let navigationChoices = [("home", L("Home")), ("end", L("End")), ("pgup", L("Page Up")), ("pgdn", L("Page Down")), ("del", L("Delete")),
-                                    ("tab", L("Tab")), ("esc", L("Escape"))]
+    static var clipboardChoices: [(String, String)] { [("copy", L("Copy")), ("paste", L("Paste")), ("selectall", L("Select All"))] }
+    static var navigationChoices: [(String, String)] { [("home", L("Home")), ("end", L("End")), ("pgup", L("Page Up")), ("pgdn", L("Page Down")), ("del", L("Delete")),
+                                    ("tab", L("Tab")), ("esc", L("Escape"))] }
     static let controlChoices = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { ("^\($0)", "Ctrl-\($0)") }
 }

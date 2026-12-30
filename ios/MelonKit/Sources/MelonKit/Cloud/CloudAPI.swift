@@ -11,7 +11,7 @@ struct CloudError: Error, LocalizedError, Sendable {
     var errorDescription: String? { message }
 
     static let offline = CloudError(status: 0, code: "offline", message: "Melon Cloud can't be reached. Check your connection.")
-    static let signedOut = CloudError(status: 401, code: "signed_out", message: L("Sign in to Melon first."))
+    static var signedOut: CloudError { CloudError(status: 401, code: "signed_out", message: L("Sign in to Melon first.")) }
 
     /// The cloud refused this build (unknown version, bad signature, clock off), not the account: never a reason to sign out.
     var isBuildRefusal: Bool { status == 426 || ["client_unverified", "clock_skew", "invalid_build_signature", "unsupported_version"].contains(code) }

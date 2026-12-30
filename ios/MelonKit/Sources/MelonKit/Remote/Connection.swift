@@ -978,7 +978,7 @@ actor ConnectionCore {
 
     /// A call was on a link that went away before its answer came: whether the server acted on it is unknown.
     struct LinkLost: Error {}
-    static let lostText = L("The connection to the server was lost.")
+    static var lostText: String { L("The connection to the server was lost.") }
 
     /// Calls that may simply be sent again on the next link when the one they were on drops: reads and subscriptions,
     /// and commands carrying a `commandId` (the Core's receipt answers a repeat with the first result).

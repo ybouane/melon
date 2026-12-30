@@ -128,7 +128,7 @@ struct VaultEnvelope: Equatable, Sendable {
 /// `KeyRequest = { deviceId, profile, publicKey, encPublicKey, requestedAt }` (+ `name`/`platform` from older builds).
 struct VaultKeyRequest: Equatable, Sendable {
     static let ttl: TimeInterval = 15 * 60
-    static let unnamed = L("A new device")
+    static var unnamed: String { L("A new device") }
 
     var deviceId: String
     /// From the sealed `profile` once opened (§3a), else a plaintext name an older build sent, else `unnamed`.

@@ -72,7 +72,7 @@ final class ContentSearchModel {
         guard let s = state else { return L("Searching…") }
         if let e = s.error { return e }
         if s.total == 0 { return s.done ? L("No results") : L("Searching…") }
-        let found = L("{lines} in {files}", ["lines": LN(s.total, "{count} line", "{count} lines", ["count": s.total.formatted()]), "files": LN(s.files, "{count} file", "{count} files", ["count": s.files.formatted()])])
+        let found = L("{lines} in {files}", ["lines": LN(s.total, "{count} line", "{count} lines", ["count": s.total.formatted(.number.locale(L10n.locale))]), "files": LN(s.files, "{count} file", "{count} files", ["count": s.files.formatted(.number.locale(L10n.locale))])])
         if !s.done { return L("{found} · still searching…", ["found": found]) }
         return s.truncated ? L("{found} · too many to show them all", ["found": found]) : found
     }

@@ -27,7 +27,7 @@ enum HistoryList {
     static func days(_ history: [HistoryEntry], query: String) -> [(String, [HistoryEntry])] {
         let q = query.lowercased()
         let list = q.isEmpty ? history : history.filter { $0.title.lowercased().contains(q) || $0.url.lowercased().contains(q) }
-        let f = DateFormatter(); f.dateStyle = .medium; f.doesRelativeDateFormatting = true
+        let f = DateFormatter(); f.locale = L10n.locale; f.dateStyle = .medium; f.doesRelativeDateFormatting = true
         var out: [(String, [HistoryEntry])] = []
         for e in list.prefix(800) {
             var day = f.string(from: e.visitedAt)
@@ -91,9 +91,9 @@ extension PhoneStore {
             let added = addFavorites(file.bookmarks.map {
                 Favorite(url: $0.url, title: $0.title, folder: $0.path.isEmpty ? nil : $0.path.joined(separator: " / "))
             })
-            var text = added == 0 ? L("They're all in your favorites already.") : L("Added {added} to your favorites.", ["added": added.formatted()])
-            if file.truncated { text += L(" Only the first {maxItems} bookmarks were read.", ["maxItems": BookmarksFile.maxItems.formatted()]) }
-            if file.skipped > 0 { text += " " + LN(file.skipped, "Left out 1 that isn't a web page.", "Left out {count} that aren't web pages.", ["count": file.skipped.formatted()]) }
+            var text = added == 0 ? L("They're all in your favorites already.") : L("Added {added} to your favorites.", ["added": added.formatted(.number.locale(L10n.locale))])
+            if file.truncated { text += L(" Only the first {maxItems} bookmarks were read.", ["maxItems": BookmarksFile.maxItems.formatted(.number.locale(L10n.locale))]) }
+            if file.skipped > 0 { text += " " + LN(file.skipped, "Left out 1 that isn't a web page.", "Left out {count} that aren't web pages.", ["count": file.skipped.formatted(.number.locale(L10n.locale))]) }
             return text
         }
     }

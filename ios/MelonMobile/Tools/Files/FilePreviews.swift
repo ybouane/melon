@@ -331,8 +331,8 @@ struct DownloadProgressView: View {
             }
             .frame(maxWidth: 260)
             Text(total > 0
-                 ? "\(ByteCountFormatter.string(fromByteCount: received, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))"
-                 : ByteCountFormatter.string(fromByteCount: received, countStyle: .file))
+                 ? L("{received} of {total}", ["received": L10n.bytes(received), "total": L10n.bytes(total)])
+                 : L10n.bytes(received))
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(.secondary)
             Button(L("Cancel"), role: .cancel, action: cancel).buttonStyle(.glass)

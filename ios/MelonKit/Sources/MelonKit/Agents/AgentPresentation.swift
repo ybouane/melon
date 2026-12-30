@@ -230,11 +230,11 @@ public enum AgentPresentation {
         public var del: Int?
     }
 
-    static let present: [String: String] = [
+    static var present: [String: String] { [
         L("Read"): L("Reading"), L("Created"): L("Writing"), L("Edited"): L("Editing"), L("Ran"): L("Running"), L("Listed"): L("Listing"),
         L("Searched"): L("Searching for"), L("Searched the web"): L("Searching the web for"), L("Fetched"): L("Fetching"),
         L("Delegated"): L("Delegating"), L("Updated the plan"): L("Updating the plan"),
-    ]
+    ] }
 
     public static func describeItem(_ it: AgentThreadItem, cwd: String? = nil) -> ItemDescription {
         let (tool, args) = toolOf(it)
@@ -310,10 +310,10 @@ public enum AgentPresentation {
         return "\(h)h \(String(format: "%02d", m % 60))m"
     }
 
-    static let phaseHints: [String: String] = [
+    static var phaseHints: [String: String] { [
         "starting": L("Starting"), "requesting": L("Waiting for the model"), "thinking": L("Thinking"), "compacting": L("Compacting context"),
         "waiting_on_you": L("Waiting for you"), "settling": L("Finishing"),
-    ]
+    ] }
 
     /// The phase hint after "Working for …": "Retrying 2/10 in 8s", "Thinking · ~1.2k tokens", "Compacting context".
     public static func phaseHint(_ live: AgentLive?) -> String? {
@@ -761,7 +761,7 @@ extension AgentPresentation {
         let why = switch p.reason {
         case "core_restart": L("Melon restarted, so the queue is on hold.")
         case "stopped": L("You stopped the agent, so the queue is on hold.")
-        case "usage_limit": p.resumesAt.map { L("Usage limit reached. The queue resumes at {value}.", ["value": Date(timeIntervalSince1970: $0 / 1000).formatted(date: .omitted, time: .shortened)]) } ?? L("Usage limit reached. The queue waits until it resets.")
+        case "usage_limit": p.resumesAt.map { L("Usage limit reached. The queue resumes at {value}.", ["value": Date(timeIntervalSince1970: $0 / 1000).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale))]) } ?? L("Usage limit reached. The queue waits until it resets.")
         default: L("The agent stopped, so the queue is on hold.")
         }
         return .init(id: "paused", tone: .info, title: LN(queued, "{count} message waiting", "{count} messages waiting"), detail: why, busy: false,

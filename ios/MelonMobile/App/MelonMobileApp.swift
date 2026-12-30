@@ -8,7 +8,7 @@ struct MelonMobileApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            DirectionRoot()
                 .environment(model)
                 .environment(\.melonServices, model.services)
                 .onOpenURL { model.handle(url: $0) }
@@ -26,6 +26,12 @@ struct MelonMobileApp: App {
             }
         }
     }
+}
+
+/// Built anew when the writing direction changes (Settings ▸ Language): lists already on screen would otherwise stay
+/// mirrored after leaving Arabic. What's open is the model's, so it comes back as it was.
+private struct DirectionRoot: View {
+    var body: some View { RootView().id(L10n.isRightToLeft) }
 }
 
 private struct MelonServicesKey: EnvironmentKey {

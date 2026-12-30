@@ -109,7 +109,7 @@ private struct FolderView: View {
                             if model.removing.contains(e.path) {
                                 Text(L("Deleting…")).font(.caption).foregroundStyle(.secondary)
                             } else if !e.isDirectory, let size = e.size {
-                                Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                                Text(L10n.bytes(Int64(size)))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }

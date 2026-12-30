@@ -65,7 +65,7 @@ final class FolderModel {
     }
 
     func summary(_ f: FsSearchState) -> String {
-        let matches = LN(f.total, "1 match", "{count} matches", ["count": f.total.formatted()])
+        let matches = LN(f.total, "1 match", "{count} matches", ["count": f.total.formatted(.number.locale(L10n.locale))])
         let shown = f.total > f.hits.count ? L("Best {shown} of {matches}", ["shown": f.hits.count, "matches": matches]) : matches
         if !f.done { return L("{shown} · still searching…", ["shown": shown]) }
         if let e = f.error { return "\(shown) · \(e)" }

@@ -62,7 +62,7 @@ private struct TransferCard: View {
         .accessibilityIdentifier("transfer-card")
     }
 
-    private func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+    private func bytes(_ n: Int64) -> String { L10n.bytes(n) }
 }
 
 /// A photo or video picked in Photos, copied to a temporary file with its original name.

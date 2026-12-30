@@ -116,7 +116,10 @@ enum RelativeTime {
         f.unitsStyle = .short
         return f
     }()
-    static func string(_ date: Date) -> String { formatter.localizedString(for: date, relativeTo: .now) }
+    static func string(_ date: Date) -> String {
+        formatter.locale = L10n.locale
+        return formatter.localizedString(for: date, relativeTo: .now)
+    }
 }
 
 enum Haptics {
