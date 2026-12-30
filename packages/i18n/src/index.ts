@@ -52,7 +52,8 @@ export const language = (): Language => current;
 /** For `toLocale…` and `Intl`: the system's own formats while Melon speaks its language, else the chosen one's. */
 export function locale(): string | undefined {
   const system = typeof navigator === "undefined" ? "en" : navigator.language;
-  return pickLanguage([system]) === current ? undefined : current;
+  // Named even then: the engine's own default is the language it started in, which may no longer be this one.
+  return pickLanguage([system]) === current ? system : current;
 }
 
 const fill = (text: string, vars?: Vars): string => (vars ? text.replace(/\{(\w+)\}/g, (all, name) => (name in vars ? String(vars[name]) : all)) : text);

@@ -415,8 +415,8 @@ export function formatModified(ms: number | undefined, now: number = Date.now())
   const today = new Date(now);
   const time = d.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
   const dayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-  if (ms >= dayStart && ms < dayStart + 86_400_000) return `Today, ${time}`;
-  if (ms >= dayStart - 86_400_000 && ms < dayStart) return `Yesterday, ${time}`;
+  if (ms >= dayStart && ms < dayStart + 86_400_000) return tr("Today, {time}", { time });
+  if (ms >= dayStart - 86_400_000 && ms < dayStart) return tr("Yesterday, {time}", { time });
   const opts: Intl.DateTimeFormatOptions =
     d.getFullYear() === today.getFullYear()
       ? { month: "short", day: "numeric" }
