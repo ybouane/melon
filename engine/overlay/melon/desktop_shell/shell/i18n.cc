@@ -8,8 +8,10 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
+#include "base/scoped_observation.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
@@ -18,6 +20,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_manager_observer.h"
 #include "chrome/common/chrome_paths_internal.h"
 #include "chrome/common/chrome_switches.h"
 #include "components/language/core/browser/pref_names.h"
@@ -35,6 +38,13 @@ namespace melon {
 namespace {
 
 constexpr char kFile[] = "melon-language";
+// What Melon last put in each profile's preferred web languages, and the list from before the first change.
+constexpr char kWebFile[] = "melon-web-languages";
+
+base::DictValue& Web() {
+  static base::NoDestructor<base::DictValue> web;
+  return *web;
+}
 
 base::DictValue& Strings() {
   static base::NoDestructor<base::DictValue> strings;
@@ -68,12 +78,12 @@ void UseLocale(base::CommandLine* line, const std::string& locale) {
   }
 }
 
-base::FilePath ChoiceFile(const base::CommandLine& line) {
+base::FilePath ChoiceFile(const base::CommandLine& line, const char* name = kFile) {
   base::FilePath dir = line.GetSwitchValuePath("user-data-dir");
   if (dir.empty() && !chrome::GetDefaultUserDataDirectory(&dir)) {
     return base::FilePath();
   }
-  return dir.AppendASCII(kFile);
+  return dir.AppendASCII(name);
 }
 
 // Chromium's name for each of Melon's languages; empty for anything else.
@@ -109,12 +119,65 @@ std::string CatalogFor(const std::string& locale) {
   return std::string();
 }
 
+void SaveWeb() {
+  const base::FilePath file = ChoiceFile(*base::CommandLine::ForCurrentProcess(), kWebFile);
+  const std::optional<std::string> json = base::WriteJson(Web());
+  if (file.empty() || !json) {
+    return;
+  }
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+      base::BindOnce([](const base::FilePath& path, const std::string& value) { base::WriteFile(path, value); }, file, *json));
+}
+
+// Gives websites the language Melon speaks (Accept-Language, navigator.languages), while the profile's list is still the
+// one Melon or Chromium put there. A list the person changed in Chromium's settings stays theirs. `previous` is the
+// default list of the language spoken until now.
+void FollowLanguage(Profile* profile, const std::string& previous) {
+  PrefService* prefs = profile->GetPrefs();
+  const std::string now = l10n_util::GetStringUTF8(IDS_ACCEPT_LANGUAGES);
+  const std::string has = prefs->GetString(language::prefs::kAcceptLanguages);
+  const std::string key = profile->GetBaseName().AsUTF8Unsafe();
+  base::DictValue* profiles = Web().EnsureDict("profiles");
+  const std::string* ours = profiles->FindString(key);
+  const std::string* original = Web().FindString("original");
+  if (ours ? has != *ours : has != now && has != previous && !(original && has == *original)) {
+    return;
+  }
+  if (has != now) {
+    // Chromium builds the second from the first only while something watches them.
+    prefs->SetString(language::prefs::kSelectedLanguages, now);
+    prefs->SetString(language::prefs::kAcceptLanguages, now);
+  }
+  if (!ours || *ours != now) {
+    profiles->Set(key, now);
+    SaveWeb();
+  }
+}
+
+// Spaces open their own profiles later: each catches up as it loads.
+class ProfileLanguages : public ProfileManagerObserver {
+ public:
+  void Observe(ProfileManager* manager) { observation_.Observe(manager); }
+  void OnProfileAdded(Profile* profile) override { FollowLanguage(profile, std::string()); }
+  void OnProfileManagerDestroying() override { observation_.Reset(); }
+
+ private:
+  base::ScopedObservation<ProfileManager, ProfileManagerObserver> observation_{this};
+};
+
 }  // namespace
 
 void ApplyLanguageChoice(base::CommandLine* line) {
 #if BUILDFLAG(IS_LINUX)
   SystemLanguage() = base::Environment::Create()->GetVar("LANGUAGE");
 #endif
+  std::string web;
+  if (base::ReadFileToString(ChoiceFile(*line, kWebFile), &web)) {
+    if (std::optional<base::DictValue> read = base::JSONReader::ReadDict(web, base::JSON_PARSE_RFC)) {
+      Web() = std::move(*read);
+    }
+  }
   const base::FilePath file = ChoiceFile(*line);
   std::string choice;
   if (file.empty() || !base::ReadFileToString(file, &choice)) {
@@ -163,6 +226,12 @@ base::DictValue ReadCatalog(const std::string& locale) {
 
 void LoadStrings() {
   Strings() = ReadCatalog(g_browser_process->GetApplicationLocale());
+  static base::NoDestructor<ProfileLanguages> follower;
+  ProfileManager* manager = g_browser_process->profile_manager();
+  follower->Observe(manager);
+  for (Profile* profile : manager->GetLoadedProfiles()) {
+    FollowLanguage(profile, std::string());
+  }
 }
 
 std::string CurrentLanguage() {
@@ -198,17 +267,19 @@ void ApplyLanguageNow(const std::string& choice, base::OnceCallback<void(const s
         return loaded;
       }, preferred),
       base::BindOnce(
-          [](base::OnceCallback<void(const std::string&)> callback, Loaded loaded) {
+          [](base::OnceCallback<void(const std::string&)> callback, const std::string& previous, Loaded loaded) {
             Strings() = std::move(loaded.strings);
             g_browser_process->SetApplicationLocale(loaded.locale);
-            // What pages are told the person reads (Accept-Language, navigator.languages): a list they set stays.
+            if (!Web().FindString("original")) {
+              Web().Set("original", previous);
+              SaveWeb();
+            }
             for (Profile* profile : g_browser_process->profile_manager()->GetLoadedProfiles()) {
-              profile->GetPrefs()->SetDefaultPrefValue(language::prefs::kAcceptLanguages,
-                                                       base::Value(l10n_util::GetStringUTF8(IDS_ACCEPT_LANGUAGES)));
+              FollowLanguage(profile, previous);
             }
             std::move(callback).Run(CurrentLanguage());
           },
-          std::move(done)));
+          std::move(done), l10n_util::GetStringUTF8(IDS_ACCEPT_LANGUAGES)));
 }
 
 std::string TrUtf8(std::string_view english) {
