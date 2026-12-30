@@ -889,6 +889,8 @@ const CSS = `
 .term{width:100%;container-type:size}
 /* The fit addon measures the host's computed height, which includes padding under border-box: the padding has to live
    on the surface around the host. The right side is 2px + xterm's 10px scrollbar gutter, so text sits 12px from the edge. */
+/* xterm's own sheet paints this black; it shows below the last row where the rows don't fill the height. */
+.term-host .xterm .xterm-viewport{background-color:transparent}
 .term-surface{position:relative;flex:1;min-height:0;padding-block: 12px 4px; padding-inline: 12px 2px;background:var(--bg)}
 .term-host{width:100%;height:100%;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
 .term-host .xterm{height:100%}

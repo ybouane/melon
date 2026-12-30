@@ -12,12 +12,12 @@ import { PANE_COMPONENTS } from "./panes/index.js";
 import { useApp } from "./store.js";
 import { currentTool, pageSpaceId } from "./toolUrl.js";
 import { toolAccent } from "./accent.js";
-import { t } from "@melon/i18n";
+import { language, t } from "@melon/i18n";
 
 const PARAM_KEYS = ["path", "dir", "url", "ticket", "resourceId", "image", "line", "sid", "note", "repo"] as const;
 
 /** Friendly tab titles per tool (the native tab reads document.title). */
-const TOOL_TITLE: Record<string, string> = {
+const toolTitles = (): Record<string, string> => ({
   terminal: t("Terminal"),
   agents: t("Agent"),
   editor: t("Editor"),
@@ -29,7 +29,7 @@ const TOOL_TITLE: Record<string, string> = {
   activity: t("Activity"),
   screenshot: t("Screenshot"),
   videostudio: t("Recording"),
-};
+});
 
 export function SinglePane(): ReactNode {
   const { activeSpaceId, spaces } = useApp();
@@ -42,12 +42,14 @@ export function SinglePane(): ReactNode {
   const Comp = PANE_COMPONENTS[tool];
 
   // Name the tab after the tool (e.g. a file path for the editor) so it doesn't read "127.0.0.1".
-  // Once per document: panes then own the title (the editor's "• " dirty prefix), so a re-render mustn't reset it.
+  // Once per document and language (a studio changes language in place): panes then own the title (the editor's
+  // "• " dirty prefix), so a re-render mustn't reset it.
+  const spoken = language();
   useEffect(() => {
     const path = new URLSearchParams(search).get("path");
-    const base = TOOL_TITLE[tool] ?? "Melon";
+    const base = toolTitles()[tool] ?? "Melon";
     document.title = tool === "editor" && path ? path.split("/").pop() || base : base;
-  }, [tool, search]);
+  }, [tool, search, spoken]);
 
   // The tab's own Space, as the shell says (never the URL's in the app); the active Space until it's known.
   const spaceId = pageSpaceId() ?? activeSpaceId;

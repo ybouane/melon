@@ -797,7 +797,8 @@ export function canSplitPane(state: TabsState, id: string, edge: PaneEdge): bool
   return withinLimits(flattened(grown));
 }
 
-const TOOL_NAMES = new Set(["Terminal", "Agent", "Editor", "Files", "Git", "Notes", "Tasks", "Search", "Activity", "Melon", "New Tab"]);
+// In every language Melon speaks: after the language changes, a tab still carries the name it was given in the last one.
+const TOOL_NAMES = new Set(["Git", "Melon", "Terminal", "Agent", "Editor", "Files", "Notes", "Tasks", "Search", "Activity", "Screenshot", "Recording", "New Tab", "Éditeur", "Fichiers", "Tâches", "Rechercher", "Activité", "Capture d’écran", "Enregistrement", "Nouvel onglet", "Agente", "Archivos", "Notas", "Tareas", "Buscar", "Actividad", "Captura de pantalla", "Grabando", "Nueva pestaña", "Arquivos", "Tarefas", "Pesquisar", "Atividade", "Captura de tela", "Gravação", "Nova Aba", "Dateien", "Notizen", "Aufgaben", "Suchen", "Aktivität", "Bildschirmfoto", "Aufnahme", "Neuer Tab", "Терминал", "Агент", "Редактор", "Файлы", "Заметки", "Задачи", "Поиск", "Активность", "Снимок экрана", "Идет запись", "Новая вкладка", "终端", "智能体", "编辑器", "文件", "笔记", "任务", "搜索", "活动", "截屏", "录制内容", "新建标签页", "ターミナル", "エージェント", "エディタ", "ファイル", "メモ", "タスク", "検索", "アクティビティ", "スクリーンショット", "録画中", "新しいタブ", "الطرفية", "الوكيل", "المحرر", "الملفات", "الملاحظات", "المهام", "بحث", "النشاط", "لقطة شاشة", "جارٍ التسجيل", "علامة تبويب جديدة"]);
 
 /** Whether a tool tab's title is only the tool's own name (or nothing, or the page's address before it has a title), rather than its session's. */
 export function isToolName(url: string, title: string): boolean {
