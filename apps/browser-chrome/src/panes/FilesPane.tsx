@@ -2342,7 +2342,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                 <div className="fx-head" role="row">
                   {sortHeader("name", tr("Name"))}
                   {sortHeader("git", "Git", "is-center")}
-                  {sortHeader("modified", tr("Modified"))}
+                  {sortHeader("modified", tr("Date Modified"))}
                   {sortHeader("size", tr("Size"), "is-right")}
                   <span />
                 </div>

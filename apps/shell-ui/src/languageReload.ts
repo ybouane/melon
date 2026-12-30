@@ -32,8 +32,6 @@ export const noteSettingsOpen = (open: boolean): void => void (settingsOpen = op
 export function reloadInLanguage(host: Host, event: Extract<Event, { type: "app.relanguage" }>, state: unknown): void {
   saveLanguageChoice(event.value);
   window.name = MARK + JSON.stringify({ state, settings: settingsOpen });
-  const url = new URL(window.location.href);
-  url.searchParams.set("lang", event.language);
+  // The shell then loads the window again, with `?lang=` set to what it now speaks.
   host.send({ type: "ui.willReload" });
-  window.location.replace(url.href);
 }

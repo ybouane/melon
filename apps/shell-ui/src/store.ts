@@ -5,7 +5,7 @@ import type { PendingPermission } from "./permissions.js";
 import type { Space } from "./spaces.js";
 import { reloadInLanguage, takeReload } from "./languageReload.js";
 import { picked } from "./menu.js";
-import { isShellURL, isToolURL } from "./tools.js";
+import { isShellURL, isToolURL, shellTitle } from "./tools.js";
 import { toolThemeFor, useSetting } from "./settings.js";
 import { IS_PRIVATE, OPEN_URL, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
 import { language, t as tr } from "@melon/i18n";
@@ -56,10 +56,13 @@ export const saved = { window: crypto.randomUUID(), from: 0, rev: 0 };
 /** Set when nothing was saved: the first window opens one New Tab, as macOS's does without a session. */
 let fresh = false;
 
+/** The window's own pages (New Tab, History) are named in the language spoken now, not the one they were saved in. */
+const renamed = (state: TabsState): TabsState => ({ ...state, tabs: state.tabs.map((t) => (isShellURL(t.url) ? { ...t, title: shellTitle(t.url) } : t)) });
+
 function restore(): TabsState {
   if (kept) {
     saved.from = saved.rev = kept.rev;
-    return kept.tabs;
+    return renamed(kept.tabs);
   }
   // A private window keeps nothing and starts from nothing (MainWindowController.Role.private).
   if (IS_PRIVATE) return emptyTabs(PRIVATE_SPACE.id);
@@ -78,7 +81,7 @@ function restore(): TabsState {
       // A screenshot's or a recording's studio isn't brought back after a restart (TabModel.swift:2530).
       for (const t of state.tabs.filter((t) => /^melon:\/\/(screenshot|videostudio)\//.test(t.url)))
         state = reduce(state, { type: "close", id: t.id, force: true });
-      return state;
+      return renamed(state);
     }
   } catch {
     // Nothing saved yet, or not readable: start empty.

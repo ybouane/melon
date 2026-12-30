@@ -132,7 +132,7 @@ const GIT_LETTER: Partial<Record<GitFileState, string>> = {
   conflicted: "C",
 };
 const GIT_LABEL: Partial<Record<GitFileState, string>> = {
-  modified: tr("Modified"),
+  modified: tr("Date Modified"),
   staged: tr("Staged"),
   added: tr("Added"),
   deleted: tr("Deleted"),

@@ -25,3 +25,6 @@
 [dir="rtl"] .dir-icon { scale: -1 1; }
 [dir="rtl"] .controls-pop .chev.open, [dir="rtl"] .cw .cw-disclosure[aria-expanded="true"] svg { rotate: -90deg; }
 [dir="rtl"] :is(.ob-count, .findbar .count) { direction: ltr; unicode-bidi: isolate; }
+
+/* Titles and addresses read by their own text: "user@host: ~" is not turned around. */
+[dir="rtl"] :is(.sb-title, .address-parts) { unicode-bidi: plaintext; }
