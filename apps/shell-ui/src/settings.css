@@ -114,7 +114,11 @@
   padding: 6px 8px;
   border-radius: 9px;
   font-size: 13px;
-  white-space: nowrap;
+}
+/* A long translation takes a second line; it is never cut off. */
+.sd .sd-navitem > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .sd .sd-navitem:not(:disabled):hover {
   background: rgb(255 255 255 / 4%);

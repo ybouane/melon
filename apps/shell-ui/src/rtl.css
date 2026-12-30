@@ -28,3 +28,5 @@
 
 /* Titles and addresses read by their own text: "user@host: ~" is not turned around. */
 [dir="rtl"] :is(.sb-title, .address-parts) { unicode-bidi: plaintext; }
+/* A Latin title still sits beside its icon, on the right. */
+[dir="rtl"] .sb-title { text-align: right; }

@@ -27,6 +27,10 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/resource/resource_bundle.h"
 
+#if BUILDFLAG(IS_WIN)
+#include "base/i18n/win/preferred_languages.h"
+#endif
+
 namespace melon {
 namespace {
 
@@ -172,16 +176,27 @@ void ApplyLanguageNow(const std::string& choice, base::OnceCallback<void(const s
   }
   SaveLanguageChoice(choice);
   UseLocale(base::CommandLine::ForCurrentProcess(), ChromeLocale(choice));
+  std::string preferred = ChromeLocale(choice);
+#if BUILDFLAG(IS_WIN)
+  // Windows reads neither the switch nor the environment here: it goes by the locale it is handed, else by ICU's,
+  // which the last choice has changed. So "system" is asked of Windows itself.
+  if (preferred.empty()) {
+    const auto system = base::i18n::GetThreadPreferredUILanguageList();
+    if (!system.empty()) {
+      preferred = std::string(system.front().tag_string());
+    }
+  }
+#endif
   // Reading the packs and the catalog blocks (ash's locale switch does this on the pool as well).
   base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING}, base::BindOnce([] {
-        // Takes --lang, else the system's language, and sets ICU's (which decides left or right) to match.
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING}, base::BindOnce([](const std::string& preferred) {
+        // Sets ICU's locale (which decides left or right) to match. Linux takes it from the environment instead.
         Loaded loaded;
-        loaded.locale = l10n_util::GetApplicationLocale(std::string());
+        loaded.locale = l10n_util::GetApplicationLocale(preferred);
         ui::ResourceBundle::GetSharedInstance().ReloadLocaleResources(loaded.locale);
         loaded.strings = ReadCatalog(loaded.locale);
         return loaded;
-      }),
+      }, preferred),
       base::BindOnce(
           [](base::OnceCallback<void(const std::string&)> callback, Loaded loaded) {
             Strings() = std::move(loaded.strings);
