@@ -307,7 +307,7 @@ struct ActionsState: Encodable {
         transfer = a.transfer.map { t in
             TransferState(title: t.title, fraction: t.total > 0 ? min(1, Double(t.done) / Double(t.total)) : 0,
                           indeterminate: t.total <= 0,
-                          detail: t.total > 0 ? "\(fileSize(t.done)) of \(fileSize(t.total))" : fileSize(t.done))
+                          detail: t.total > 0 ? L("{received} of {total}", ["received": fileSize(t.done), "total": fileSize(t.total)]) : fileSize(t.done))
         }
         self.message = a.message ?? message
         export = a.exportURL.map { HandoffState(path: $0.url.path, name: $0.url.lastPathComponent) }
@@ -315,7 +315,7 @@ struct ActionsState: Encodable {
     }
 }
 
-func fileSize(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+func fileSize(_ n: Int64) -> String { L10n.bytes(n) }
 
 /// The search inside files: its filters and what has been found.
 struct GrepState: Encodable {
@@ -543,7 +543,7 @@ enum FilesFeature {
         return FileState(
             path: m.shownPath, name: m.name, computer: m.ctx.computer, phase: phase, why: why,
             symbol: FileTypes.symbol(forPath: m.shownPath, isDirectory: false), size: fileSize(size), bytes: Double(size),
-            received: Double(received), progress: size > 0 ? "\(fileSize(received)) of \(fileSize(size))" : fileSize(received),
+            received: Double(received), progress: size > 0 ? L("{received} of {total}", ["received": fileSize(received), "total": fileSize(size)]) : fileSize(received),
             local: local, kind: kindName(m.kind),
             isMarkdown: m.isMarkdown, isHTML: m.isHTML, lossy: m.lossy, saving: m.saving, conflict: m.conflict, contentID: m.contentID,
             suggestions: m.suggestions?.map { p in

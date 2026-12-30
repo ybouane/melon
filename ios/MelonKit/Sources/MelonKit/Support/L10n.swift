@@ -92,7 +92,21 @@ public enum L10n {
     /// A file size in the app's language.
     public static func bytes(_ n: Int64) -> String {
         #if os(Android)
-        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+        // Android's Foundation writes the units in English only, so they are looked up like any other words.
+        let steps: [(Double, Int)] = [(1e9, 2), (1e6, 1), (1e3, 0)]
+        let step = steps.first { Double(n) >= $0.0 }
+        let number = NumberFormatter()
+        number.locale = locale
+        number.numberStyle = .decimal
+        number.maximumFractionDigits = step?.1 ?? 0
+        let value = Double(n) / (step?.0 ?? 1)
+        let size = number.string(from: NSNumber(value: value)) ?? "\(Int(value))"
+        switch step?.0 {
+        case 1e9: return L("{size} GB", ["size": size])
+        case 1e6: return L("{size} MB", ["size": size])
+        case 1e3: return L("{size} KB", ["size": size])
+        default: return L("{size} bytes", ["size": size])
+        }
         #else
         n.formatted(.byteCount(style: .file).locale(locale))
         #endif

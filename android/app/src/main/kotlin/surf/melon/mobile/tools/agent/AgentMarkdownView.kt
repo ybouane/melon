@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.max
@@ -122,6 +124,27 @@ fun MarkdownBlocks(blocks: List<Block>, modifier: Modifier = Modifier) {
 
 @Composable
 fun MarkdownBlockView(block: Block, modifier: Modifier = Modifier) {
+    InContentDirection(block) { BlockContent(block, modifier) }
+}
+
+/** In a right-to-left app, text that isn't written in a right-to-left script stays left to right, so its punctuation
+ *  and list markers stay where its language puts them. */
+@Composable
+fun InContentDirection(block: Block, content: @Composable () -> Unit) {
+    if (LocalLayoutDirection.current == LayoutDirection.Rtl && !startsRightToLeft(block)) LeftToRight(content) else content()
+}
+
+private fun startsRightToLeft(block: Block): Boolean {
+    val runs = block.r.orEmpty() + block.head.orEmpty().flatten() + block.rows.orEmpty().flatten().flatten()
+    for (run in runs) for (c in run.t) when (Character.getDirectionality(c)) {
+        Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
+        Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
+    }
+    return block.blocks.orEmpty().any(::startsRightToLeft)
+}
+
+@Composable
+private fun BlockContent(block: Block, modifier: Modifier) {
     when (block.k) {
         "h" -> {
             val level = block.level ?: 1

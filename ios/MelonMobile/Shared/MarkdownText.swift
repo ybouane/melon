@@ -24,6 +24,17 @@ struct MarkdownText: View, Equatable {
         // Selectable text swallows taps on links (iOS), even in the blocks next to them: a message with a link keeps its
         // links tappable instead (its copy button still copies it all).
         .modifier(SelectableUnlessLinked(linked: blocks.contains { Self.hasLink($0) }))
+        // Replies come in their own language: in Arabic, an English one still reads left to right.
+        .modifier(ContentDirection(leftToRight: L10n.isRightToLeft && !Self.startsRightToLeft(source)))
+    }
+
+    /// By the first letter, as text direction is chosen everywhere.
+    static func startsRightToLeft(_ text: String) -> Bool {
+        for c in text.unicodeScalars {
+            if (0x0590...0x08FF).contains(c.value) || (0xFB1D...0xFDFF).contains(c.value) || (0xFE70...0xFEFF).contains(c.value) { return true }
+            if c.properties.isAlphabetic { return false }
+        }
+        return true
     }
 
     /// Whether a block has a link to tap (a Markdown link, or a bare web address made into one).
@@ -296,5 +307,17 @@ private struct SelectableUnlessLinked: ViewModifier {
     let linked: Bool
     func body(content: Content) -> some View {
         if linked { content } else { content.textSelection(.enabled) }
+    }
+}
+
+struct ContentDirection: ViewModifier {
+    let leftToRight: Bool
+
+    init(leftToRight: Bool) { self.leftToRight = leftToRight }
+    /// For text written by someone, such as a message: the direction of its own language.
+    @MainActor init(of text: String) { leftToRight = L10n.isRightToLeft && !MarkdownText.startsRightToLeft(text) }
+
+    func body(content: Content) -> some View {
+        if leftToRight { content.environment(\.layoutDirection, .leftToRight) } else { content }
     }
 }

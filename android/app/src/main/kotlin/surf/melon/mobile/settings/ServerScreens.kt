@@ -98,7 +98,7 @@ internal fun ServerDetailView(serverId: String) {
             )
         }
         Section {
-            server.status?.let { status -> FormRow(tr("Status"), longTrailing = true, trailing = { ConnectionStatusLabel(status) }) }
+            server.status?.let { status -> FormRow(tr("Status"), below = { ConnectionStatusLabel(status) }) }
             server.routeSummary?.let { route ->
                 FormRow(tr("Route"), tag = "server-active-route", below = {
                     Text(route, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

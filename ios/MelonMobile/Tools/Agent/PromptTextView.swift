@@ -97,15 +97,16 @@ final class PasteTextView: UITextView {
         placeholder.adjustsFontForContentSizeCategory = true
         placeholder.textColor = .placeholderText
         placeholder.isAccessibilityElement = false
-        placeholder.translatesAutoresizingMaskIntoConstraints = false
         addSubview(placeholder)
-        NSLayoutConstraint.activate([
-            placeholder.leadingAnchor.constraint(equalTo: leadingAnchor),
-            placeholder.topAnchor.constraint(equalTo: topAnchor),
-            placeholder.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
-        ])
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Laid out by hand: constraints on a scroll view's subview push it off the edge in Arabic. Natural alignment then
+    /// puts it on the side its own language starts from.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeholder.frame = CGRect(x: 0, y: 0, width: bounds.width, height: placeholder.intrinsicContentSize.height)
+    }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(paste(_:)), UIPasteboard.general.hasImages { return true }

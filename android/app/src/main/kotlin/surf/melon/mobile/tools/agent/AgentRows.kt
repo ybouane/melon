@@ -173,7 +173,7 @@ private fun UserBubble(row: AgentRow) {
                 Box(
                     Modifier.clip(RoundedCornerShape(18.dp)).background(AgentColors.accent.copy(alpha = if (row.external == true) 0.1f else 0.22f))
                         .padding(horizontal = 14.dp, vertical = 10.dp),
-                ) { SelectionContainer { InlineText(runs) } }
+                ) { InContentDirection(Block("p", r = runs)) { SelectionContainer { InlineText(runs) } } }
             }
             row.images?.takeIf { it.isNotEmpty() }?.let { PictureStrip(it, 150.dp, trailing = true) }
             row.files?.let { AttachedFiles(it, capsule = true) }
@@ -200,7 +200,7 @@ private fun SteerBubble(row: AgentRow) {
             }
             row.runs?.let { runs ->
                 Box(Modifier.clip(RoundedCornerShape(16.dp)).background(AgentColors.accent.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    SelectionContainer { InlineText(runs, style = bodyStyle.copy(fontSize = 15.sp, lineHeight = 20.sp)) }
+                    InContentDirection(Block("p", r = runs)) { SelectionContainer { InlineText(runs, style = bodyStyle.copy(fontSize = 15.sp, lineHeight = 20.sp)) } }
                 }
             }
             row.images?.takeIf { it.isNotEmpty() }?.let { PictureStrip(it, 90.dp, trailing = true) }

@@ -109,7 +109,7 @@ internal fun SpaceSettingsView(spaceId: String) {
         }
         space.connection?.let { connection ->
             Section(tr("Connection"), connection.footer) {
-                FormRow(tr("Status"), longTrailing = true, trailing = { ConnectionStatusLabel(connection.status) })
+                FormRow(tr("Status"), below = { ConnectionStatusLabel(connection.status) })
                 connection.routeSummary?.let { route ->
                     FormRow(tr("Route"), below = { Text(route, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) })
                 }

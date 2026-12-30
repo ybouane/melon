@@ -363,7 +363,7 @@ enum AgentScreens {
         let text = tab.outputText[itemId] ?? p.output ?? ""
         var cut: String?
         if let bytes = p.outputBytes, bytes > text.utf8.count {
-            cut = L("Showing the start and end of {size}.", ["size": ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)])
+            cut = L("Showing the start and end of {size}.", ["size": L10n.bytes(Int64(bytes))])
         }
         return AgentOutputState(command: p.command ?? AgentPresentation.describeItem(item).target, running: item.isActive, since: item.startedAt,
                                 exitCode: item.isActive ? nil : p.exitCode, failed: item.status == "failed", stopped: item.status == "interrupted",

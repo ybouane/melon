@@ -166,6 +166,7 @@ struct SteerBubble: View {
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(Color.accentColor.opacity(0.14), in: .rect(cornerRadius: 16, style: .continuous))
                         .textSelection(.enabled)
+                        .modifier(ContentDirection(of: text))
                 }
                 if !pictures.isEmpty { AgentImageStrip(refs: pictures, model: model, cwd: cwd, height: 90, trailing: true) }
                 ForEach(files.filter { !($0.image && AgentImageRef.drawable($0.path)) }, id: \.path) { f in
@@ -199,6 +200,7 @@ private struct UserBubble: View {
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .background(Color.accentColor.opacity(turn.origin == "external" ? 0.1 : 0.22), in: .rect(cornerRadius: 18, style: .continuous))
                         .textSelection(.enabled)
+                        .modifier(ContentDirection(of: text))
                 }
                 if !pictures.isEmpty { AgentImageStrip(refs: pictures, model: model, cwd: cwd, height: 150, trailing: true) }
                 ForEach(files.filter { !($0.image && AgentImageRef.drawable($0.path)) }, id: \.path) { f in

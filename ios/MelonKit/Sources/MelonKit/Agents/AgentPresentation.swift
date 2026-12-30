@@ -304,10 +304,10 @@ public enum AgentPresentation {
     public static func formatElapsed(_ ms: Double) -> String {
         let s = max(0, Int(ms / 1000))
         let m = s / 60
-        if m == 0 { return "\(s)s" }
+        if m == 0 { return L("{seconds}s", ["seconds": s]) }
         let h = m / 60
-        if h == 0 { return "\(m)m \(String(format: "%02d", s % 60))s" }
-        return "\(h)h \(String(format: "%02d", m % 60))m"
+        if h == 0 { return L("{minutes}m {seconds}s", ["minutes": m, "seconds": String(format: "%02d", s % 60)]) }
+        return L("{hours}h {minutes}m", ["hours": h, "minutes": String(format: "%02d", m % 60)])
     }
 
     static var phaseHints: [String: String] { [

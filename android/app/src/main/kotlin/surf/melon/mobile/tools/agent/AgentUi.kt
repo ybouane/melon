@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import surf.melon.mobile.ui.symbolIcon
+import surf.melon.mobile.core.tr
 
 /** Whether the screen is dark (the theme's background decides, so it follows a forced theme too). */
 @Composable fun isDark() = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -170,10 +171,10 @@ private val sparkleIcon: ImageVector by lazy {
 fun formatElapsed(ms: Double): String {
     val s = (ms / 1000).toLong().coerceAtLeast(0)
     val m = s / 60
-    if (m == 0L) return "${s}s"
+    if (m == 0L) return tr("{seconds}s", "seconds" to s)
     val h = m / 60
-    if (h == 0L) return "${m}m ${(s % 60).toString().padStart(2, '0')}s"
-    return "${h}h ${(m % 60).toString().padStart(2, '0')}m"
+    if (h == 0L) return tr("{minutes}m {seconds}s", "minutes" to m, "seconds" to (s % 60).toString().padStart(2, '0'))
+    return tr("{hours}h {minutes}m", "hours" to h, "minutes" to (m % 60).toString().padStart(2, '0'))
 }
 
 /** A clock that ticks once a second, redrawing only this text. */

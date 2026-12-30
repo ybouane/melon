@@ -436,15 +436,18 @@ struct SpaceHeader: View {
                 .font(.title2.bold())
                 .lineLimit(2)
             if let subtitle {
-                HStack(spacing: 6) {
-                    Text(subtitle)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .layoutPriority(status == nil ? 1 : 0)
-                    if let status {
-                        Text("·").foregroundStyle(.tertiary)
-                        ConnectionStatusLabel(status: status, link: model.directory.linkRoutes(for: spaceId))
-                            .layoutPriority(1)
+                // One line when it fits; a long computer name or status gets its own line instead of "On Ma…".
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        Text(subtitle).foregroundStyle(.secondary).lineLimit(1)
+                        if let status {
+                            Text("·").foregroundStyle(.tertiary)
+                            connectionLabel(status)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(subtitle).foregroundStyle(.secondary).lineLimit(2)
+                        if let status { connectionLabel(status) }
                     }
                 }
                 .font(.caption)
@@ -454,6 +457,10 @@ struct SpaceHeader: View {
     }
 
     private var subtitle: String? { model.drawerSubtitle(for: spaceId) }
+
+    private func connectionLabel(_ status: EnvironmentStatus) -> some View {
+        ConnectionStatusLabel(status: status, link: model.directory.linkRoutes(for: spaceId))
+    }
 
     /// The Space's connection, the desktop's way: a dot (spinner while connecting) and a short label.
     private var status: EnvironmentStatus? { model.drawerStatus(for: spaceId) }

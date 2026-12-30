@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -130,6 +132,7 @@ fun SpacePage(app: AppState, spaceId: String, modifier: Modifier = Modifier, sid
 
 // Header
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SpaceHeader(page: PageState, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -144,20 +147,19 @@ private fun SpaceHeader(page: PageState, modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(page.name, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(
+            // One line when it fits; a long computer name or status moves to its own line instead of being cut.
+            FlowRow(
                 Modifier.semantics { page.status?.let { contentDescription = "${page.subtitle}, ${it.accessibility}" } },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                val status = page.status
-                Text(
-                    page.subtitle, Modifier.weight(1f, fill = false), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = LocalMuted.current,
-                )
-                if (status != null) {
-                    Text("·", fontSize = 12.sp, color = LocalFaint.current)
-                    ConnectionDot(status.kind, LocalMuted.current.copy(alpha = 0.45f))
-                    Text(status.short, fontSize = 12.sp, maxLines = 1, color = LocalMuted.current)
-                    status.route?.let { Text(it, fontSize = 12.sp, maxLines = 1, color = LocalFaint.current) }
+                Text(page.subtitle, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = LocalMuted.current)
+                page.status?.let { status ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ConnectionDot(status.kind, LocalMuted.current.copy(alpha = 0.45f))
+                        Text(status.short, fontSize = 12.sp, maxLines = 1, color = LocalMuted.current)
+                        status.route?.let { Text(it, fontSize = 12.sp, maxLines = 1, color = LocalFaint.current) }
+                    }
                 }
             }
         }
