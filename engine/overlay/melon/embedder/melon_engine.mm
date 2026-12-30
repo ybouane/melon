@@ -337,6 +337,11 @@
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "components/language/core/browser/pref_names.h"
+#include "components/strings/grit/components_locale_settings.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "ui/base/l10n/l10n_util_mac.h"
+#include "ui/base/resource/resource_bundle.h"
 // Per-profile keep-alive: ScopedProfileKeepAlive prevents Chromium's ProfileDestroyer from
 // destroying a Profile while Melon still has live WebContents bound to it (TASK 1 crash fix). On
 // macOS kDestroyProfileOnBrowserClose is ENABLED by default, so a Profile whose keep-alive refcount
@@ -7946,6 +7951,34 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     return;
   }
   melon::SetPageContext(wc, json ? base::SysNSStringToUTF8(json) : std::string());
+}
+
+- (void)setUILanguage:(NSString*)tag {
+  const std::optional<std::string> resolved = l10n_util::CheckAndResolveLocale(base::SysNSStringToUTF8(tag));
+  if (!g_browser_process || !resolved) {
+    return;
+  }
+  const std::string& locale = *resolved;
+  // On the Mac Chromium ignores the locale it is handed and uses the one read from Cocoa at launch, so that has to be
+  // replaced too (there is no setter). Every tag Melon speaks fits the string's inline buffer: nothing reallocates
+  // under a thread reading it.
+  const_cast<std::string&>(l10n_util::GetLocaleOverride()) = locale;
+  {
+    // Reads one small .pak; the person is waiting for the new language.
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    if (ui::ResourceBundle::GetSharedInstance().ReloadLocaleResources(locale).empty()) {
+      return;
+    }
+  }
+  g_browser_process->SetApplicationLocale(locale);
+  // A new default only: languages a person set themselves in chrome://settings stay.
+  const std::string accept = l10n_util::GetStringUTF8(IDS_ACCEPT_LANGUAGES);
+  ProfileManager* pm = g_browser_process->profile_manager();
+  for (Profile* profile : melon::KnownProfiles()) {
+    if (pm && pm->IsValidProfile(profile)) {
+      profile->GetPrefs()->SetDefaultPrefValue(language::prefs::kAcceptLanguages, base::Value(accept));
+    }
+  }
 }
 
 - (void)setTaskManagerObserver:(void (^)(NSArray<NSDictionary*>* tasks))handler {

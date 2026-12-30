@@ -7,16 +7,21 @@
 
 #include <stdlib.h>
 
+// Read again when the shell changes MELON_LANGUAGE (Settings ▸ Language applies at once). Main thread.
 inline NSDictionary* MelonCatalog() {
-  static NSDictionary* catalog = [] {
-    const char* language = getenv("MELON_LANGUAGE");
+  static NSDictionary* catalog = nil;
+  static NSString* loaded = nil;
+  const char* env = getenv("MELON_LANGUAGE");
+  NSString* language = env ? @(env) : @"en";
+  if (![language isEqualToString:loaded]) {
+    loaded = language;
     NSString* dir = NSProcessInfo.processInfo.environment[@"MELON_I18N_DIR"]
                         ?: [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"i18n"];
-    NSString* file = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%s.json", language ?: "en"]];
+    NSString* file = [dir stringByAppendingPathComponent:[language stringByAppendingPathExtension:@"json"]];
     NSData* data = [NSData dataWithContentsOfFile:file];
     id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    return [json isKindOfClass:NSDictionary.class] ? (NSDictionary*)json : @{};
-  }();
+    catalog = [json isKindOfClass:NSDictionary.class] ? (NSDictionary*)json : @{};
+  }
   return catalog;
 }
 

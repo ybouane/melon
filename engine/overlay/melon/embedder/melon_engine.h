@@ -125,6 +125,10 @@ typedef void (^MelonPromptHandler)(NSDictionary<NSString*, id>* info, MelonPromp
 // Set it before loading the page. nil or "" clears it.
 - (void)setPageContext:(nullable NSString*)json forView:(NSView*)view NS_SWIFT_NAME(setPageContext(_:forView:));
 
+// The language changed while running: `tag` (BCP 47) becomes the language of Chromium's own menus, pages and
+// Accept-Language. MELON_LANGUAGE already names it for Melon's own strings (melon_l10n.h).
+- (void)setUILanguage:(NSString*)tag NS_SWIFT_NAME(setUILanguage(_:));
+
 // EXTENSION-initiated tab sync. chrome.tabs.create/.remove drive a host Browser's tab strip directly
 // (not via the context-menu/renderer path above), so the shell mirrors them through these. `adopt` fires
 // on the main thread with (NSView, url) when an extension opens a tab — the shell shows the view as a
