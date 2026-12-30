@@ -1,0 +1,17 @@
+--- a/chrome/browser/ui/webui/print_preview/print_preview_handler.cc	2026-12-30 03:01:17
++++ b/chrome/browser/ui/webui/print_preview/print_preview_handler.cc	2026-12-30 03:01:17
+@@ -628,9 +628,12 @@
+     url_sanitizer.ClearUsername();
+     url_sanitizer.ClearPassword();
+     const GURL& initiator_url = initiator->GetLastCommittedURL();
++    // Melon's own tools print a person's document: their internal address is left off the page.
+     settings.Set(kSettingHeaderFooterURL,
+-                 url_formatter::FormatUrl(
+-                     initiator_url.ReplaceComponents(url_sanitizer)));
++                 initiator_url.SchemeIs("melon")
++                     ? std::u16string()
++                     : url_formatter::FormatUrl(
++                           initiator_url.ReplaceComponents(url_sanitizer)));
+   }
+ 
+   VLOG(1) << "Print preview request start";

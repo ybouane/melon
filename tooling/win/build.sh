@@ -52,7 +52,7 @@ fi
 "$REPO/engine/build/restore-quarantine.sh" "$SRC"
 cd "$SRC"
 # Chromium patches the Windows checkout needs, applied once.
-for patch in "$WIN_TOOLS"/patches/*.patch "$REPO"/engine/patches/melon/001[789]-*.patch "$REPO"/engine/patches/melon/002[123456]-*.patch; do
+for patch in "$WIN_TOOLS"/patches/*.patch "$REPO"/engine/patches/melon/001[789]-*.patch "$REPO"/engine/patches/melon/002[1234569]-*.patch; do
   git apply --reverse --check "$patch" 2>/dev/null || git apply "$patch" || die "cannot apply $patch"
 done
 gn gen "$OUT_NAME"
